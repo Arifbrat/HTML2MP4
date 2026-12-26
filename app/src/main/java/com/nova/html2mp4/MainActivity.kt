@@ -22,6 +22,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.ContextCompat
@@ -66,8 +67,9 @@ class MainActivity : Activity() {
     }
 
     private fun buildInterface() {
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+        // Keep the WebView at a constant full size. The toolbar is an overlay,
+        // not a layout row, so hiding it for recording cannot resize/recenter HTML.
+        val root = FrameLayout(this).apply {
             setBackgroundColor(android.graphics.Color.rgb(16, 19, 27))
         }
         toolbar = LinearLayout(this).apply {
@@ -92,8 +94,6 @@ class MainActivity : Activity() {
             setPadding(dp(2), dp(8), dp(2), 0)
         }
         toolbar.addView(statusView)
-        root.addView(toolbar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-
         webView = WebView(this).apply {
             setBackgroundColor(android.graphics.Color.rgb(16, 19, 27))
             settings.javaScriptEnabled = true
@@ -109,7 +109,15 @@ class MainActivity : Activity() {
             }
             addJavascriptInterface(AndroidRecorderBridge(), "AndroidRecorder")
         }
-        root.addView(webView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        root.addView(webView, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+        root.addView(toolbar, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP
+        ))
         setContentView(root)
     }
 
