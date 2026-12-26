@@ -360,14 +360,17 @@ class MainActivity : Activity() {
             }
             REQUEST_HTML -> if (resultCode == RESULT_OK && data?.data != null) loadHtml(data.data!!)
             REQUEST_PROJECTION -> {
-                if (resultCode == RESULT_OK && data != null) {
+                if (resultCode == RESULT_OK && data != null && pendingStart) {
                     projectionData = data
-                    setStatus("Ekran yazısı icazəsi alındı. HTML startRecording() çağıranda başlayacaq; mikrofon istifadə edilmir.")
-                    if (pendingStart) launchRecordingService()
+                    setStatus("Ekran yazısı icazəsi alındı. Qeyd başladılır…")
+                    launchRecordingService()
                 } else {
+                    projectionData = null
                     pendingStart = false
-                    setStatus("Ekran yazısı icazəsi verilmədi.")
-                    dispatchRecorderEvent("error", "Ekran yazısı icazəsi verilmədi")
+                    if (resultCode != RESULT_OK) {
+                        setStatus("Ekran yazısı icazəsi verilmədi.")
+                        dispatchRecorderEvent("error", "Ekran yazısı icazəsi verilmədi")
+                    }
                 }
             }
         }
@@ -410,8 +413,9 @@ class MainActivity : Activity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQUEST_AUDIO) {
-            if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) requestProjectionConsent()
-            else {
+            if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                if (pendingStart) requestProjectionConsent()
+            } else {
                 pendingStart = false
                 setStatus("Daxili audio icazəsi verilmədi. Mikrofon istifadə edilmir.")
                 dispatchRecorderEvent("error", "Audio icazəsi verilmədi")
@@ -425,11 +429,11 @@ class MainActivity : Activity() {
     }
 
     private fun onHtmlStartRequested() {
+        if (pendingStart || RecordingService.isRecording) return
+        pendingStart = true
         if (projectionData != null) {
-            pendingStart = true
             launchRecordingService()
         } else {
-            pendingStart = true
             requestRecordingPermissions()
         }
     }
@@ -455,6 +459,8 @@ class MainActivity : Activity() {
     }
 
     private fun onHtmlStopRequested() {
+        pendingStart = false
+        projectionData = null
         startService(Intent(this, RecordingService::class.java).setAction(RecordingService.ACTION_STOP))
         setStatus("Qeyd dayandırılır, MP4 hazırlanır…")
     }
