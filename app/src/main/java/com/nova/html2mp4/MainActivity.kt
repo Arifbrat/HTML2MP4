@@ -51,8 +51,6 @@ class MainActivity : Activity() {
     private lateinit var orientationButton: Button
     private val htmlLoader = Executors.newSingleThreadExecutor()
     private var pendingStart = false
-    private var orientationBeforeRecording = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-    private var orientationLockedForRecording = false
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     private val projectionManager by lazy { getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager }
 
@@ -71,17 +69,9 @@ class MainActivity : Activity() {
             runOnUiThread {
                 setStatus(message)
                 if (state == "recording") {
-                    if (!orientationLockedForRecording) {
-                        orientationBeforeRecording = requestedOrientation
-                        orientationLockedForRecording = true
-                    }
-                    requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LOCKED
+                    // Keep the device free to rotate; capture uses the orientation at start.
                 } else if (state == "stopped" || state == "error") {
                     toolbar.visibility = View.VISIBLE
-                    if (orientationLockedForRecording) {
-                        requestedOrientation = orientationBeforeRecording
-                        orientationLockedForRecording = false
-                    }
                 }
                 dispatchRecorderEvent(state, message)
             }
@@ -497,21 +487,13 @@ class MainActivity : Activity() {
             putExtra(RecordingService.EXTRA_RESULT_DATA, data)
         }
         try {
-            if (!orientationLockedForRecording) {
-                orientationBeforeRecording = requestedOrientation
-                orientationLockedForRecording = true
-            }
-            // Every exported recording uses the TikTok portrait canvas (9:16).
-            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            // Do not force portrait: the recorder selects portrait or landscape from the current display.
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             ContextCompat.startForegroundService(this, serviceIntent)
             toolbar.visibility = View.GONE
             setStatus("Qeyd başladılır…")
         } catch (error: Exception) {
             pendingStart = false
-            if (orientationLockedForRecording) {
-                requestedOrientation = orientationBeforeRecording
-                orientationLockedForRecording = false
-            }
             toolbar.visibility = View.VISIBLE
             setStatus("Qeyd başlatmaq olmadı: " + error.message)
             dispatchRecorderEvent("error", error.message ?: "Qeyd xətası")
@@ -575,10 +557,6 @@ class MainActivity : Activity() {
         super.onResume()
         if (::toolbar.isInitialized && !RecordingService.isRecording) {
             toolbar.visibility = View.VISIBLE
-            if (orientationLockedForRecording) {
-                requestedOrientation = orientationBeforeRecording
-                orientationLockedForRecording = false
-            }
         }
         updateOrientationButton()
     }
