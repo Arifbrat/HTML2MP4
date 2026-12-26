@@ -130,7 +130,7 @@ class RecordingService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.presence_video_online)
+            .setSmallIcon(R.drawable.html2mp4_notification)
             .setContentTitle("HTML2MP4")
             .setContentText(message)
             .setContentIntent(open)
