@@ -51,6 +51,8 @@ class MainActivity : Activity() {
     private lateinit var orientationButton: Button
     private val htmlLoader = Executors.newSingleThreadExecutor()
     private var pendingStart = false
+    private var orientationBeforeRecording = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    private var recordingOrientationLocked = false
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     private val projectionManager by lazy { getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager }
 
@@ -69,9 +71,21 @@ class MainActivity : Activity() {
             runOnUiThread {
                 setStatus(message)
                 if (state == "recording") {
-                    // Keep the device free to rotate; capture uses the orientation at start.
+                    if (!recordingOrientationLocked) {
+                        orientationBeforeRecording = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                        requestedOrientation = if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
+                            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                        } else {
+                            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                        }
+                        recordingOrientationLocked = true
+                    }
                 } else if (state == "stopped" || state == "error") {
                     toolbar.visibility = View.VISIBLE
+                    if (recordingOrientationLocked) {
+                        requestedOrientation = orientationBeforeRecording
+                        recordingOrientationLocked = false
+                    }
                 }
                 dispatchRecorderEvent(state, message)
             }
