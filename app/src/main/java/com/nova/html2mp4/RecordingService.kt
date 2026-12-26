@@ -261,7 +261,10 @@ private class ScreenAudioRecorder(
         }
         audioCodec = MediaCodec.createEncoderByType("audio/mp4a-latm")
         audioCodec!!.configure(af, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-        aud    private fun videoSize(
+        audioCodec!!.start()
+    }
+
+    private fun videoSize(
         dm: DisplayMetrics,
         caps: android.media.MediaCodecInfo.VideoCapabilities
     ): Pair<Int, Int> {
@@ -277,8 +280,6 @@ private class ScreenAudioRecorder(
             throw IllegalStateException("H.264 encoder 12 Mbps bitrate-i dəstəkləmir")
         }
         return width to height
-    }
-rn width to height
     }
 
     private fun createAudioCapture() {
