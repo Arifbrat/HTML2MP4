@@ -2,6 +2,7 @@ package com.nova.html2mp4
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -83,7 +84,7 @@ class MainActivity : Activity() {
         })
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         actions.addView(makeButton("HTML seç") { chooseHtml() }, LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginEnd = dp(6) })
-        actions.addView(makeButton("Qeyd icazəsi") { requestRecordingPermissions() }, LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginStart = dp(6) })
+        actions.addView(makeButton("Daxili səs icazəsi") { requestRecordingPermissions() }, LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginStart = dp(6) })
         toolbar.addView(actions)
         statusView = TextView(this).apply {
             textSize = 12f
@@ -136,7 +137,7 @@ class MainActivity : Activity() {
             REQUEST_PROJECTION -> {
                 if (resultCode == RESULT_OK && data != null) {
                     projectionData = data
-                    setStatus("Ekran yazısı icazəsi alındı. HTML startRecording() çağıranda başlayacaq.")
+                    setStatus("Ekran yazısı icazəsi alındı. HTML startRecording() çağıranda başlayacaq; mikrofon istifadə edilmir.")
                     if (pendingStart) launchRecordingService()
                 } else {
                     pendingStart = false
@@ -161,8 +162,20 @@ class MainActivity : Activity() {
 
     private fun requestRecordingPermissions() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            @Suppress("DEPRECATION")
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_AUDIO)
+            AlertDialog.Builder(this)
+                .setTitle("Daxili səsə icazə")
+                .setMessage(
+                    "Android daxili tətbiq səsini yazmaq üçün RECORD_AUDIO icazəsi tələb edir. " +
+                    "HTML2MP4 mikrofonu açmır və ətrafdakı səsləri yazmır; yalnız AudioPlaybackCapture ilə tətbiqin audio çıxışını tutur."
+                )
+                .setNegativeButton("İmtina") { _, _ ->
+                    pendingStart = false
+                }
+                .setPositiveButton("Davam et") { _, _ ->
+                    @Suppress("DEPRECATION")
+                    requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_AUDIO)
+                }
+                .show()
         } else requestProjectionConsent()
     }
 
@@ -173,7 +186,7 @@ class MainActivity : Activity() {
             if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) requestProjectionConsent()
             else {
                 pendingStart = false
-                setStatus("Daxili audio yazısı üçün RECORD_AUDIO icazəsi lazımdır.")
+                setStatus("Daxili audio icazəsi verilmədi. Mikrofon istifadə edilmir.")
                 dispatchRecorderEvent("error", "Audio icazəsi verilmədi")
             }
         }
