@@ -127,7 +127,7 @@ class MainActivity : Activity() {
                         }
                         if (acceptedTypes.isNotEmpty()) {
                             putExtra(Intent.EXTRA_MIME_TYPES, acceptedTypes.flatMap {
-                                it.split(",").map(String::trim)
+                                it.split(",").map { value -> value.trim() }
                             }.filter { it.isNotBlank() }.toTypedArray())
                         }
                         putExtra(Intent.EXTRA_ALLOW_MULTIPLE, fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE)
