@@ -326,7 +326,7 @@ class MainActivity : Activity() {
     private fun cleanupInterruptedFiles() {
         Thread({
             try {
-                listOf(filesDir, cacheDir, codeCacheDir, externalFilesDir, externalCacheDir).filterNotNull().forEach { dir ->
+                listOf(filesDir, cacheDir, codeCacheDir, getExternalFilesDir(null), externalCacheDir).filterNotNull().forEach { dir ->
                     dir.listFiles()?.forEach { it.deleteRecursively() }
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -421,6 +421,8 @@ class MainActivity : Activity() {
     }
 
     private fun loadHtml(uri: Uri) {
+        selectOverlay.visibility = View.GONE
+        webView.visibility = View.VISIBLE
         setStatus("HTML faylı oxunur…")
         htmlLoader.execute {
             try {
@@ -440,6 +442,8 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     if (!isFinishing && !isDestroyed) {
                         Toast.makeText(this, "HTML açılmadı: " + (error.message ?: error.javaClass.simpleName), Toast.LENGTH_LONG).show()
+                        selectOverlay.visibility = View.VISIBLE
+                        webView.visibility = View.GONE
                         setStatus("HTML faylı açıla bilmədi.")
                     }
                 }
