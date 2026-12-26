@@ -388,6 +388,7 @@ private class ScreenAudioRecorder(
 
     private fun encodeAudio() {
         var frames = 0L
+        var pendingRead = 0
         var inputEos = false
         var outputEos = false
         var zeroReads = 0
@@ -404,49 +405,51 @@ private class ScreenAudioRecorder(
                 }
 
                 if (!inputEos) {
-                        if (!inputEos) {
                     if (stopping.get()) {
                         val inputIndex = codec.dequeueInputBuffer(10_000)
                         if (inputIndex >= 0) {
                             codec.queueInputBuffer(inputIndex, 0, 0, System.nanoTime() / 1_000L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                             inputEos = true
+                            pendingRead = 0
                         }
                     } else {
-                        val rawRead = capture.read(pcm, 0, pcm.size, android.media.AudioRecord.READ_NON_BLOCKING)
-                        if (rawRead == 0) {
-                            zeroReads++
-                            if (zeroReads > 3_000) throw IllegalStateException("AudioRecord 30 saniyədən çox məlumat vermədi")
-                            Thread.sleep(10)
-                        } else if (rawRead < 0) {
-                            if (stopping.get()) {
-                                val inputIndex = codec.dequeueInputBuffer(10_000)
-                                if (inputIndex >= 0) {
-                                    codec.queueInputBuffer(inputIndex, 0, 0, System.nanoTime() / 1_000L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                                    inputEos = true
-                                }
+                        if (pendingRead == 0) {
+                            val rawRead = capture.read(pcm, 0, pcm.size, android.media.AudioRecord.READ_NON_BLOCKING)
+                            if (rawRead == 0) {
+                                zeroReads++
+                                if (zeroReads > 3_000) throw IllegalStateException("AudioRecord 30 saniyədən çox məlumat vermədi")
+                                Thread.sleep(10)
+                            } else if (rawRead < 0) {
+                                if (!stopping.get()) throw IllegalStateException("AudioRecord oxuma xətası: $rawRead")
                             } else {
-                                throw IllegalStateException("AudioRecord oxuma xətası: $rawRead")
+                                pendingRead = rawRead - (rawRead % (2 * CHANNELS))
+                                zeroReads = 0
                             }
-                        } else {
-                            zeroReads = 0
-                            val read = rawRead - (rawRead % (2 * CHANNELS))
-                            if (read > 0) {
-                                val inputIndex = codec.dequeueInputBuffer(10_000)
-                                if (inputIndex >= 0) {
-                                    val input = codec.getInputBuffer(inputIndex)
-                                        ?: throw IllegalStateException("Audio encoder input buffer yoxdur")
-                                    input.clear()
-                                    val accepted = minOf(read, input.remaining())
-                                    val aligned = accepted - (accepted % (2 * CHANNELS))
+                        }
+
+                        if (pendingRead > 0) {
+                            val inputIndex = codec.dequeueInputBuffer(10_000)
+                            if (inputIndex >= 0) {
+                                val input = codec.getInputBuffer(inputIndex)
+                                    ?: throw IllegalStateException("Audio encoder input buffer yoxdur")
+                                input.clear()
+                                val accepted = minOf(pendingRead, input.remaining())
+                                val aligned = accepted - (accepted % (2 * CHANNELS))
+                                if (aligned > 0) {
                                     input.put(pcm, 0, aligned)
                                     val ptsUs = sessionBaseUs + (frames * 1_000_000L / SAMPLE_RATE)
                                     codec.queueInputBuffer(inputIndex, 0, aligned, ptsUs, 0)
                                     frames += aligned / (2 * CHANNELS)
+                                    pendingRead -= aligned
+                                    if (pendingRead > 0) {
+                                        System.arraycopy(pcm, aligned, pcm, 0, pendingRead)
+                                    }
+                                } else {
+                                    codec.queueInputBuffer(inputIndex, 0, 0, System.nanoTime() / 1_000L, 0)
                                 }
                             }
                         }
                     }
-                }
                 }
 
                 var outputIndex = codec.dequeueOutputBuffer(info, 0)
