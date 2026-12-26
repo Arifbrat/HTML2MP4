@@ -71,8 +71,9 @@ class RecordingService : Service() {
             } else startForeground(NOTIFICATION_ID, notification)
 
             val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
-            val resultData = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
-                else @Suppress("DEPRECATION") (intent.getParcelableExtra(EXTRA_RESULT_DATA) as? Intent)
+            @Suppress("DEPRECATION")
+            val resultData: Intent? = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
+                else intent.getParcelableExtra<Intent>(EXTRA_RESULT_DATA)
             if (resultData == null) throw IllegalArgumentException("MediaProjection icazəsi tapılmadı")
 
             val engine = ScreenAudioRecorder(this, resultCode, resultData,
