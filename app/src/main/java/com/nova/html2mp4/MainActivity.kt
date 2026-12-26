@@ -400,10 +400,19 @@ class MainActivity : Activity() {
     }
 
     private fun requestRecordingPermissions() {
-        // Android displays its own runtime permission dialog when recording first needs audio.
+        // Android shows its own system dialogs; no custom permission explainer screen is used.
+        val required = mutableListOf<String>()
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            required.add(Manifest.permission.RECORD_AUDIO)
+        }
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            required.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        if (required.isNotEmpty()) {
             @Suppress("DEPRECATION")
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_AUDIO)
+            requestPermissions(required.toTypedArray(), REQUEST_AUDIO)
         } else {
             requestProjectionConsent()
         }
@@ -413,7 +422,10 @@ class MainActivity : Activity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQUEST_AUDIO) {
-            if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            val audioIndex = permissions.indexOf(Manifest.permission.RECORD_AUDIO)
+            val audioGranted = audioIndex < 0 ||
+                (audioIndex < grantResults.size && grantResults[audioIndex] == PackageManager.PERMISSION_GRANTED)
+            if (audioGranted) {
                 if (pendingStart) requestProjectionConsent()
             } else {
                 pendingStart = false
