@@ -18,6 +18,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
+import android.webkit.ValueCallback
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
@@ -33,12 +34,14 @@ class MainActivity : Activity() {
     private lateinit var toolbar: LinearLayout
     private var pendingStart = false
     private var projectionData: Intent? = null
+    private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     private val projectionManager by lazy { getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager }
 
     companion object {
         private const val REQUEST_HTML = 1001
         private const val REQUEST_AUDIO = 1002
         private const val REQUEST_PROJECTION = 1003
+        private const val REQUEST_WEB_FILE = 1004
     }
 
     private val statusReceiver = object : BroadcastReceiver() {
@@ -101,7 +104,46 @@ class MainActivity : Activity() {
             settings.allowFileAccess = true
             settings.allowContentAccess = true
             settings.mediaPlaybackRequiresUserGesture = false
-            webChromeClient = WebChromeClient()
+            webChromeClient = object : WebChromeClient() {
+                override fun onShowFileChooser(
+                    view: WebView?,
+                    filePathCallback: ValueCallback<Array<Uri>>?,
+                    fileChooserParams: FileChooserParams?
+                ): Boolean {
+                    this@MainActivity.fileChooserCallback?.onReceiveValue(null)
+                    this@MainActivity.fileChooserCallback = filePathCallback
+
+                    val acceptedTypes = fileChooserParams?.acceptTypes
+                        ?.filter { it.isNotBlank() }
+                        ?.toTypedArray()
+                        ?: emptyArray()
+
+                    val chooserIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = if (acceptedTypes.size == 1 && !acceptedTypes[0].contains(",")) {
+                            acceptedTypes[0]
+                        } else {
+                            "*/*"
+                        }
+                        if (acceptedTypes.isNotEmpty()) {
+                            putExtra(Intent.EXTRA_MIME_TYPES, acceptedTypes.flatMap {
+                                it.split(",").map(String::trim)
+                            }.filter { it.isNotBlank() }.toTypedArray())
+                        }
+                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE)
+                    }
+
+                    return try {
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(chooserIntent, REQUEST_WEB_FILE)
+                        true
+                    } catch (_: Exception) {
+                        this@MainActivity.fileChooserCallback?.onReceiveValue(null)
+                        this@MainActivity.fileChooserCallback = null
+                        false
+                    }
+                }
+            }
             webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView?, url: String?) {
                     setStatus("HTML hazırdır. AndroidRecorder.startRecording() / stopRecording()")
@@ -141,6 +183,18 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         when (requestCode) {
+            REQUEST_WEB_FILE -> {
+                val result = if (resultCode == RESULT_OK && data != null) {
+                    val clipData = data.clipData
+                    when {
+                        clipData != null -> Array(clipData.itemCount) { index -> clipData.getItemAt(index).uri }
+                        data.data != null -> arrayOf(data.data!!)
+                        else -> null
+                    }
+                } else null
+                fileChooserCallback?.onReceiveValue(result)
+                fileChooserCallback = null
+            }
             REQUEST_HTML -> if (resultCode == RESULT_OK && data?.data != null) loadHtml(data.data!!)
             REQUEST_PROJECTION -> {
                 if (resultCode == RESULT_OK && data != null) {
