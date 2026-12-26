@@ -23,28 +23,42 @@ h1{font-size:clamp(28px,8vw,54px);margin:0 0 10px}
 </main>
 <script>
 let stopTimer = null;
-function startDemo(){
-  if(!window.AndroidRecorder || AndroidRecorder.isRecording()) return;
+let startPending = false;
+const stateLabel = document.getElementById('state');
 
-  // Remove the instruction before requesting screen-capture permission.
-  // It must not be visible in the first captured frame.
-  document.getElementById('state').classList.add('hidden');
+window.addEventListener('androidrecorderstatus', (event) => {
+  const state = event.detail && event.detail.state;
+  if (state === 'recording') {
+    startPending = false;
+    if (stopTimer) clearTimeout(stopTimer);
+    // Keep instructions hidden for every captured frame.
+    stateLabel.classList.add('hidden');
+    stopTimer = setTimeout(() => {
+      stopTimer = null;
+      if (window.AndroidRecorder) AndroidRecorder.stopRecording();
+    }, 8000);
+  } else if (state === 'stopped') {
+    if (stopTimer) clearTimeout(stopTimer);
+    stopTimer = null;
+    startPending = false;
+    stateLabel.textContent = 'MP4 hazırdır. Yenidən başlamaq üçün toxun.';
+    stateLabel.classList.remove('hidden');
+  } else if (state === 'error') {
+    if (stopTimer) clearTimeout(stopTimer);
+    stopTimer = null;
+    startPending = false;
+    stateLabel.textContent = event.detail.message || 'Qeydiyyat baş tutmadı. Yenidən cəhd et.';
+    stateLabel.classList.remove('hidden');
+  }
+});
 
-  const onStatus = (event) => {
-    if(event.detail.state === 'recording'){
-      window.removeEventListener('androidrecorderstatus', onStatus);
-      // Keep the page free of instructions/status text while it is recorded.
-      stopTimer = setTimeout(() => AndroidRecorder.stopRecording(), 8000);
-    } else if(event.detail.state === 'error'){
-      window.removeEventListener('androidrecorderstatus', onStatus);
-      document.getElementById('state').classList.remove('hidden');
-      document.getElementById('state').textContent = 'Recording permission was not granted.';
-    }
-  };
-  window.addEventListener('androidrecorderstatus', onStatus);
+function startDemo() {
+  if (!window.AndroidRecorder || startPending || AndroidRecorder.isRecording()) return;
+  startPending = true;
+  stateLabel.classList.add('hidden');
   AndroidRecorder.startRecording();
 }
-document.body.addEventListener('click', startDemo, {once:true});
+document.body.addEventListener('click', startDemo);
 </script>
 </body>
 </html>
