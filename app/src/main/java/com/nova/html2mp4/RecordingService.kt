@@ -245,10 +245,10 @@ private class ScreenAudioRecorder(
         captureHeight = height
         val vf = MediaFormat.createVideoFormat("video/avc", width, height).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, android.media.MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-            setInteger(MediaFormat.KEY_BIT_RATE, 8_000_000)
-            setInteger(MediaFormat.KEY_FRAME_RATE, 30)
+            setInteger(MediaFormat.KEY_BIT_RATE, VIDEO_BIT_RATE)
+            setInteger(MediaFormat.KEY_FRAME_RATE, VIDEO_FRAME_RATE)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
-            setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000L)
+            setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 16_667L)
         }
         videoCodec!!.configure(vf, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         videoSurface = videoCodec!!.createInputSurface()
@@ -256,37 +256,29 @@ private class ScreenAudioRecorder(
 
         val af = MediaFormat.createAudioFormat("audio/mp4a-latm", SAMPLE_RATE, CHANNELS).apply {
             setInteger(MediaFormat.KEY_AAC_PROFILE, android.media.MediaCodecInfo.CodecProfileLevel.AACObjectLC)
-            setInteger(MediaFormat.KEY_BIT_RATE, 128_000)
+            setInteger(MediaFormat.KEY_BIT_RATE, AUDIO_BIT_RATE)
             setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16 * 1024)
         }
         audioCodec = MediaCodec.createEncoderByType("audio/mp4a-latm")
         audioCodec!!.configure(af, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-        audioCodec!!.start()
-    }
-
-    private fun videoSize(
+        aud    private fun videoSize(
         dm: DisplayMetrics,
         caps: android.media.MediaCodecInfo.VideoCapabilities
     ): Pair<Int, Int> {
-        val displayWidth = dm.widthPixels.coerceAtLeast(1)
-        val displayHeight = dm.heightPixels.coerceAtLeast(1)
-        val scale = minOf(1f, 1920f / maxOf(displayWidth, displayHeight).toFloat())
-        val widthAlignment = caps.widthAlignment.coerceAtLeast(2)
-        val heightAlignment = caps.heightAlignment.coerceAtLeast(2)
-        var width = ((displayWidth * scale).toInt() / widthAlignment) * widthAlignment
-        var height = ((displayHeight * scale).toInt() / heightAlignment) * heightAlignment
-        width = width.coerceAtLeast(widthAlignment)
-        height = height.coerceAtLeast(heightAlignment)
-        while (!caps.isSizeSupported(width, height) && maxOf(width, height) > 640) {
-            width = ((width * 0.9f).toInt() / widthAlignment) * widthAlignment
-            height = ((height * 0.9f).toInt() / heightAlignment) * heightAlignment
-            width = width.coerceAtLeast(widthAlignment)
-            height = height.coerceAtLeast(heightAlignment)
+        // Fixed portrait Full HD for TikTok; never silently downgrade.
+        val width = VIDEO_WIDTH
+        val height = VIDEO_HEIGHT
+        if (!caps.areSizeAndRateSupported(width, height, VIDEO_FRAME_RATE.toDouble())) {
+            throw IllegalStateException(
+                "Bu cihaz 1080p 60 FPS H.264 yazısını dəstəkləmir. Qeyd başladılmadı."
+            )
         }
-        if (!caps.isSizeSupported(width, height)) {
-            throw IllegalStateException("Bu ekran ölçüsü H.264 encoder tərəfindən dəstəklənmir")
+        if (!caps.bitrateRange.contains(VIDEO_BIT_RATE)) {
+            throw IllegalStateException("H.264 encoder 12 Mbps bitrate-i dəstəkləmir")
         }
         return width to height
+    }
+rn width to height
     }
 
     private fun createAudioCapture() {
@@ -522,7 +514,12 @@ private class ScreenAudioRecorder(
     }
 
     companion object {
-        private const val SAMPLE_RATE = 44_100
+        private const val VIDEO_WIDTH = 1080
+        private const val VIDEO_HEIGHT = 1920
+        private const val VIDEO_FRAME_RATE = 60
+        private const val VIDEO_BIT_RATE = 12_000_000
+        private const val SAMPLE_RATE = 48_000
+        private const val AUDIO_BIT_RATE = 192_000
         private const val CHANNELS = 2
     }
 }
