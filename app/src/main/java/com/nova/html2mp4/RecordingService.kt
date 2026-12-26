@@ -76,9 +76,7 @@ class RecordingService : Service() {
         createNotificationChannel()
         try {
             val notification = buildNotification("HTML səhifəsi qeydə alınır")
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
-            } else startForeground(NOTIFICATION_ID, notification)
+            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
 
             val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
             @Suppress("DEPRECATION")
@@ -115,12 +113,10 @@ class RecordingService : Service() {
     }
 
     private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-            manager.deleteNotificationChannel(LEGACY_CHANNEL_ID)
-            val channel = NotificationChannel(CHANNEL_ID, "HTML2MP4 qeydi", NotificationManager.IMPORTANCE_LOW)
-            manager.createNotificationChannel(channel)
-        }
+        val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        manager.deleteNotificationChannel(LEGACY_CHANNEL_ID)
+        val channel = NotificationChannel(CHANNEL_ID, "HTML2MP4 qeydi", NotificationManager.IMPORTANCE_LOW)
+        manager.createNotificationChannel(channel)
     }
 
     private fun buildNotification(message: String): Notification {
@@ -195,7 +191,6 @@ private class ScreenAudioRecorder(
             val manager = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             projection = manager.getMediaProjection(resultCode, resultData)
                 ?: throw IllegalStateException("MediaProjection sessiyası alınmadı")
-            sessionBaseUs = System.nanoTime() / 1_000L - 100_000L
             createEncoders()
             createAudioCapture()
             createOutput()
@@ -203,6 +198,8 @@ private class ScreenAudioRecorder(
             projection?.registerCallback(object : MediaProjection.Callback() {
                 override fun onStop() { requestStop() }
             }, mainHandler)
+            sessionBaseUs = System.nanoTime() / 1_000L
+            coordinator?.setSessionBaseUs(sessionBaseUs)
             display = projection?.createVirtualDisplay(
                 "HTML2MP4", captureWidth, captureHeight, captureDensityDpi,
                 android.hardware.display.DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
@@ -395,7 +392,7 @@ private class ScreenAudioRecorder(
         var pendingRead = 0
         var inputEos = false
         var outputEos = false
-        var zeroReads = 0
+        var firstAudioUs = 0L
         var stopStartedAt = 0L
         val pcm = ByteArray(4 * 1024)
         val info = MediaCodec.BufferInfo()
@@ -420,14 +417,15 @@ private class ScreenAudioRecorder(
                         if (pendingRead == 0) {
                             val rawRead = capture.read(pcm, 0, pcm.size, android.media.AudioRecord.READ_NON_BLOCKING)
                             if (rawRead == 0) {
-                                zeroReads++
-                                if (zeroReads > 3_000) throw IllegalStateException("AudioRecord 30 saniyədən çox məlumat vermədi")
                                 Thread.sleep(10)
                             } else if (rawRead < 0) {
                                 if (!stopping.get()) throw IllegalStateException("AudioRecord oxuma xətası: $rawRead")
                             } else {
                                 pendingRead = rawRead - (rawRead % (2 * CHANNELS))
-                                zeroReads = 0
+                                if (pendingRead > 0 && firstAudioUs == 0L) {
+                                    val chunkDurationUs = pendingRead / (2 * CHANNELS) * 1_000_000L / SAMPLE_RATE
+                                    firstAudioUs = (System.nanoTime() / 1_000L - chunkDurationUs).coerceAtLeast(sessionBaseUs)
+                                }
                             }
                         }
 
@@ -441,7 +439,7 @@ private class ScreenAudioRecorder(
                                 val aligned = accepted - (accepted % (2 * CHANNELS))
                                 if (aligned > 0) {
                                     input.put(pcm, 0, aligned)
-                                    val ptsUs = sessionBaseUs + (frames * 1_000_000L / SAMPLE_RATE)
+                                    val ptsUs = firstAudioUs + (frames * 1_000_000L / SAMPLE_RATE)
                                     codec.queueInputBuffer(inputIndex, 0, aligned, ptsUs, 0)
                                     frames += aligned / (2 * CHANNELS)
                                     pendingRead -= aligned
@@ -531,7 +529,7 @@ private class ScreenAudioRecorder(
 
 private class MuxerCoordinator(
     private val muxer: MediaMuxer,
-    private val sessionBaseUs: Long,
+    @Volatile private var sessionBaseUs: Long,
     private val onVideoSampleWritten: () -> Unit
 ) {
     private data class Sample(val type: Int, val bytes: ByteArray, val pts: Long, val flags: Int)
@@ -543,6 +541,10 @@ private class MuxerCoordinator(
     private var waitingBytes = 0L
     private val lastPtsByTrack = HashMap<Int, Long>()
     private val maxWaitingBytes = 24L * 1024L * 1024L
+
+    @Synchronized fun setSessionBaseUs(value: Long) {
+        sessionBaseUs = value
+    }
 
     @Synchronized fun onFormat(type: Int, format: MediaFormat) {
         if (completed) return
