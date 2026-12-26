@@ -153,7 +153,7 @@ private class ScreenAudioRecorder(
     private var display: android.hardware.display.VirtualDisplay? = null
     private var videoCodec: MediaCodec? = null
     private var audioCodec: MediaCodec? = null
-    private var audioRecord: android.media.AudioRecord? = null
+    private var playbackCapture: android.media.AudioRecord? = null
     private var videoSurface: Surface? = null
     private var outputUri: Uri? = null
     private var descriptor: ParcelFileDescriptor? = null
@@ -183,7 +183,7 @@ private class ScreenAudioRecorder(
                 videoSurface, null, mainHandler
             ) ?: throw IllegalStateException("VirtualDisplay yaradıla bilmədi")
 
-            audioRecord?.startRecording()
+            playbackCapture?.startRecording()
             workers = CountDownLatch(2)
             onStarted()
             Thread({ drainVideo() }, "html2mp4-video").start()
@@ -251,12 +251,13 @@ private class ScreenAudioRecorder(
         val min = android.media.AudioRecord.getMinBufferSize(
             SAMPLE_RATE, android.media.AudioFormat.CHANNEL_IN_STEREO,
             android.media.AudioFormat.ENCODING_PCM_16BIT).coerceAtLeast(8192)
-        audioRecord = android.media.AudioRecord.Builder()
+        // AudioPlaybackCaptureConfiguration is the only source here; no microphone source is selected.
+        playbackCapture = android.media.AudioRecord.Builder()
             .setAudioFormat(format)
             .setBufferSizeInBytes(min * 2)
             .setAudioPlaybackCaptureConfig(config)
             .build()
-        if (audioRecord?.state != android.media.AudioRecord.STATE_INITIALIZED) {
+        if (playbackCapture?.state != android.media.AudioRecord.STATE_INITIALIZED) {
             throw IllegalStateException("Daxili audio yazısı başlatılmadı")
         }
     }
@@ -264,14 +265,14 @@ private class ScreenAudioRecorder(
     fun requestStop() {
         if (!stopping.compareAndSet(false, true)) return
         try { display?.release() } catch (_: Exception) {}
-        try { audioRecord?.stop() } catch (_: Exception) {}
+        try { playbackCapture?.stop() } catch (_: Exception) {}
     }
 
     fun abortStart() {
         if (!finished.compareAndSet(false, true)) return
         stopping.set(true)
         try { display?.release() } catch (_: Exception) {}
-        try { audioRecord?.stop(); audioRecord?.release() } catch (_: Exception) {}
+        try { playbackCapture?.stop(); playbackCapture?.release() } catch (_: Exception) {}
         try { videoCodec?.stop(); videoCodec?.release() } catch (_: Exception) {}
         try { audioCodec?.stop(); audioCodec?.release() } catch (_: Exception) {}
         try { videoSurface?.release() } catch (_: Exception) {}
@@ -318,7 +319,7 @@ private class ScreenAudioRecorder(
         val pcm = ByteArray(16 * 1024)
         val info = MediaCodec.BufferInfo()
         try {
-            val record = audioRecord ?: throw IllegalStateException("AudioRecord yoxdur")
+            val capture = playbackCapture ?: throw IllegalStateException("Daxili audio capture yoxdur")
             val codec = audioCodec ?: throw IllegalStateException("Audio encoder yoxdur")
             while (!outputEos) {
                 if (!stopping.get() && !inputEos) {
@@ -326,7 +327,7 @@ private class ScreenAudioRecorder(
                     if (inputIndex >= 0) {
                         val input = codec.getInputBuffer(inputIndex) ?: continue
                         input.clear()
-                        val read = try { record.read(pcm, 0, minOf(pcm.size, input.remaining()), android.media.AudioRecord.READ_BLOCKING) }
+                        val read = try { capture.read(pcm, 0, minOf(pcm.size, input.remaining()), android.media.AudioRecord.READ_BLOCKING) }
                             catch (_: Exception) { 0 }
                         if (read > 0) {
                             input.put(pcm, 0, read)
@@ -375,7 +376,7 @@ private class ScreenAudioRecorder(
             failure = "MP4 muxer xətası: " + (error.localizedMessage ?: error.javaClass.simpleName)
             Log.e("HTML2MP4", "Muxer finalization error", error)
         }
-        try { audioRecord?.release() } catch (_: Exception) {}
+        try { playbackCapture?.release() } catch (_: Exception) {}
         try { videoCodec?.stop(); videoCodec?.release() } catch (_: Exception) {}
         try { audioCodec?.stop(); audioCodec?.release() } catch (_: Exception) {}
         try { videoSurface?.release() } catch (_: Exception) {}
@@ -411,6 +412,10 @@ private class MuxerCoordinator(private val muxer: MediaMuxer) {
     private var completed = false
     private val waiting = ArrayList<Sample>()
 
+    // Surface-input video PTS can be based on the device's monotonic clock (time since boot).
+    // Each track is rebased to its first encoded sample so the MP4 starts near 00:00:00.
+    private val firstPtsByTrack = HashMap<Int, Long>()
+
     @Synchronized fun onFormat(type: Int, format: MediaFormat) {
         if (completed) return
         if (type == VIDEO && videoTrack < 0) videoTrack = muxer.addTrack(format)
@@ -437,7 +442,11 @@ private class MuxerCoordinator(private val muxer: MediaMuxer) {
     private fun writeSample(sample: Sample) {
         val track = if (sample.type == VIDEO) videoTrack else audioTrack
         if (track < 0) return
-        val info = MediaCodec.BufferInfo().apply { set(0, sample.bytes.size, sample.pts, sample.flags) }
+        val basePts = firstPtsByTrack.getOrPut(sample.type) { sample.pts }
+        val relativePts = (sample.pts - basePts).coerceAtLeast(0L)
+        val info = MediaCodec.BufferInfo().apply {
+            set(0, sample.bytes.size, relativePts, sample.flags)
+        }
         muxer.writeSampleData(track, ByteBuffer.wrap(sample.bytes), info)
     }
 
