@@ -13,6 +13,7 @@ import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
@@ -48,13 +49,13 @@ class MainActivity : Activity() {
     private lateinit var orientationButton: Button
     private val htmlLoader = Executors.newSingleThreadExecutor()
     private var pendingStart = false
-    private var projectionData: Intent? = null
     private var orientationBeforeRecording = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
     private var orientationLockedForRecording = false
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     private val projectionManager by lazy { getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager }
 
     companion object {
+        private const val MAX_HTML_BYTES = 50L * 1024L * 1024L
         private const val REQUEST_HTML = 1001
         private const val REQUEST_AUDIO = 1002
         private const val REQUEST_PROJECTION = 1003
@@ -256,18 +257,11 @@ class MainActivity : Activity() {
                             }
                         }
                     }.distinct()
-                    val isVisualMedia = mimeTypes.isNotEmpty() &&
-                        mimeTypes.all { it.startsWith("image/") || it.startsWith("video/") }
-
                     val chooserIntent = Intent(
                         if (isVisualMedia) Intent.ACTION_GET_CONTENT else Intent.ACTION_OPEN_DOCUMENT
                     ).apply {
                         addCategory(Intent.CATEGORY_OPENABLE)
-                        type = when {
-                            mimeTypes.size == 1 -> mimeTypes[0]
-                            isVisualMedia -> "*/*"
-                            else -> "*/*"
-                        }
+                        type = if (mimeTypes.size == 1) mimeTypes[0] else "*/*"
                         if (mimeTypes.isNotEmpty()) putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes.toTypedArray())
                         putExtra(Intent.EXTRA_ALLOW_MULTIPLE, fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE)
                     }
@@ -301,6 +295,7 @@ class MainActivity : Activity() {
                 }
 
                 override fun onPageFinished(view: WebView?, url: String?) {
+                    if (url == "about:blank") return
                     setStatus("HTML hazırdır. Qeydiyyat HTML tərəfindən başladılacaq.")
                 }
             }
@@ -387,11 +382,9 @@ class MainActivity : Activity() {
             REQUEST_HTML -> if (resultCode == RESULT_OK && data?.data != null) loadHtml(data.data!!)
             REQUEST_PROJECTION -> {
                 if (resultCode == RESULT_OK && data != null && pendingStart) {
-                    projectionData = data
                     setStatus("Ekran yazısı icazəsi alındı. Qeyd başladılır…")
-                    launchRecordingService()
+                    launchRecordingService(data)
                 } else {
-                    projectionData = null
                     pendingStart = false
                     if (resultCode != RESULT_OK) {
                         setStatus("Ekran yazısı icazəsi verilmədi.")
@@ -406,6 +399,10 @@ class MainActivity : Activity() {
         setStatus("HTML faylı oxunur…")
         htmlLoader.execute {
             try {
+                val size = contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else -1L
+                } ?: -1L
+                if (size > MAX_HTML_BYTES) throw IllegalStateException("HTML faylı çox böyükdür (maksimum 50 MB).")
                 val html = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
                     ?: throw IllegalStateException("HTML faylı oxunmadı")
                 runOnUiThread {
@@ -414,10 +411,10 @@ class MainActivity : Activity() {
                         setStatus("HTML yükləndi. İlk versiyada HTML bir fayl daxilində olmalıdır.")
                     }
                 }
-            } catch (error: Exception) {
+            } catch (error: Throwable) {
                 runOnUiThread {
                     if (!isFinishing && !isDestroyed) {
-                        Toast.makeText(this, "HTML açılmadı: " + error.message, Toast.LENGTH_LONG).show()
+                        Toast.makeText(this, "HTML açılmadı: " + (error.message ?: error.javaClass.simpleName), Toast.LENGTH_LONG).show()
                         setStatus("HTML faylı açıla bilmədi.")
                     }
                 }
@@ -472,9 +469,7 @@ class MainActivity : Activity() {
         requestRecordingPermissions()
     }
 
-    private fun launchRecordingService() {
-        val data = projectionData ?: run { requestProjectionConsent(); return }
-        projectionData = null // MediaProjection consent data is single-use on modern Android.
+    private fun launchRecordingService(data: Intent) {
         pendingStart = false
         val serviceIntent = Intent(this, RecordingService::class.java).apply {
             action = RecordingService.ACTION_START
@@ -491,7 +486,6 @@ class MainActivity : Activity() {
             toolbar.visibility = View.GONE
             setStatus("Qeyd başladılır…")
         } catch (error: Exception) {
-            projectionData = null
             pendingStart = false
             if (orientationLockedForRecording) {
                 requestedOrientation = orientationBeforeRecording
@@ -505,7 +499,6 @@ class MainActivity : Activity() {
 
     private fun onHtmlStopRequested() {
         pendingStart = false
-        projectionData = null
         startService(Intent(this, RecordingService::class.java).setAction(RecordingService.ACTION_STOP))
         setStatus("Qeyd dayandırılır, MP4 hazırlanır…")
     }
@@ -559,7 +552,13 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        if (::toolbar.isInitialized && !RecordingService.isRecording) toolbar.visibility = View.VISIBLE
+        if (::toolbar.isInitialized && !RecordingService.isRecording) {
+            toolbar.visibility = View.VISIBLE
+            if (orientationLockedForRecording) {
+                requestedOrientation = orientationBeforeRecording
+                orientationLockedForRecording = false
+            }
+        }
         updateOrientationButton()
     }
 
@@ -569,7 +568,7 @@ class MainActivity : Activity() {
         try { unregisterReceiver(statusReceiver) } catch (_: Exception) { }
         fileChooserCallback?.onReceiveValue(null)
         fileChooserCallback = null
-        htmlLoader.shutdown()
+        htmlLoader.shutdownNow()
         if (::webView.isInitialized) {
             webView.stopLoading()
             webView.removeJavascriptInterface("AndroidRecorder")
