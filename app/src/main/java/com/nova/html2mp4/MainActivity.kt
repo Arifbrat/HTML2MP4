@@ -585,10 +585,21 @@ class MainActivity : Activity() {
     }
 
     private fun installHtmlControls() {
-        val script = "(function(){if(document.getElementById('html2mp4-orientation'))return;var b=document.createElement('button');b.id='html2mp4-orientation';b.type='button';b.textContent=(screen.orientation&&screen.orientation.type&&screen.orientation.type.indexOf('landscape')>=0)?'↻ Şaquli':'↻ Yatay';b.setAttribute('aria-label','Ekranı şaquli və ya yatay çevir');b.style.cssText='position:fixed;z-index:2147483647;top:calc(env(safe-area-inset-top,0px) + 12px);right:12px;padding:10px 15px;border:1px solid rgba(255,255,255,.24);border-radius:999px;background:rgba(15,20,32,.78);color:#fff;font:600 13px sans-serif;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:0 4px 18px rgba(0,0,0,.24);';b.addEventListener('click',function(){if(window.AndroidRecorder&&!AndroidRecorder.isRecording())AndroidRecorder.toggleOrientation();});(document.body||document.documentElement).appendChild(b);})();"
+        val script = "(function(){
+          var b=document.getElementById('html2mp4-orientation');
+          if(!b){b=document.createElement('button');b.id='html2mp4-orientation';b.type='button';b.setAttribute('aria-label','Ekranı şaquli və ya yatay çevir');
+          b.style.cssText='position:fixed;z-index:2147483647;top:calc(env(safe-area-inset-top,0px) + 12px);right:12px;padding:10px 15px;border:1px solid rgba(255,255,255,.24);border-radius:999px;background:rgba(15,20,32,.78);color:#fff;font:600 13px sans-serif;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:0 4px 18px rgba(0,0,0,.24);';
+          b.addEventListener('click',function(){if(window.AndroidRecorder&&!AndroidRecorder.isRecording())AndroidRecorder.toggleOrientation();});(document.body||document.documentElement).appendChild(b);}
+          function visible(e){return !!(e&&e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden'&&getComputedStyle(e).display!=='none');}
+          function refresh(){var controls=[].slice.call(document.querySelectorAll('button,[role=button],input[type=button],input[type=submit]'));
+            var setup=controls.some(function(e){return visible(e)&&((e.innerText||e.value||'').trim().toLocaleLowerCase().indexOf('başlat')===0);});
+            b.style.display=setup?'block':'none';
+            controls.forEach(function(e){var t=(e.innerText||e.value||'').replace(/\\s+/g,' ').trim().toLocaleLowerCase();if(t.indexOf('çəkilişi bitir')>=0||t.indexOf('çəkilişi dayandır')>=0){e.style.display='none';e.setAttribute('aria-hidden','true');}});}
+          b.textContent=(screen.orientation&&screen.orientation.type&&screen.orientation.type.indexOf('landscape')>=0)?'↻ Şaquli':'↻ Yatay';
+          refresh();new MutationObserver(refresh).observe(document.documentElement,{subtree:true,childList:true,attributes:true,characterData:true});window.addEventListener('resize',refresh);
+        })();"
         webView.evaluateJavascript(script, null)
     }
-
     private fun enterImmersiveHtmlMode() {
         WindowInsetsControllerCompat(window, window.decorView).apply {
             hide(WindowInsetsCompat.Type.systemBars())
