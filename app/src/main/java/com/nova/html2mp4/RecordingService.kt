@@ -48,6 +48,7 @@ class RecordingService : Service() {
         const val EXTRA_STATE = "state"
         const val EXTRA_MESSAGE = "message"
         private const val CHANNEL_ID = "html2mp4_recording_v2"
+        private const val LEGACY_CHANNEL_ID = "html2mp4_recording"
         private const val NOTIFICATION_ID = 2207
         @Volatile var isRecording = false
             private set
@@ -115,13 +116,18 @@ class RecordingService : Service() {
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+            manager.deleteNotificationChannel(LEGACY_CHANNEL_ID)
             val channel = NotificationChannel(CHANNEL_ID, "HTML2MP4 qeydi", NotificationManager.IMPORTANCE_LOW)
-            (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(channel)
+            manager.createNotificationChannel(channel)
         }
     }
 
     private fun buildNotification(message: String): Notification {
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        }
+        val open = PendingIntent.getActivity(this, 0, openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val stopIntent = PendingIntent.getService(
             this, 1, Intent(this, RecordingService::class.java).setAction(ACTION_STOP),
@@ -184,7 +190,7 @@ private class ScreenAudioRecorder(
             val manager = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             projection = manager.getMediaProjection(resultCode, resultData)
                 ?: throw IllegalStateException("MediaProjection sessiyası alınmadı")
-            sessionBaseUs = System.nanoTime() / 1_000L
+            sessionBaseUs = System.nanoTime() / 1_000L - 100_000L
             createEncoders()
             createAudioCapture()
             createOutput()
@@ -317,14 +323,26 @@ private class ScreenAudioRecorder(
         if (!finished.compareAndSet(false, true)) return
         stopping.set(true)
         try { display?.release() } catch (_: Exception) {}
-        try { playbackCapture?.stop(); playbackCapture?.release() } catch (_: Exception) {}
-        try { videoCodec?.stop(); videoCodec?.release() } catch (_: Exception) {}
-        try { audioCodec?.stop(); audioCodec?.release() } catch (_: Exception) {}
+        releaseResources(abortMuxer = true)
+        outputUri?.let { try { context.contentResolver.delete(it, null, null) } catch (_: Exception) {} }
+    }
+
+    private fun releaseCodec(codec: MediaCodec?) {
+        if (codec == null) return
+        try { codec.stop() } catch (_: Exception) {}
+        try { codec.release() } catch (_: Exception) {}
+    }
+
+    private fun releaseResources(abortMuxer: Boolean) {
+        try { display?.release() } catch (_: Exception) {}
+        try { playbackCapture?.stop() } catch (_: Exception) {}
+        try { playbackCapture?.release() } catch (_: Exception) {}
+        releaseCodec(videoCodec)
+        releaseCodec(audioCodec)
         try { videoSurface?.release() } catch (_: Exception) {}
         try { projection?.stop() } catch (_: Exception) {}
-        try { coordinator?.abort() } catch (_: Exception) {}
+        if (abortMuxer) try { coordinator?.abort() } catch (_: Exception) {}
         try { descriptor?.close() } catch (_: Exception) {}
-        outputUri?.let { try { context.contentResolver.delete(it, null, null) } catch (_: Exception) {} }
     }
 
     private fun drainVideo() {
@@ -386,53 +404,49 @@ private class ScreenAudioRecorder(
                 }
 
                 if (!inputEos) {
-                    val inputIndex = codec.dequeueInputBuffer(10_000)
-                    if (inputIndex >= 0) {
-                        val input = codec.getInputBuffer(inputIndex)
-                            ?: throw IllegalStateException("Audio encoder input buffer yoxdur")
-                        input.clear()
-                        if (stopping.get()) {
+                        if (!inputEos) {
+                    if (stopping.get()) {
+                        val inputIndex = codec.dequeueInputBuffer(10_000)
+                        if (inputIndex >= 0) {
                             codec.queueInputBuffer(inputIndex, 0, 0, System.nanoTime() / 1_000L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                             inputEos = true
-                        } else {
-                            val capacity = minOf(pcm.size, input.remaining())
-                            val rawRead = capture.read(pcm, 0, capacity, android.media.AudioRecord.READ_BLOCKING)
-                            if (rawRead > 0) {
-                                val read = rawRead - (rawRead % (2 * CHANNELS))
-                                if (read <= 0) {
-                                    codec.queueInputBuffer(inputIndex, 0, 0, System.nanoTime() / 1_000L, 0)
-                                    zeroReads++
-                                } else {
-                                    input.put(pcm, 0, read)
-                                    val chunkFrames = read / (2 * CHANNELS)
-                                    val timestamp = AudioTimestamp()
-                                    val ptsUs = if (
-                                        capture.getTimestamp(timestamp, android.media.AudioTimestamp.TIMEBASE_MONOTONIC) == android.media.AudioRecord.SUCCESS &&
-                                        timestamp.framePosition >= frames
-                                    ) {
-                                        timestamp.nanoTime / 1_000L -
-                                            ((timestamp.framePosition - frames) * 1_000_000L / SAMPLE_RATE)
-                                    } else {
-                                        System.nanoTime() / 1_000L -
-                                            (chunkFrames * 1_000_000L / SAMPLE_RATE)
-                                    }.coerceAtLeast(sessionBaseUs)
-                                    codec.queueInputBuffer(inputIndex, 0, read, ptsUs, 0)
-                                    frames += chunkFrames
-                                    zeroReads = 0
+                        }
+                    } else {
+                        val rawRead = capture.read(pcm, 0, pcm.size, android.media.AudioRecord.READ_NON_BLOCKING)
+                        if (rawRead == 0) {
+                            zeroReads++
+                            if (zeroReads > 3_000) throw IllegalStateException("AudioRecord 30 saniyədən çox məlumat vermədi")
+                            Thread.sleep(10)
+                        } else if (rawRead < 0) {
+                            if (stopping.get()) {
+                                val inputIndex = codec.dequeueInputBuffer(10_000)
+                                if (inputIndex >= 0) {
+                                    codec.queueInputBuffer(inputIndex, 0, 0, System.nanoTime() / 1_000L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                    inputEos = true
                                 }
-                            } else if (rawRead == 0) {
-                                codec.queueInputBuffer(inputIndex, 0, 0, System.nanoTime() / 1_000L, 0)
-                                zeroReads++
                             } else {
-                                codec.queueInputBuffer(inputIndex, 0, 0, System.nanoTime() / 1_000L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                                inputEos = true
-                                if (!stopping.get()) {
-                                    throw IllegalStateException("AudioRecord oxuma xətası: $rawRead")
+                                throw IllegalStateException("AudioRecord oxuma xətası: $rawRead")
+                            }
+                        } else {
+                            zeroReads = 0
+                            val read = rawRead - (rawRead % (2 * CHANNELS))
+                            if (read > 0) {
+                                val inputIndex = codec.dequeueInputBuffer(10_000)
+                                if (inputIndex >= 0) {
+                                    val input = codec.getInputBuffer(inputIndex)
+                                        ?: throw IllegalStateException("Audio encoder input buffer yoxdur")
+                                    input.clear()
+                                    val accepted = minOf(read, input.remaining())
+                                    val aligned = accepted - (accepted % (2 * CHANNELS))
+                                    input.put(pcm, 0, aligned)
+                                    val ptsUs = sessionBaseUs + (frames * 1_000_000L / SAMPLE_RATE)
+                                    codec.queueInputBuffer(inputIndex, 0, aligned, ptsUs, 0)
+                                    frames += aligned / (2 * CHANNELS)
                                 }
                             }
-                            if (zeroReads > 20) throw IllegalStateException("AudioRecord ardıcıl boş blok qaytardı")
                         }
                     }
+                }
                 }
 
                 var outputIndex = codec.dequeueOutputBuffer(info, 0)
@@ -484,12 +498,7 @@ private class ScreenAudioRecorder(
             failure = "MP4 muxer xətası: " + (error.localizedMessage ?: error.javaClass.simpleName)
             Log.e("HTML2MP4", "Muxer finalization error", error)
         }
-        try { playbackCapture?.release() } catch (_: Exception) {}
-        try { videoCodec?.stop(); videoCodec?.release() } catch (_: Exception) {}
-        try { audioCodec?.stop(); audioCodec?.release() } catch (_: Exception) {}
-        try { videoSurface?.release() } catch (_: Exception) {}
-        try { projection?.stop() } catch (_: Exception) {}
-        try { descriptor?.close() } catch (_: Exception) {}
+        releaseResources(abortMuxer = false)
 
         val uri = outputUri
         if (failure == null && uri != null) {
