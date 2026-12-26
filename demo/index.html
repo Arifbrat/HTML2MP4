@@ -95,10 +95,13 @@
     });
 
     window.addEventListener('androidrecorderstatus', (event) => {
-      const state = event.detail && event.detail.state;
-      if (state === 'recording') setState('Çəkiliş gedir', true);
-      else if (state === 'stopped') setState('Çəkiliş bitdi', false);
-      else if (state === 'error') setState('Çəkiliş xətası', false);
+      const detail = event.detail || {};
+      const state = detail.state;
+      const message = detail.message || '';
+      if (state === 'preparing') setState(message || 'Çəkiliş hazırlanır…', false);
+      else if (state === 'recording') setState(message || 'Çəkiliş gedir', true);
+      else if (state === 'stopped') setState(message || 'Çəkiliş bitdi', false);
+      else if (state === 'error') setState('XƏTA: ' + (message || 'Səbəb məlum deyil'), false);
     });
   </script>
 </body>
