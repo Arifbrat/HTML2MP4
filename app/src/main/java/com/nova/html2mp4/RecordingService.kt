@@ -47,7 +47,7 @@ class RecordingService : Service() {
         const val EXTRA_RESULT_DATA = "result_data"
         const val EXTRA_STATE = "state"
         const val EXTRA_MESSAGE = "message"
-        private const val CHANNEL_ID = "html2mp4_recording_v2"
+        private const val CHANNEL_ID = "html2mp4_recording_v3"
         private const val LEGACY_CHANNEL_ID = "html2mp4_recording"
         private const val NOTIFICATION_ID = 2207
         @Volatile var isRecording = false
@@ -115,7 +115,7 @@ class RecordingService : Service() {
     private fun createNotificationChannel() {
         val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         manager.deleteNotificationChannel(LEGACY_CHANNEL_ID)
-        val channel = NotificationChannel(CHANNEL_ID, "HTML2MP4 qeydi", NotificationManager.IMPORTANCE_LOW)
+        val channel = NotificationChannel(CHANNEL_ID, "HTML2MP4 qeydi", NotificationManager.IMPORTANCE_DEFAULT)
         manager.createNotificationChannel(channel)
     }
 
@@ -136,7 +136,7 @@ class RecordingService : Service() {
             .setContentIntent(open)
             .addAction(android.R.drawable.ic_media_pause, "Dayandır", stopIntent)
             .setOngoing(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .build()
     }
 
