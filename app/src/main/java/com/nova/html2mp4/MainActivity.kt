@@ -326,7 +326,7 @@ class MainActivity : Activity() {
     private fun cleanupInterruptedFiles() {
         Thread({
             try {
-                listOf(cacheDir, codeCacheDir, externalCacheDir).filterNotNull().forEach { dir ->
+                listOf(filesDir, cacheDir, codeCacheDir, externalFilesDir, externalCacheDir).filterNotNull().forEach { dir ->
                     dir.listFiles()?.forEach { it.deleteRecursively() }
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
