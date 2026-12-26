@@ -118,17 +118,25 @@ class MainActivity : Activity() {
                         ?.toTypedArray()
                         ?: emptyArray()
 
-                    val chooserIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    val mimeTypes = acceptedTypes.flatMap { type ->
+                        type.split(",").map { value -> value.trim().lowercase() }
+                    }.filter { it.isNotBlank() }.distinct()
+                    val isVisualMedia = mimeTypes.isNotEmpty() &&
+                        mimeTypes.all { it.startsWith("image/") || it.startsWith("video/") }
+
+                    // Android's native media picker is used for photos/videos.
+                    // Audio, LRC and other documents continue to use the document picker.
+                    val chooserIntent = Intent(
+                        if (isVisualMedia) Intent.ACTION_GET_CONTENT else Intent.ACTION_OPEN_DOCUMENT
+                    ).apply {
                         addCategory(Intent.CATEGORY_OPENABLE)
-                        type = if (acceptedTypes.size == 1 && !acceptedTypes[0].contains(",")) {
-                            acceptedTypes[0]
-                        } else {
-                            "*/*"
+                        type = when {
+                            mimeTypes.size == 1 -> mimeTypes[0]
+                            isVisualMedia -> "*/*"
+                            else -> if (mimeTypes.size == 1) mimeTypes[0] else "*/*"
                         }
-                        if (acceptedTypes.isNotEmpty()) {
-                            putExtra(Intent.EXTRA_MIME_TYPES, acceptedTypes.flatMap {
-                                it.split(",").map { value -> value.trim() }
-                            }.filter { it.isNotBlank() }.toTypedArray())
+                        if (mimeTypes.isNotEmpty()) {
+                            putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes.toTypedArray())
                         }
                         putExtra(Intent.EXTRA_ALLOW_MULTIPLE, fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE)
                     }
