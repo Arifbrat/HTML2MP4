@@ -31,6 +31,7 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.TextView
 import android.widget.Toast
 import org.json.JSONObject
@@ -119,16 +120,10 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val brandMark = TextView(this).apply {
-            text = "H"
-            textSize = 21f
-            typeface = android.graphics.Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            setTextColor(android.graphics.Color.WHITE)
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(0xFF6D8CFF.toInt(), 0xFF805BFF.toInt())
-            ).apply { cornerRadius = dp(13).toFloat() }
+        val brandMark = ImageView(this).apply {
+            setImageResource(R.drawable.html2mp4_icon)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            contentDescription = getString(R.string.app_name)
             layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
         }
         brandRow.addView(brandMark)
@@ -137,7 +132,7 @@ class MainActivity : Activity() {
             setPadding(dp(11), 0, 0, 0)
         }
         brandText.addView(TextView(this).apply {
-            text = "HTML2MP4"
+            text = getString(R.string.app_name)
             textSize = 17f
             typeface = android.graphics.Typeface.DEFAULT_BOLD
             setTextColor(0xFFF4F6FF.toInt())
@@ -314,9 +309,9 @@ class MainActivity : Activity() {
             clipToPadding = true
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
             isVerticalScrollBarEnabled = true
-            scrollbarFadeDuration = 250
+            setScrollBarFadeDuration(250)
             setPadding(0, 0, 0, dp(4))
-            addView(toolbar, ScrollView.LayoutParams(
+            addView(toolbar, FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ))
