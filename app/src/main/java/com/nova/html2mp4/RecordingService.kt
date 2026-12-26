@@ -268,12 +268,13 @@ private class ScreenAudioRecorder(
         dm: DisplayMetrics,
         caps: android.media.MediaCodecInfo.VideoCapabilities
     ): Pair<Int, Int> {
-        // Fixed portrait Full HD for TikTok; never silently downgrade.
-        val width = VIDEO_WIDTH
-        val height = VIDEO_HEIGHT
+        // Full HD canvas follows the device orientation at recording start.
+        val landscape = dm.widthPixels > dm.heightPixels
+        val width = if (landscape) VIDEO_HEIGHT else VIDEO_WIDTH
+        val height = if (landscape) VIDEO_WIDTH else VIDEO_HEIGHT
         if (!caps.areSizeAndRateSupported(width, height, VIDEO_FRAME_RATE.toDouble())) {
             throw IllegalStateException(
-                "Bu cihaz 1080p 60 FPS H.264 yazısını dəstəkləmir. Qeyd başladılmadı."
+                "Bu cihaz seçilmiş ekran istiqamətində 1080p 60 FPS H.264 yazısını dəstəkləmir. Qeyd başladılmadı."
             )
         }
         if (!caps.bitrateRange.contains(VIDEO_BIT_RATE)) {
