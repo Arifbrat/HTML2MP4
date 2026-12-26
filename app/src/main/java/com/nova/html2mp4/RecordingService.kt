@@ -29,6 +29,13 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.AtomicLong
+import android.media.AudioTimestamp
+import android.os.SystemClock
+import android.util.DisplayMetrics
+import android.view.WindowManager
+import android.media.MediaCodecList
 
 class RecordingService : Service() {
     private var recorder: ScreenAudioRecorder? = null
@@ -62,7 +69,10 @@ class RecordingService : Service() {
     }
 
     private fun beginRecording(intent: Intent) {
-        if (recorder != null) return
+        if (recorder != null) {
+            sendStatus("error", "Qeyd artıq aktivdir")
+            return
+        }
         createNotificationChannel()
         try {
             val notification = buildNotification("HTML səhifəsi qeydə alınır")
@@ -114,11 +124,16 @@ class RecordingService : Service() {
     private fun buildNotification(message: String): Notification {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val stopIntent = PendingIntent.getService(
+            this, 1, Intent(this, RecordingService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.presence_video_online)
             .setContentTitle("HTML2MP4")
             .setContentText(message)
             .setContentIntent(open)
+            .addAction(android.R.drawable.ic_media_pause, "Dayandır", stopIntent)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()
@@ -133,8 +148,6 @@ class RecordingService : Service() {
 
     override fun onDestroy() {
         recorder?.requestStop()
-        recorder = null
-        isRecording = false
         super.onDestroy()
     }
 }
@@ -148,6 +161,9 @@ private class ScreenAudioRecorder(
 ) {
     private val stopping = AtomicBoolean(false)
     private val finished = AtomicBoolean(false)
+    private val workerFailure = AtomicReference<Throwable?>(null)
+    private val videoSamplesWritten = AtomicLong(0L)
+    private var sessionBaseUs = 0L
     private val mainHandler = Handler(context.mainLooper)
     private var projection: MediaProjection? = null
     private var display: android.hardware.display.VirtualDisplay? = null
@@ -166,14 +182,15 @@ private class ScreenAudioRecorder(
             val manager = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             projection = manager.getMediaProjection(resultCode, resultData)
                 ?: throw IllegalStateException("MediaProjection sessiyası alınmadı")
-            createOutput()
+            sessionBaseUs = System.nanoTime() / 1_000L
             createEncoders()
             createAudioCapture()
+            createOutput()
 
-            val dm = context.resources.displayMetrics
-            val scale = minOf(1f, 1920f / maxOf(dm.widthPixels, dm.heightPixels).toFloat())
-            val width = ((dm.widthPixels * scale).toInt() / 2) * 2
-            val height = ((dm.heightPixels * scale).toInt() / 2) * 2
+            val dm = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            (context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(dm)
+            val (width, height) = videoSize(dm)
             projection?.registerCallback(object : MediaProjection.Callback() {
                 override fun onStop() { requestStop() }
             }, mainHandler)
@@ -195,7 +212,7 @@ private class ScreenAudioRecorder(
     }
 
     private fun createOutput() {
-        val filename = "HTML2MP4_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + ".mp4"
+        val filename = "HTML2MP4_" + SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date()) + ".mp4"
         val values = ContentValues().apply {
             put(MediaStore.Video.Media.DISPLAY_NAME, filename)
             put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
@@ -207,19 +224,20 @@ private class ScreenAudioRecorder(
         descriptor = context.contentResolver.openFileDescriptor(outputUri!!, "rw")
             ?: throw IllegalStateException("MP4 faylı açıla bilmədi")
         muxer = MediaMuxer(descriptor!!.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-        coordinator = MuxerCoordinator(muxer!!)
+        coordinator = MuxerCoordinator(muxer!!, sessionBaseUs) { videoSamplesWritten.incrementAndGet() }
     }
 
     private fun createEncoders() {
-        val dm = context.resources.displayMetrics
-        val scale = minOf(1f, 1920f / maxOf(dm.widthPixels, dm.heightPixels).toFloat())
-        val width = ((dm.widthPixels * scale).toInt() / 2) * 2
-        val height = ((dm.heightPixels * scale).toInt() / 2) * 2
+        val dm = DisplayMetrics()
+        @Suppress("DEPRECATION")
+        (context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(dm)
+        val (width, height) = videoSize(dm)
         val vf = MediaFormat.createVideoFormat("video/avc", width, height).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, android.media.MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
             setInteger(MediaFormat.KEY_BIT_RATE, 8_000_000)
             setInteger(MediaFormat.KEY_FRAME_RATE, 30)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+            setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000L)
         }
         videoCodec = MediaCodec.createEncoderByType("video/avc")
         videoCodec!!.configure(vf, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
@@ -234,6 +252,32 @@ private class ScreenAudioRecorder(
         audioCodec = MediaCodec.createEncoderByType("audio/mp4a-latm")
         audioCodec!!.configure(af, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         audioCodec!!.start()
+    }
+
+    private fun videoSize(dm: DisplayMetrics): Pair<Int, Int> {
+        val displayWidth = dm.widthPixels.coerceAtLeast(1)
+        val displayHeight = dm.heightPixels.coerceAtLeast(1)
+        val codecInfo = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.firstOrNull { info ->
+            info.isEncoder && info.supportedTypes.any { it.equals("video/avc", ignoreCase = true) }
+        } ?: throw IllegalStateException("H.264 encoder tapılmadı")
+        val caps = codecInfo.getCapabilitiesForType("video/avc").videoCapabilities
+        val scale = minOf(1f, 1920f / maxOf(displayWidth, displayHeight).toFloat())
+        val widthAlignment = caps.widthAlignment.coerceAtLeast(2)
+        val heightAlignment = caps.heightAlignment.coerceAtLeast(2)
+        var width = ((displayWidth * scale).toInt() / widthAlignment) * widthAlignment
+        var height = ((displayHeight * scale).toInt() / heightAlignment) * heightAlignment
+        width = width.coerceAtLeast(widthAlignment)
+        height = height.coerceAtLeast(heightAlignment)
+        while (!caps.isSizeSupported(width, height) && maxOf(width, height) > 640) {
+            width = ((width * 0.9f).toInt() / widthAlignment) * widthAlignment
+            height = ((height * 0.9f).toInt() / heightAlignment) * heightAlignment
+            width = width.coerceAtLeast(widthAlignment)
+            height = height.coerceAtLeast(heightAlignment)
+        }
+        if (!caps.isSizeSupported(width, height)) {
+            throw IllegalStateException("Bu ekran ölçüsü H.264 encoder tərəfindən dəstəklənmir")
+        }
+        return width to height
     }
 
     private fun createAudioCapture() {
@@ -285,29 +329,39 @@ private class ScreenAudioRecorder(
     private fun drainVideo() {
         var eos = false
         var signaled = false
+        var stopStartedAt = 0L
         try {
             val info = MediaCodec.BufferInfo()
             while (!eos) {
                 if (stopping.get() && !signaled) {
-                    try { videoCodec?.signalEndOfInputStream() } catch (_: Exception) {}
+                    try { videoCodec?.signalEndOfInputStream() }
+                    catch (error: Exception) { throw IllegalStateException("Video encoder EOS siqnalı göndərilmədi", error) }
                     signaled = true
+                    stopStartedAt = SystemClock.elapsedRealtime()
                 }
-                val codec = videoCodec ?: break
+                if (signaled && SystemClock.elapsedRealtime() - stopStartedAt > 5_000L) {
+                    throw IllegalStateException("Video encoder 5 saniyə ərzində dayandırılmadı")
+                }
+                val codec = videoCodec ?: throw IllegalStateException("Video encoder bağlandı")
                 val index = codec.dequeueOutputBuffer(info, 10_000)
                 when {
                     index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED ->
                         coordinator?.onFormat(MuxerCoordinator.VIDEO, codec.outputFormat)
                     index >= 0 -> {
-                        val buffer = codec.getOutputBuffer(index)
-                        if (buffer != null && info.size > 0 && (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
-                            coordinator?.write(MuxerCoordinator.VIDEO, buffer, info)
+                        try {
+                            val buffer = codec.getOutputBuffer(index)
+                            if (buffer != null && info.size > 0 && (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
+                                coordinator?.write(MuxerCoordinator.VIDEO, buffer, info)
+                            }
+                            eos = (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
+                        } finally {
+                            codec.releaseOutputBuffer(index, false)
                         }
-                        eos = (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
-                        codec.releaseOutputBuffer(index, false)
                     }
                 }
             }
         } catch (error: Exception) {
+            workerFailure.compareAndSet(null, error)
             Log.e("HTML2MP4", "Video encoder error", error)
         } finally { workerDone() }
     }
@@ -316,49 +370,90 @@ private class ScreenAudioRecorder(
         var frames = 0L
         var inputEos = false
         var outputEos = false
-        val pcm = ByteArray(16 * 1024)
+        var zeroReads = 0
+        var stopStartedAt = 0L
+        val pcm = ByteArray(4 * 1024)
         val info = MediaCodec.BufferInfo()
         try {
             val capture = playbackCapture ?: throw IllegalStateException("Daxili audio capture yoxdur")
             val codec = audioCodec ?: throw IllegalStateException("Audio encoder yoxdur")
             while (!outputEos) {
-                if (!stopping.get() && !inputEos) {
+                if (stopping.get() && stopStartedAt == 0L) stopStartedAt = SystemClock.elapsedRealtime()
+                if (stopStartedAt != 0L && SystemClock.elapsedRealtime() - stopStartedAt > 5_000L) {
+                    throw IllegalStateException("Audio encoder 5 saniyə ərzində dayandırılmadı")
+                }
+
+                if (!inputEos) {
                     val inputIndex = codec.dequeueInputBuffer(10_000)
                     if (inputIndex >= 0) {
-                        val input = codec.getInputBuffer(inputIndex) ?: continue
+                        val input = codec.getInputBuffer(inputIndex)
+                            ?: throw IllegalStateException("Audio encoder input buffer yoxdur")
                         input.clear()
-                        val read = try { capture.read(pcm, 0, minOf(pcm.size, input.remaining()), android.media.AudioRecord.READ_BLOCKING) }
-                            catch (_: Exception) { 0 }
-                        if (read > 0) {
-                            input.put(pcm, 0, read)
-                            val frameCount = read / (2 * CHANNELS)
-                            val pts = frames * 1_000_000L / SAMPLE_RATE
-                            frames += frameCount
-                            codec.queueInputBuffer(inputIndex, 0, read, pts, 0)
-                        } else codec.queueInputBuffer(inputIndex, 0, 0, frames * 1_000_000L / SAMPLE_RATE, 0)
-                    }
-                } else if (!inputEos) {
-                    val inputIndex = codec.dequeueInputBuffer(10_000)
-                    if (inputIndex >= 0) {
-                        codec.queueInputBuffer(inputIndex, 0, 0, frames * 1_000_000L / SAMPLE_RATE, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                        inputEos = true
+                        if (stopping.get()) {
+                            codec.queueInputBuffer(inputIndex, 0, 0, System.nanoTime() / 1_000L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            inputEos = true
+                        } else {
+                            val capacity = minOf(pcm.size, input.remaining())
+                            val rawRead = capture.read(pcm, 0, capacity, android.media.AudioRecord.READ_BLOCKING)
+                            if (rawRead > 0) {
+                                val read = rawRead - (rawRead % (2 * CHANNELS))
+                                if (read <= 0) {
+                                    codec.queueInputBuffer(inputIndex, 0, 0, System.nanoTime() / 1_000L, 0)
+                                    zeroReads++
+                                } else {
+                                    input.put(pcm, 0, read)
+                                    val chunkFrames = read / (2 * CHANNELS)
+                                    val timestamp = AudioTimestamp()
+                                    val ptsUs = if (
+                                        capture.getTimestamp(timestamp, android.media.AudioTimestamp.TIMEBASE_MONOTONIC) == android.media.AudioRecord.SUCCESS &&
+                                        timestamp.framePosition >= frames
+                                    ) {
+                                        timestamp.nanoTime / 1_000L -
+                                            ((timestamp.framePosition - frames) * 1_000_000L / SAMPLE_RATE)
+                                    } else {
+                                        System.nanoTime() / 1_000L -
+                                            (chunkFrames * 1_000_000L / SAMPLE_RATE)
+                                    }.coerceAtLeast(sessionBaseUs)
+                                    codec.queueInputBuffer(inputIndex, 0, read, ptsUs, 0)
+                                    frames += chunkFrames
+                                    zeroReads = 0
+                                }
+                            } else if (rawRead == 0) {
+                                codec.queueInputBuffer(inputIndex, 0, 0, System.nanoTime() / 1_000L, 0)
+                                zeroReads++
+                            } else {
+                                codec.queueInputBuffer(inputIndex, 0, 0, System.nanoTime() / 1_000L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                inputEos = true
+                                if (!stopping.get()) {
+                                    throw IllegalStateException("AudioRecord oxuma xətası: $rawRead")
+                                }
+                            }
+                            if (zeroReads > 20) throw IllegalStateException("AudioRecord ardıcıl boş blok qaytardı")
+                        }
                     }
                 }
-                val outputIndex = codec.dequeueOutputBuffer(info, 10_000)
-                when {
-                    outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED ->
+
+                var outputIndex = codec.dequeueOutputBuffer(info, 0)
+                while (outputIndex >= 0 || outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    if (outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                         coordinator?.onFormat(MuxerCoordinator.AUDIO, codec.outputFormat)
-                    outputIndex >= 0 -> {
-                        val buffer = codec.getOutputBuffer(outputIndex)
-                        if (buffer != null && info.size > 0 && (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
-                            coordinator?.write(MuxerCoordinator.AUDIO, buffer, info)
+                    } else {
+                        try {
+                            val buffer = codec.getOutputBuffer(outputIndex)
+                            if (buffer != null && info.size > 0 && (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
+                                coordinator?.write(MuxerCoordinator.AUDIO, buffer, info)
+                            }
+                            if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) outputEos = true
+                        } finally {
+                            codec.releaseOutputBuffer(outputIndex, false)
                         }
-                        outputEos = (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
-                        codec.releaseOutputBuffer(outputIndex, false)
                     }
+                    if (outputEos) break
+                    outputIndex = codec.dequeueOutputBuffer(info, 0)
                 }
             }
         } catch (error: Exception) {
+            workerFailure.compareAndSet(null, error)
             Log.e("HTML2MP4", "Audio encoder error", error)
         } finally { workerDone() }
     }
@@ -370,9 +465,19 @@ private class ScreenAudioRecorder(
     }
 
     private fun finishRecording() {
-        var failure: String? = null
-        try { coordinator?.finish() }
-        catch (error: Exception) {
+        var failure: String? = workerFailure.get()?.let {
+            "Qeyd zamanı encoder xətası: " + (it.localizedMessage ?: it.javaClass.simpleName)
+        }
+        try {
+            if (failure == null) {
+                coordinator?.finish()
+                if (videoSamplesWritten.get() <= 0L) {
+                    failure = "Video kadrı yazılmadı"
+                }
+            } else {
+                coordinator?.abort()
+            }
+        } catch (error: Exception) {
             failure = "MP4 muxer xətası: " + (error.localizedMessage ?: error.javaClass.simpleName)
             Log.e("HTML2MP4", "Muxer finalization error", error)
         }
@@ -404,17 +509,20 @@ private class ScreenAudioRecorder(
     }
 }
 
-private class MuxerCoordinator(private val muxer: MediaMuxer) {
+private class MuxerCoordinator(
+    private val muxer: MediaMuxer,
+    private val sessionBaseUs: Long,
+    private val onVideoSampleWritten: () -> Unit
+) {
     private data class Sample(val type: Int, val bytes: ByteArray, val pts: Long, val flags: Int)
     private var videoTrack = -1
     private var audioTrack = -1
     private var started = false
     private var completed = false
     private val waiting = ArrayList<Sample>()
-
-    // Surface-input video PTS can be based on the device's monotonic clock (time since boot).
-    // Each track is rebased to its first encoded sample so the MP4 starts near 00:00:00.
-    private val firstPtsByTrack = HashMap<Int, Long>()
+    private var waitingBytes = 0L
+    private val lastPtsByTrack = HashMap<Int, Long>()
+    private val maxWaitingBytes = 24L * 1024L * 1024L
 
     @Synchronized fun onFormat(type: Int, format: MediaFormat) {
         if (completed) return
@@ -423,31 +531,56 @@ private class MuxerCoordinator(private val muxer: MediaMuxer) {
         if (!started && videoTrack >= 0 && audioTrack >= 0) {
             muxer.start()
             started = true
-            waiting.forEach { writeSample(it) }
+            waiting.sortedBy { it.pts }.forEach { writeSample(it) }
             waiting.clear()
+            waitingBytes = 0L
         }
     }
 
     @Synchronized fun write(type: Int, source: ByteBuffer, info: MediaCodec.BufferInfo) {
         if (completed || info.size <= 0) return
-        val copy = source.duplicate()
-        copy.position(info.offset)
-        copy.limit(info.offset + info.size)
-        val bytes = ByteArray(info.size)
-        copy.get(bytes)
-        val sample = Sample(type, bytes, info.presentationTimeUs, info.flags)
-        if (!started) waiting.add(sample) else writeSample(sample)
+        val relativePts = (info.presentationTimeUs - sessionBaseUs).coerceAtLeast(0L)
+        if (!started) {
+            if (waitingBytes + info.size > maxWaitingBytes) {
+                throw IllegalStateException("Encoder formatı gecikir: gözləmə buferi 24 MB limitini keçdi")
+            }
+            val copy = source.duplicate()
+            copy.position(info.offset)
+            copy.limit(info.offset + info.size)
+            val bytes = ByteArray(info.size)
+            copy.get(bytes)
+            waiting.add(Sample(type, bytes, relativePts, info.flags))
+            waitingBytes += info.size
+            return
+        }
+        writeDirect(type, source, info, relativePts)
     }
 
     private fun writeSample(sample: Sample) {
         val track = if (sample.type == VIDEO) videoTrack else audioTrack
         if (track < 0) return
-        val basePts = firstPtsByTrack.getOrPut(sample.type) { sample.pts }
-        val relativePts = (sample.pts - basePts).coerceAtLeast(0L)
+        val previous = lastPtsByTrack[sample.type]
+        if (previous != null && sample.pts <= previous) return
         val info = MediaCodec.BufferInfo().apply {
-            set(0, sample.bytes.size, relativePts, sample.flags)
+            set(0, sample.bytes.size, sample.pts, sample.flags)
         }
         muxer.writeSampleData(track, ByteBuffer.wrap(sample.bytes), info)
+        lastPtsByTrack[sample.type] = sample.pts
+        if (sample.type == VIDEO) onVideoSampleWritten()
+    }
+
+    private fun writeDirect(type: Int, source: ByteBuffer, sourceInfo: MediaCodec.BufferInfo, pts: Long) {
+        val track = if (type == VIDEO) videoTrack else audioTrack
+        if (track < 0) return
+        val previous = lastPtsByTrack[type]
+        if (previous != null && pts <= previous) return
+        val buffer = source.duplicate()
+        val info = MediaCodec.BufferInfo().apply {
+            set(sourceInfo.offset, sourceInfo.size, pts, sourceInfo.flags)
+        }
+        muxer.writeSampleData(track, buffer, info)
+        lastPtsByTrack[type] = pts
+        if (type == VIDEO) onVideoSampleWritten()
     }
 
     @Synchronized fun finish() {
@@ -455,6 +588,7 @@ private class MuxerCoordinator(private val muxer: MediaMuxer) {
         completed = true
         try {
             if (!started) throw IllegalStateException("Video/audio encoder formatı alınmadı")
+            if (lastPtsByTrack[VIDEO] == null) throw IllegalStateException("Video kadrı yazılmadı")
             muxer.stop()
         } finally { muxer.release() }
     }
@@ -463,6 +597,7 @@ private class MuxerCoordinator(private val muxer: MediaMuxer) {
         if (completed) return
         completed = true
         waiting.clear()
+        waitingBytes = 0L
         muxer.release()
     }
 
