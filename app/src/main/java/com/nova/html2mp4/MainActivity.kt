@@ -457,6 +457,11 @@ class MainActivity : Activity() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             required.add(Manifest.permission.RECORD_AUDIO)
         }
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            required.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
         if (required.isNotEmpty()) {
             @Suppress("DEPRECATION")
             requestPermissions(required.toTypedArray(), REQUEST_AUDIO)
