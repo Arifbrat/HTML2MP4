@@ -1,9 +1,25 @@
 # HTML2MP4
 
-Android app that renders a self-contained HTML page and records its screen plus eligible internal playback audio into one MP4. HTML controls the recording through AndroidRecorder.startRecording() and AndroidRecorder.stopRecording().
+Android app that renders an HTML page and records its screen plus eligible internal playback audio into one MP4. HTML controls recording through:
 
-## Build
-Pushes to main and manual workflow dispatch build a debug APK. The APK is uploaded as the HTML2MP4-debug artifact in GitHub Actions.
+```javascript
+AndroidRecorder.startRecording();
+// Start or continue the HTML animation/audio timeline here.
+AndroidRecorder.stopRecording();
+```
 
-## Notes
-Android requires user approval for each MediaProjection session and an ongoing foreground-service notification while recording. Internal playback audio is subject to Android playback-capture policies. The first version supports self-contained HTML (inline CSS/JS and embedded media); importing companion folders is a later step.
+## Get the APK
+
+Every successful push to `main` and every manual workflow run builds a debug APK and publishes it directly in the repository's **Releases** section. No Actions artifacts are uploaded or used.
+
+[Open GitHub Releases](https://github.com/Arifbrat/HTML2MP4/releases)
+
+## Recording details
+
+- Video is encoded as H.264 and audio as AAC in an MP4 container.
+- The video and audio timestamps are rebased to each track's first sample so the file duration starts at zero rather than the device's uptime.
+- Audio uses Android `AudioPlaybackCaptureConfiguration`; the microphone input source is not selected and ambient microphone audio is not recorded.
+- Android still requires the `RECORD_AUDIO` permission as a platform prerequisite for playback capture. The app explains this before showing the Android permission prompt.
+- Android requires user approval for each MediaProjection session and an ongoing foreground-service notification while recording.
+- Internal playback audio is subject to Android playback-capture policies. Some apps may block audio capture.
+- The current version supports a self-contained HTML file (inline CSS/JS and embedded media). Importing folders of companion assets is a later enhancement.
