@@ -152,7 +152,12 @@ class RecordingService : Service() {
     }
 
     override fun onDestroy() {
-        recorder?.requestStop()
+        val activeRecorder = recorder
+        if (activeRecorder != null) {
+            activeRecorder.requestStop()
+        } else {
+            isRecording = false
+        }
         super.onDestroy()
     }
 }
@@ -322,7 +327,6 @@ private class ScreenAudioRecorder(
     fun abortStart() {
         if (!finished.compareAndSet(false, true)) return
         stopping.set(true)
-        try { display?.release() } catch (_: Exception) {}
         releaseResources(abortMuxer = true)
         outputUri?.let { try { context.contentResolver.delete(it, null, null) } catch (_: Exception) {} }
     }
