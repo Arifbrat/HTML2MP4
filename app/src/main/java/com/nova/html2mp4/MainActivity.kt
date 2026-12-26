@@ -47,6 +47,7 @@ import androidx.core.content.ContextCompat
 class MainActivity : Activity() {
     private lateinit var webView: WebView
     private lateinit var statusView: TextView
+    private lateinit var selectOverlay: Button
     private lateinit var toolbar: LinearLayout
     private var htmlLoaded = false
     private val htmlLoader = Executors.newSingleThreadExecutor()
@@ -99,6 +100,7 @@ class MainActivity : Activity() {
             isAppearanceLightNavigationBars = false
         }
         buildInterface()
+        cleanupInterruptedFiles()
         ContextCompat.registerReceiver(this, statusReceiver, IntentFilter(RecordingService.ACTION_STATUS), ContextCompat.RECEIVER_NOT_EXPORTED)
         configureAudioCapturePolicy()
         setStatus("HTML faylını seç. Qeyd əmrlərini HTML özü göndərəcək.")
@@ -286,6 +288,8 @@ class MainActivity : Activity() {
                     if (url == "about:blank") return
                     installHtmlControls()
                     htmlLoaded = true
+                    selectOverlay.visibility = View.GONE
+                    webView.visibility = View.VISIBLE
                     toolbar.visibility = View.GONE
                     enterImmersiveHtmlMode()
                     setStatus("HTML hazırdır. Qeydiyyat HTML tərəfindən başladılacaq.")
@@ -297,35 +301,17 @@ class MainActivity : Activity() {
         root.addView(webView, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ))
-        // Keep the complete setup panel reachable on short screens.
-        // The panel scrolls independently while the WebView remains full-screen underneath.
-        val toolbarScroll = ScrollView(this).apply {
-            isFillViewport = false
-            clipToPadding = true
-            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
-            isVerticalScrollBarEnabled = true
-            setScrollBarFadeDuration(250)
-            setPadding(0, 0, 0, dp(4))
-            addView(toolbar, FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ))
+        webView.visibility = View.GONE
+        selectOverlay = makeButton("HTML faylını seç") { chooseHtml() }.apply {
+            textSize = 16f
+            minHeight = dp(58)
+            minimumHeight = dp(58)
+            elevation = dp(4).toFloat()
+            setPadding(dp(28), 0, dp(28), 0)
         }
-        root.addView(toolbarScroll, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-            Gravity.TOP
-        ).apply {
-            setMargins(dp(12), dp(12), dp(12), 0)
-        })
-        root.addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
-            val availableHeight = (view.height - dp(24)).coerceAtLeast(dp(180))
-            val params = toolbarScroll.layoutParams
-            val desiredHeight = minOf(toolbar.measuredHeight, availableHeight)
-            if (params.height != desiredHeight) {
-                params.height = desiredHeight
-                toolbarScroll.layoutParams = params
-            }
-        }
+        root.addView(selectOverlay, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, dp(58), Gravity.CENTER
+        ))
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
             val safe = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
@@ -335,6 +321,30 @@ class MainActivity : Activity() {
         }
         setContentView(root)
         ViewCompat.requestApplyInsets(root)
+    }
+
+    private fun cleanupInterruptedFiles() {
+        Thread({
+            try {
+                listOf(cacheDir, codeCacheDir, externalCacheDir).filterNotNull().forEach { dir ->
+                    dir.listFiles()?.forEach { it.deleteRecursively() }
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val collection = android.provider.MediaStore.Video.Media.getContentUri(android.provider.MediaStore.VOLUME_EXTERNAL)
+                    val projection = arrayOf(android.provider.MediaStore.Video.Media._ID)
+                    val selection = "${android.provider.MediaStore.Video.Media.RELATIVE_PATH}=? AND ${android.provider.MediaStore.Video.Media.IS_PENDING}=1"
+                    contentResolver.query(collection, projection, selection, arrayOf("Movies/HTML2MP4/"), null)?.use { cursor ->
+                        val idColumn = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Video.Media._ID)
+                        while (cursor.moveToNext()) {
+                            val id = cursor.getLong(idColumn)
+                            contentResolver.delete(android.content.ContentUris.withAppendedId(collection, id), null, null)
+                        }
+                    }
+                }
+            } catch (error: Exception) {
+                android.util.Log.w("HTML2MP4", "Interrupted-file cleanup failed", error)
+            }
+        }, "html2mp4-cleanup").start()
     }
 
     private fun roundedBackground(
@@ -443,11 +453,6 @@ class MainActivity : Activity() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             required.add(Manifest.permission.RECORD_AUDIO)
         }
-        if (Build.VERSION.SDK_INT >= 33 &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            required.add(Manifest.permission.POST_NOTIFICATIONS)
-        }
         if (required.isNotEmpty()) {
             @Suppress("DEPRECATION")
             requestPermissions(required.toTypedArray(), REQUEST_AUDIO)
@@ -551,10 +556,13 @@ class MainActivity : Activity() {
         } else {
             ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         }
-        webView.postDelayed({
-            val label = if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) "↻ Şaquli" else "↻ Yatay"
-            webView.evaluateJavascript("(function(){var b=document.getElementById('html2mp4-orientation');if(b)b.textContent='" + label + "';})();", null)
-        }, 450)
+        webView.postDelayed({ updateHtmlOrientationButton() }, 150)
+    }
+
+    private fun updateHtmlOrientationButton() {
+        if (!::webView.isInitialized || webView.url == "about:blank") return
+        val label = if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) "↻ Şaquli" else "↻ Yatay"
+        webView.evaluateJavascript("(function(){var b=document.getElementById('html2mp4-orientation');if(b)b.textContent='" + label + "';})();", null)
     }
 
     private fun installHtmlControls() {
@@ -571,7 +579,10 @@ class MainActivity : Activity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        if (htmlLoaded) enterImmersiveHtmlMode()
+        if (htmlLoaded) {
+            enterImmersiveHtmlMode()
+            updateHtmlOrientationButton()
+        }
     }
 
     override fun onResume() {
