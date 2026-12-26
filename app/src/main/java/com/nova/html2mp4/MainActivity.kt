@@ -306,12 +306,35 @@ class MainActivity : Activity() {
         root.addView(webView, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ))
-        root.addView(toolbar, FrameLayout.LayoutParams(
+        // Keep the complete setup panel reachable on short screens.
+        // The panel scrolls independently while the WebView remains full-screen underneath.
+        val toolbarScroll = ScrollView(this).apply {
+            isFillViewport = false
+            clipToPadding = true
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            isVerticalScrollBarEnabled = true
+            scrollbarFadeDuration = 250
+            setPadding(0, 0, 0, dp(4))
+            addView(toolbar, ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ))
+        }
+        root.addView(toolbarScroll, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
             Gravity.TOP
         ).apply {
             setMargins(dp(12), dp(12), dp(12), 0)
         })
+        root.addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
+            val availableHeight = (view.height - dp(24)).coerceAtLeast(dp(180))
+            val params = toolbarScroll.layoutParams
+            val desiredHeight = minOf(toolbar.measuredHeight, availableHeight)
+            if (params.height != desiredHeight) {
+                params.height = desiredHeight
+                toolbarScroll.layoutParams = params
+            }
+        }
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
             val safe = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
