@@ -7,6 +7,7 @@ import android.content.res.Configuration
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.ActivityNotFoundException
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.media.AudioManager
@@ -36,6 +37,7 @@ import java.util.concurrent.Executors
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import android.graphics.drawable.GradientDrawable
 import androidx.core.content.ContextCompat
 
@@ -47,6 +49,8 @@ class MainActivity : Activity() {
     private val htmlLoader = Executors.newSingleThreadExecutor()
     private var pendingStart = false
     private var projectionData: Intent? = null
+    private var orientationBeforeRecording = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    private var orientationLockedForRecording = false
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     private val projectionManager by lazy { getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager }
 
@@ -63,9 +67,19 @@ class MainActivity : Activity() {
             val message = intent.getStringExtra(RecordingService.EXTRA_MESSAGE) ?: state
             runOnUiThread {
                 setStatus(message)
-                if (state == "stopped" || state == "error") {
+                if (state == "recording") {
+                    if (!orientationLockedForRecording) {
+                        orientationBeforeRecording = requestedOrientation
+                        orientationLockedForRecording = true
+                    }
+                    requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LOCKED
+                } else if (state == "stopped" || state == "error") {
                     toolbar.visibility = View.VISIBLE
-                    if (state == "stopped") projectionData = null
+                    projectionData = null
+                    if (orientationLockedForRecording) {
+                        requestedOrientation = orientationBeforeRecording
+                        orientationLockedForRecording = false
+                    }
                 }
                 dispatchRecorderEvent(state, message)
             }
@@ -75,6 +89,10 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
         buildInterface()
         ContextCompat.registerReceiver(this, statusReceiver, IntentFilter(RecordingService.ACTION_STATUS), ContextCompat.RECEIVER_NOT_EXPORTED)
         configureAudioCapturePolicy()
@@ -131,8 +149,9 @@ class MainActivity : Activity() {
         brandRow.addView(brandText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         orientationButton = makeButton("↻ Yatay") { toggleOrientation() }.apply {
             textSize = 11f
-            minHeight = dp(38)
-            minimumHeight = dp(38)
+            minHeight = dp(46)
+            minimumHeight = dp(46)
+            contentDescription = "Ekran istiqamətini dəyiş"
             minWidth = dp(88)
             minimumWidth = dp(88)
             elevation = 0f
@@ -274,9 +293,11 @@ class MainActivity : Activity() {
                     val uri = request?.url ?: return null
                     val local = uri.scheme == "https" && uri.host == "html2mp4.local"
                     val embedded = uri.scheme == "data" || uri.scheme == "blob" || uri.scheme == "about"
-                    return if (local || embedded) null else WebResourceResponse(
-                        "text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0))
-                    )
+                    return when {
+                        local -> WebResourceResponse("text/plain", "UTF-8", 404, "Not Found", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+                        embedded -> null
+                        else -> WebResourceResponse("text/plain", "UTF-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+                    }
                 }
 
                 override fun onPageFinished(view: WebView?, url: String?) {
@@ -336,10 +357,15 @@ class MainActivity : Activity() {
     private fun chooseHtml() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
-            type = "text/html"
+            type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("text/html", "application/xhtml+xml"))
         }
-        @Suppress("DEPRECATION")
-        startActivityForResult(intent, REQUEST_HTML)
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQUEST_HTML)
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, "HTML faylı seçmək üçün fayl meneceri tapılmadı.", Toast.LENGTH_LONG).show()
+        }
     }
 
     @Deprecated("Legacy activity result used for broad Android compatibility")
@@ -443,15 +469,12 @@ class MainActivity : Activity() {
     private fun onHtmlStartRequested() {
         if (pendingStart || RecordingService.isRecording) return
         pendingStart = true
-        if (projectionData != null) {
-            launchRecordingService()
-        } else {
-            requestRecordingPermissions()
-        }
+        requestRecordingPermissions()
     }
 
     private fun launchRecordingService() {
         val data = projectionData ?: run { requestProjectionConsent(); return }
+        projectionData = null // MediaProjection consent data is single-use on modern Android.
         pendingStart = false
         val serviceIntent = Intent(this, RecordingService::class.java).apply {
             action = RecordingService.ACTION_START
@@ -460,10 +483,11 @@ class MainActivity : Activity() {
         }
         try {
             ContextCompat.startForegroundService(this, serviceIntent)
-            projectionData = null
             toolbar.visibility = View.GONE
             setStatus("Qeyd başladılır…")
         } catch (error: Exception) {
+            projectionData = null
+            pendingStart = false
             toolbar.visibility = View.VISIBLE
             setStatus("Qeyd başlatmaq olmadı: " + error.message)
             dispatchRecorderEvent("error", error.message ?: "Qeyd xətası")
@@ -478,10 +502,8 @@ class MainActivity : Activity() {
     }
 
     private fun configureAudioCapturePolicy() {
-        if (Build.VERSION.SDK_INT >= 29) {
-            val manager = getSystemService(AUDIO_SERVICE) as AudioManager
-            manager.allowedCapturePolicy = android.media.AudioAttributes.ALLOW_CAPTURE_BY_ALL
-        }
+        val manager = getSystemService(AUDIO_SERVICE) as AudioManager
+        manager.allowedCapturePolicy = android.media.AudioAttributes.ALLOW_CAPTURE_BY_ALL
     }
 
     private fun setStatus(message: String) {
