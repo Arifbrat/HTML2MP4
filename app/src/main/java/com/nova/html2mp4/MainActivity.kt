@@ -2,6 +2,8 @@ package com.nova.html2mp4
 
 import android.Manifest
 import android.app.Activity
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -20,11 +22,20 @@ import android.webkit.WebChromeClient
 import android.webkit.ValueCallback
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.webkit.MimeTypeMap
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
+import org.json.JSONObject
+import java.io.ByteArrayInputStream
+import java.util.concurrent.Executors
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import android.graphics.drawable.GradientDrawable
 import androidx.core.content.ContextCompat
 
@@ -32,6 +43,8 @@ class MainActivity : Activity() {
     private lateinit var webView: WebView
     private lateinit var statusView: TextView
     private lateinit var toolbar: LinearLayout
+    private lateinit var orientationButton: Button
+    private val htmlLoader = Executors.newSingleThreadExecutor()
     private var pendingStart = false
     private var projectionData: Intent? = null
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
@@ -61,8 +74,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = android.graphics.Color.rgb(16, 19, 27)
-        window.navigationBarColor = android.graphics.Color.rgb(16, 19, 27)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         buildInterface()
         ContextCompat.registerReceiver(this, statusReceiver, IntentFilter(RecordingService.ACTION_STATUS), ContextCompat.RECEIVER_NOT_EXPORTED)
         configureAudioCapturePolicy()
@@ -80,6 +92,8 @@ class MainActivity : Activity() {
             setPadding(dp(18), dp(17), dp(18), dp(16))
             background = roundedBackground(0xF0141B2A.toInt(), 0xFF26334A.toInt(), 1, 24)
             elevation = dp(10).toFloat()
+            isClickable = true
+            isFocusable = true
         }
 
         val brandRow = LinearLayout(this).apply {
@@ -115,15 +129,17 @@ class MainActivity : Activity() {
             setTextColor(0xFF8995AD.toInt())
         })
         brandRow.addView(brandText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        brandRow.addView(TextView(this).apply {
-            text = "STUDIO"
-            textSize = 9f
-            letterSpacing = 1.4f
-            typeface = android.graphics.Typeface.DEFAULT_BOLD
-            setTextColor(0xFFB7C5FF.toInt())
-            setPadding(dp(10), dp(6), dp(10), dp(6))
-            background = roundedBackground(0x223F69FF, 0x554F75FF, 1, 30)
-        })
+        orientationButton = makeButton("↻ Yatay") { toggleOrientation() }.apply {
+            textSize = 11f
+            minHeight = dp(38)
+            minimumHeight = dp(38)
+            minWidth = dp(88)
+            minimumWidth = dp(88)
+            elevation = 0f
+            setPadding(dp(8), 0, dp(8), 0)
+        }
+        brandRow.addView(orientationButton)
+        updateOrientationButton()
         toolbar.addView(brandRow)
 
         val heading = TextView(this).apply {
@@ -189,8 +205,12 @@ class MainActivity : Activity() {
             setBackgroundColor(android.graphics.Color.rgb(8, 11, 18))
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
-            settings.allowFileAccess = true
-            settings.allowContentAccess = true
+            settings.allowFileAccess = false
+            settings.allowContentAccess = true // Required for WebView's native file chooser result URIs.
+            settings.allowFileAccessFromFileURLs = false
+            settings.allowUniversalAccessFromFileURLs = false
+            settings.javaScriptCanOpenWindowsAutomatically = false
+            settings.setSupportMultipleWindows(false)
             settings.mediaPlaybackRequiresUserGesture = false
             webChromeClient = object : WebChromeClient() {
                 override fun onShowFileChooser(
@@ -206,8 +226,17 @@ class MainActivity : Activity() {
                         ?.toTypedArray()
                         ?: emptyArray()
                     val mimeTypes = acceptedTypes.flatMap { type ->
-                        type.split(",").map { value -> value.trim().lowercase() }
-                    }.filter { it.isNotBlank() }.distinct()
+                        type.split(",").mapNotNull { raw ->
+                            val value = raw.trim().lowercase()
+                            when {
+                                value.isBlank() -> null
+                                value.startsWith(".") -> MimeTypeMap.getSingleton()
+                                    .getMimeTypeFromExtension(value.removePrefix("."))
+                                value.contains("/") -> value
+                                else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(value)
+                            }
+                        }
+                    }.distinct()
                     val isVisualMedia = mimeTypes.isNotEmpty() &&
                         mimeTypes.all { it.startsWith("image/") || it.startsWith("video/") }
 
@@ -236,6 +265,20 @@ class MainActivity : Activity() {
                 }
             }
             webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                    val uri = request?.url ?: return true
+                    return uri.scheme != "https" || uri.host != "html2mp4.local"
+                }
+
+                override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                    val uri = request?.url ?: return null
+                    val local = uri.scheme == "https" && uri.host == "html2mp4.local"
+                    val embedded = uri.scheme == "data" || uri.scheme == "blob" || uri.scheme == "about"
+                    return if (local || embedded) null else WebResourceResponse(
+                        "text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0))
+                    )
+                }
+
                 override fun onPageFinished(view: WebView?, url: String?) {
                     setStatus("HTML hazırdır. Qeydiyyat HTML tərəfindən başladılacaq.")
                 }
@@ -252,7 +295,15 @@ class MainActivity : Activity() {
         ).apply {
             setMargins(dp(12), dp(12), dp(12), 0)
         })
+        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+            val safe = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+            insets
+        }
         setContentView(root)
+        ViewCompat.requestApplyInsets(root)
     }
 
     private fun roundedBackground(
@@ -323,14 +374,25 @@ class MainActivity : Activity() {
     }
 
     private fun loadHtml(uri: Uri) {
-        try {
-            val html = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-                ?: throw IllegalStateException("HTML faylı oxunmadı")
-            webView.loadDataWithBaseURL("https://html2mp4.local/", html, "text/html", "UTF-8", null)
-            setStatus("HTML yükləndi. İlk versiyada HTML bir fayl daxilində olmalıdır.")
-        } catch (error: Exception) {
-            Toast.makeText(this, "HTML açılmadı: " + error.message, Toast.LENGTH_LONG).show()
-            setStatus("HTML faylı açıla bilmədi.")
+        setStatus("HTML faylı oxunur…")
+        htmlLoader.execute {
+            try {
+                val html = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                    ?: throw IllegalStateException("HTML faylı oxunmadı")
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        webView.loadDataWithBaseURL("https://html2mp4.local/", html, "text/html", "UTF-8", null)
+                        setStatus("HTML yükləndi. İlk versiyada HTML bir fayl daxilində olmalıdır.")
+                    }
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        Toast.makeText(this, "HTML açılmadı: " + error.message, Toast.LENGTH_LONG).show()
+                        setStatus("HTML faylı açıla bilmədi.")
+                    }
+                }
+            }
         }
     }
 
@@ -410,14 +472,14 @@ class MainActivity : Activity() {
 
     private fun dispatchRecorderEvent(state: String, message: String) {
         if (!::webView.isInitialized) return
-        val safeState = state.replace("\\", "\\\\").replace("'", "\\'")
-        val safeMessage = message.replace("\\", "\\\\").replace("'", "\\'").replace("\n", " ")
-        webView.post {
-            webView.evaluateJavascript(
-                "window.dispatchEvent(new CustomEvent('androidrecorderstatus',{detail:{state:'" + safeState + "',message:'" + safeMessage + "'}}));",
-                null
-            )
-        }
+        val detail = JSONObject()
+            .put("state", state)
+            .put("message", message)
+            .toString()
+        webView.evaluateJavascript(
+            "window.dispatchEvent(new CustomEvent('androidrecorderstatus',{detail:$detail}));",
+            null
+        )
     }
 
     private inner class AndroidRecorderBridge {
@@ -426,11 +488,46 @@ class MainActivity : Activity() {
         @JavascriptInterface fun isRecording(): Boolean = RecordingService.isRecording
     }
 
+    private fun toggleOrientation() {
+        val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        requestedOrientation = if (isLandscape) {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        }
+    }
+
+    private fun updateOrientationButton() {
+        if (!::orientationButton.isInitialized) return
+        val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        orientationButton.text = if (isLandscape) "↻ Şaquli" else "↻ Yatay"
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        updateOrientationButton()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::toolbar.isInitialized && !RecordingService.isRecording) toolbar.visibility = View.VISIBLE
+        updateOrientationButton()
+    }
+
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     override fun onDestroy() {
         try { unregisterReceiver(statusReceiver) } catch (_: Exception) { }
-        if (::webView.isInitialized) webView.destroy()
+        fileChooserCallback?.onReceiveValue(null)
+        fileChooserCallback = null
+        htmlLoader.shutdown()
+        if (::webView.isInitialized) {
+            webView.stopLoading()
+            webView.removeJavascriptInterface("AndroidRecorder")
+            webView.loadUrl("about:blank")
+            webView.removeAllViews()
+            webView.destroy()
+        }
         super.onDestroy()
     }
 }
