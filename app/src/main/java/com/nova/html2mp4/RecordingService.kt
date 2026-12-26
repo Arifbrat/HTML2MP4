@@ -134,7 +134,7 @@ class RecordingService : Service() {
             .setContentTitle("HTML2MP4")
             .setContentText(message)
             .setContentIntent(open)
-            .addAction(android.R.drawable.ic_media_pause, "Dayandır", stopIntent)
+            .addAction(android.R.drawable.ic_media_pause, "Çəkilişi bitir", stopIntent)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .build()
@@ -504,8 +504,13 @@ private class ScreenAudioRecorder(
             try {
                 val updated = context.contentResolver.update(uri, ContentValues().apply {
                     put(MediaStore.Video.Media.IS_PENDING, 0)
+                    put(MediaStore.Video.Media.DATE_MODIFIED, System.currentTimeMillis() / 1000L)
                 }, null, null)
                 if (updated <= 0) throw IllegalStateException("MP4 faylı qalereyada aktivləşdirilmədi")
+                context.contentResolver.notifyChange(uri, null)
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                    context.sendBroadcast(Intent(Intent.ACTION_MEDIA_SCANNER_SCAN_FILE, uri))
+                }
             } catch (error: Exception) {
                 failure = "MP4 faylı qalereyada tamamlana bilmədi: " + error.localizedMessage
             }
