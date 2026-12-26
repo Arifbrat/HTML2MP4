@@ -52,8 +52,6 @@ class MainActivity : Activity() {
     private var htmlLoaded = false
     private val htmlLoader = Executors.newSingleThreadExecutor()
     private var pendingStart = false
-    private var orientationBeforeRecording = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-    private var recordingOrientationLocked = false
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     private val projectionManager by lazy { getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager }
 
@@ -71,23 +69,13 @@ class MainActivity : Activity() {
             val message = intent.getStringExtra(RecordingService.EXTRA_MESSAGE) ?: state
             runOnUiThread {
                 setStatus(message)
-                if (state == "recording") {
-                    if (!recordingOrientationLocked) {
-                        orientationBeforeRecording = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                        requestedOrientation = if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
-                            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-                        } else {
-                            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                        }
-                        recordingOrientationLocked = true
-                    }
-                } else if (state == "stopped" || state == "error") {
-                    if (recordingOrientationLocked) {
-                        requestedOrientation = orientationBeforeRecording
-                        recordingOrientationLocked = false
-                    }
-                }
+                // Keep the user's selected orientation; starting capture must never rotate the Activity.
                 dispatchRecorderEvent(state, message)
+                if (state == "recording") {
+                    resumeHtmlPlaybackAfterReady()
+                } else if (state == "error" || state == "stopped") {
+                    releaseHtmlPlaybackWait()
+                }
             }
         }
     }
@@ -495,7 +483,27 @@ class MainActivity : Activity() {
     private fun onHtmlStartRequested() {
         if (pendingStart || RecordingService.isRecording) return
         pendingStart = true
+        pauseHtmlUntilRecorderReady()
+        dispatchRecorderEvent("preparing", "İcazələr və qeyd sistemi hazırlanır")
         requestRecordingPermissions()
+    }
+
+    // Freeze HTML media while Android permission dialogs are open.
+    private fun pauseHtmlUntilRecorderReady() {
+        if (!::webView.isInitialized) return
+        val script = "(function(){window.__html2mp4WaitingForRecorder=true;document.querySelectorAll('audio,video').forEach(function(m){try{m.pause();m.currentTime=0;}catch(e){}});window.dispatchEvent(new CustomEvent('androidrecorderprepare'));})();"
+        webView.evaluateJavascript(script, null)
+    }
+
+    private fun resumeHtmlPlaybackAfterReady() {
+        if (!::webView.isInitialized) return
+        val script = "(function(){window.__html2mp4WaitingForRecorder=false;document.querySelectorAll('audio,video').forEach(function(m){try{var p=m.play();if(p&&p.catch)p.catch(function(){});}catch(e){}});window.dispatchEvent(new CustomEvent('androidrecorderready'));})();"
+        webView.evaluateJavascript(script, null)
+    }
+
+    private fun releaseHtmlPlaybackWait() {
+        if (!::webView.isInitialized) return
+        webView.evaluateJavascript("window.__html2mp4WaitingForRecorder=false;window.dispatchEvent(new CustomEvent('androidrecordercancel'));", null)
     }
 
     private fun launchRecordingService(data: Intent) {
@@ -506,8 +514,7 @@ class MainActivity : Activity() {
             putExtra(RecordingService.EXTRA_RESULT_DATA, data)
         }
         try {
-            // Do not force portrait: the recorder selects portrait or landscape from the current display.
-            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            // Preserve the current orientation selected in the HTML screen.
             ContextCompat.startForegroundService(this, serviceIntent)
             toolbar.visibility = View.GONE
             enterImmersiveHtmlMode()
