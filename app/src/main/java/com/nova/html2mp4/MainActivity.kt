@@ -48,7 +48,7 @@ class MainActivity : Activity() {
     private lateinit var webView: WebView
     private lateinit var statusView: TextView
     private lateinit var toolbar: LinearLayout
-    private lateinit var orientationButton: Button
+    private var htmlLoaded = false
     private val htmlLoader = Executors.newSingleThreadExecutor()
     private var pendingStart = false
     private var orientationBeforeRecording = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -81,7 +81,6 @@ class MainActivity : Activity() {
                         recordingOrientationLocked = true
                     }
                 } else if (state == "stopped" || state == "error") {
-                    toolbar.visibility = View.VISIBLE
                     if (recordingOrientationLocked) {
                         requestedOrientation = orientationBeforeRecording
                         recordingOrientationLocked = false
@@ -147,18 +146,6 @@ class MainActivity : Activity() {
             setTextColor(0xFF8995AD.toInt())
         })
         brandRow.addView(brandText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        orientationButton = makeButton("↻ Yatay") { toggleOrientation() }.apply {
-            textSize = 11f
-            minHeight = dp(46)
-            minimumHeight = dp(46)
-            contentDescription = "Ekran istiqamətini dəyiş"
-            minWidth = dp(88)
-            minimumWidth = dp(88)
-            elevation = 0f
-            setPadding(dp(8), 0, dp(8), 0)
-        }
-        brandRow.addView(orientationButton)
-        updateOrientationButton()
         toolbar.addView(brandRow)
 
         val heading = TextView(this).apply {
@@ -297,6 +284,10 @@ class MainActivity : Activity() {
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     if (url == "about:blank") return
+                    installHtmlControls()
+                    htmlLoaded = true
+                    toolbar.visibility = View.GONE
+                    enterImmersiveHtmlMode()
                     setStatus("HTML hazırdır. Qeydiyyat HTML tərəfindən başladılacaq.")
                 }
             }
@@ -505,10 +496,11 @@ class MainActivity : Activity() {
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             ContextCompat.startForegroundService(this, serviceIntent)
             toolbar.visibility = View.GONE
+            enterImmersiveHtmlMode()
             setStatus("Qeyd başladılır…")
         } catch (error: Exception) {
             pendingStart = false
-            toolbar.visibility = View.VISIBLE
+            toolbar.visibility = if (htmlLoaded) View.GONE else View.VISIBLE
             setStatus("Qeyd başlatmaq olmadı: " + error.message)
             dispatchRecorderEvent("error", error.message ?: "Qeyd xətası")
         }
@@ -545,34 +537,51 @@ class MainActivity : Activity() {
         @JavascriptInterface fun startRecording() { runOnUiThread { onHtmlStartRequested() } }
         @JavascriptInterface fun stopRecording() { runOnUiThread { onHtmlStopRequested() } }
         @JavascriptInterface fun isRecording(): Boolean = RecordingService.isRecording
+        @JavascriptInterface fun toggleOrientation() {
+            runOnUiThread {
+                if (!RecordingService.isRecording) toggleOrientationFromHtml()
+            }
+        }
     }
 
-    private fun toggleOrientation() {
+    private fun toggleOrientationFromHtml() {
         val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         requestedOrientation = if (isLandscape) {
             ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         } else {
             ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         }
+        webView.postDelayed({
+            val label = if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) "↻ Şaquli" else "↻ Yatay"
+            webView.evaluateJavascript("(function(){var b=document.getElementById('html2mp4-orientation');if(b)b.textContent='" + label + "';})();", null)
+        }, 450)
     }
 
-    private fun updateOrientationButton() {
-        if (!::orientationButton.isInitialized) return
-        val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-        orientationButton.text = if (isLandscape) "↻ Şaquli" else "↻ Yatay"
+    private fun installHtmlControls() {
+        val script = "(function(){if(document.getElementById('html2mp4-orientation'))return;var b=document.createElement('button');b.id='html2mp4-orientation';b.type='button';b.textContent=(screen.orientation&&screen.orientation.type&&screen.orientation.type.indexOf('landscape')>=0)?'↻ Şaquli':'↻ Yatay';b.setAttribute('aria-label','Ekranı şaquli və ya yatay çevir');b.style.cssText='position:fixed;z-index:2147483647;top:calc(env(safe-area-inset-top,0px) + 12px);right:12px;padding:10px 15px;border:1px solid rgba(255,255,255,.24);border-radius:999px;background:rgba(15,20,32,.78);color:#fff;font:600 13px sans-serif;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:0 4px 18px rgba(0,0,0,.24);';b.addEventListener('click',function(){if(window.AndroidRecorder&&!AndroidRecorder.isRecording())AndroidRecorder.toggleOrientation();});(document.body||document.documentElement).appendChild(b);})();"
+        webView.evaluateJavascript(script, null)
+    }
+
+    private fun enterImmersiveHtmlMode() {
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            hide(WindowInsetsCompat.Type.systemBars())
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        updateOrientationButton()
+        if (htmlLoaded) enterImmersiveHtmlMode()
     }
 
     override fun onResume() {
         super.onResume()
-        if (::toolbar.isInitialized && !RecordingService.isRecording) {
+        if (htmlLoaded) {
+            toolbar.visibility = View.GONE
+            enterImmersiveHtmlMode()
+        } else if (::toolbar.isInitialized && !RecordingService.isRecording) {
             toolbar.visibility = View.VISIBLE
         }
-        updateOrientationButton()
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
