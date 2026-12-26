@@ -76,7 +76,6 @@ class MainActivity : Activity() {
                     requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LOCKED
                 } else if (state == "stopped" || state == "error") {
                     toolbar.visibility = View.VISIBLE
-                    projectionData = null
                     if (orientationLockedForRecording) {
                         requestedOrientation = orientationBeforeRecording
                         orientationLockedForRecording = false
@@ -257,6 +256,8 @@ class MainActivity : Activity() {
                             }
                         }
                     }.distinct()
+                    val isVisualMedia = mimeTypes.isNotEmpty() &&
+                        mimeTypes.all { it.startsWith("image/") || it.startsWith("video/") }
                     val chooserIntent = Intent(
                         if (isVisualMedia) Intent.ACTION_GET_CONTENT else Intent.ACTION_OPEN_DOCUMENT
                     ).apply {
