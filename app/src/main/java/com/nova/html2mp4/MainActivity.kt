@@ -482,12 +482,21 @@ class MainActivity : Activity() {
             putExtra(RecordingService.EXTRA_RESULT_DATA, data)
         }
         try {
+            if (!orientationLockedForRecording) {
+                orientationBeforeRecording = requestedOrientation
+                orientationLockedForRecording = true
+            }
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LOCKED
             ContextCompat.startForegroundService(this, serviceIntent)
             toolbar.visibility = View.GONE
             setStatus("Qeyd başladılır…")
         } catch (error: Exception) {
             projectionData = null
             pendingStart = false
+            if (orientationLockedForRecording) {
+                requestedOrientation = orientationBeforeRecording
+                orientationLockedForRecording = false
+            }
             toolbar.visibility = View.VISIBLE
             setStatus("Qeyd başlatmaq olmadı: " + error.message)
             dispatchRecorderEvent("error", error.message ?: "Qeyd xətası")
