@@ -71,9 +71,9 @@ class MainActivity : Activity() {
                 setStatus(message)
                 // Keep the user's selected orientation; starting capture must never rotate the Activity.
                 dispatchRecorderEvent(state, message)
-                if (state == "recording") {
+                if (state == "recording" || state == "error") {
                     resumeHtmlPlaybackAfterReady()
-                } else if (state == "error" || state == "stopped") {
+                } else if (state == "stopped") {
                     releaseHtmlPlaybackWait()
                 }
             }
@@ -402,6 +402,7 @@ class MainActivity : Activity() {
                     if (resultCode != RESULT_OK) {
                         setStatus("Ekran yazısı icazəsi verilmədi.")
                         dispatchRecorderEvent("error", "Ekran yazısı icazəsi verilmədi")
+                resumeHtmlPlaybackAfterReady()
                     }
                 }
             }
@@ -471,6 +472,7 @@ class MainActivity : Activity() {
                 pendingStart = false
                 setStatus("Daxili audio icazəsi verilmədi. Mikrofon istifadə edilmir.")
                 dispatchRecorderEvent("error", "Audio icazəsi verilmədi")
+                resumeHtmlPlaybackAfterReady()
             }
         }
     }
@@ -491,13 +493,13 @@ class MainActivity : Activity() {
     // Freeze HTML media while Android permission dialogs are open.
     private fun pauseHtmlUntilRecorderReady() {
         if (!::webView.isInitialized) return
-        val script = "(function(){window.__html2mp4WaitingForRecorder=true;document.querySelectorAll('audio,video').forEach(function(m){try{m.pause();m.currentTime=0;}catch(e){}});window.dispatchEvent(new CustomEvent('androidrecorderprepare'));})();"
+        val script = "(function(){window.__html2mp4WaitingForRecorder=true;document.querySelectorAll('audio,video').forEach(function(m){try{m.__html2mp4WasPlaying=!m.paused;m.pause();if(m.__html2mp4WasPlaying)m.currentTime=0;}catch(e){}});window.dispatchEvent(new CustomEvent('androidrecorderprepare'));})();"
         webView.evaluateJavascript(script, null)
     }
 
     private fun resumeHtmlPlaybackAfterReady() {
         if (!::webView.isInitialized) return
-        val script = "(function(){window.__html2mp4WaitingForRecorder=false;document.querySelectorAll('audio,video').forEach(function(m){try{var p=m.play();if(p&&p.catch)p.catch(function(){});}catch(e){}});window.dispatchEvent(new CustomEvent('androidrecorderready'));})();"
+        val script = "(function(){window.__html2mp4WaitingForRecorder=false;document.querySelectorAll('audio,video').forEach(function(m){try{if(m.__html2mp4WasPlaying){m.__html2mp4WasPlaying=false;var p=m.play();if(p&&p.catch)p.catch(function(){});}}catch(e){}});window.dispatchEvent(new CustomEvent('androidrecorderready'));})();"
         webView.evaluateJavascript(script, null)
     }
 
@@ -524,6 +526,7 @@ class MainActivity : Activity() {
             toolbar.visibility = if (htmlLoaded) View.GONE else View.VISIBLE
             setStatus("Qeyd başlatmaq olmadı: " + error.message)
             dispatchRecorderEvent("error", error.message ?: "Qeyd xətası")
+            resumeHtmlPlaybackAfterReady()
         }
     }
 
