@@ -363,6 +363,7 @@ private class ScreenAudioRecorder(
         } catch (error: Exception) {
             workerFailure.compareAndSet(null, error)
             Log.e("HTML2MP4", "Video encoder error", error)
+            requestStop()
         } finally { workerDone() }
     }
 
@@ -455,6 +456,7 @@ private class ScreenAudioRecorder(
         } catch (error: Exception) {
             workerFailure.compareAndSet(null, error)
             Log.e("HTML2MP4", "Audio encoder error", error)
+            requestStop()
         } finally { workerDone() }
     }
 
@@ -575,8 +577,10 @@ private class MuxerCoordinator(
         val previous = lastPtsByTrack[type]
         if (previous != null && pts <= previous) return
         val buffer = source.duplicate()
+        buffer.position(sourceInfo.offset)
+        buffer.limit(sourceInfo.offset + sourceInfo.size)
         val info = MediaCodec.BufferInfo().apply {
-            set(sourceInfo.offset, sourceInfo.size, pts, sourceInfo.flags)
+            set(0, sourceInfo.size, pts, sourceInfo.flags)
         }
         muxer.writeSampleData(track, buffer, info)
         lastPtsByTrack[type] = pts
