@@ -463,17 +463,37 @@ class MainActivity : Activity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQUEST_AUDIO) {
-            val audioIndex = permissions.indexOf(Manifest.permission.RECORD_AUDIO)
-            val audioGranted = audioIndex < 0 ||
-                (audioIndex < grantResults.size && grantResults[audioIndex] == PackageManager.PERMISSION_GRANTED)
-            if (audioGranted) {
-                if (pendingStart) requestProjectionConsent()
-            } else {
+            val audioGranted = ContextCompat.checkSelfPermission(
+                this, Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+            val notificationsGranted = Build.VERSION.SDK_INT < 33 ||
+                ContextCompat.checkSelfPermission(
+                    this, Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+
+            if (!audioGranted) {
                 pendingStart = false
                 setStatus("Daxili audio icazəsi verilmədi. Mikrofon istifadə edilmir.")
+                Toast.makeText(this, "Daxili audio icazəsi verilməlidir.", Toast.LENGTH_LONG).show()
                 dispatchRecorderEvent("error", "Audio icazəsi verilmədi")
                 resumeHtmlPlaybackAfterReady()
+                return
             }
+
+            if (!notificationsGranted) {
+                pendingStart = false
+                setStatus("Bildiriş icazəsi verilmədi. Çəkilişi bildiriş panelindən idarə etmək üçün icazəni aktiv et.")
+                Toast.makeText(
+                    this,
+                    "HTML2MP4 bildirişlərini aktiv et: Parametrlər → Tətbiqlər → HTML2MP4 → Bildirişlər.",
+                    Toast.LENGTH_LONG
+                ).show()
+                dispatchRecorderEvent("error", "Bildiriş icazəsi verilmədi")
+                resumeHtmlPlaybackAfterReady()
+                return
+            }
+
+            if (pendingStart) requestProjectionConsent()
         }
     }
 
