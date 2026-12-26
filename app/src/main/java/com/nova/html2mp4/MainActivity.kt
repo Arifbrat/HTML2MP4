@@ -501,7 +501,8 @@ class MainActivity : Activity() {
                 orientationBeforeRecording = requestedOrientation
                 orientationLockedForRecording = true
             }
-            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LOCKED
+            // Every exported recording uses the TikTok portrait canvas (9:16).
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             ContextCompat.startForegroundService(this, serviceIntent)
             toolbar.visibility = View.GONE
             setStatus("Qeyd başladılır…")
