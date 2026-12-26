@@ -35,7 +35,6 @@ import android.media.AudioTimestamp
 import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.view.WindowManager
-import android.media.MediaCodecList
 
 class RecordingService : Service() {
     private var recorder: ScreenAudioRecorder? = null
@@ -164,6 +163,9 @@ private class ScreenAudioRecorder(
     private val workerFailure = AtomicReference<Throwable?>(null)
     private val videoSamplesWritten = AtomicLong(0L)
     private var sessionBaseUs = 0L
+    private var captureWidth = 0
+    private var captureHeight = 0
+    private var captureDensityDpi = 0
     private val mainHandler = Handler(context.mainLooper)
     private var projection: MediaProjection? = null
     private var display: android.hardware.display.VirtualDisplay? = null
@@ -187,15 +189,11 @@ private class ScreenAudioRecorder(
             createAudioCapture()
             createOutput()
 
-            val dm = DisplayMetrics()
-            @Suppress("DEPRECATION")
-            (context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(dm)
-            val (width, height) = videoSize(dm)
             projection?.registerCallback(object : MediaProjection.Callback() {
                 override fun onStop() { requestStop() }
             }, mainHandler)
             display = projection?.createVirtualDisplay(
-                "HTML2MP4", width, height, dm.densityDpi,
+                "HTML2MP4", captureWidth, captureHeight, captureDensityDpi,
                 android.hardware.display.DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                 videoSurface, null, mainHandler
             ) ?: throw IllegalStateException("VirtualDisplay yaradıla bilmədi")
@@ -231,7 +229,12 @@ private class ScreenAudioRecorder(
         val dm = DisplayMetrics()
         @Suppress("DEPRECATION")
         (context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(dm)
-        val (width, height) = videoSize(dm)
+        captureDensityDpi = dm.densityDpi
+        videoCodec = MediaCodec.createEncoderByType("video/avc")
+        val caps = videoCodec!!.codecInfo.getCapabilitiesForType("video/avc").videoCapabilities
+        val (width, height) = videoSize(dm, caps)
+        captureWidth = width
+        captureHeight = height
         val vf = MediaFormat.createVideoFormat("video/avc", width, height).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, android.media.MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
             setInteger(MediaFormat.KEY_BIT_RATE, 8_000_000)
@@ -239,7 +242,6 @@ private class ScreenAudioRecorder(
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
             setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000L)
         }
-        videoCodec = MediaCodec.createEncoderByType("video/avc")
         videoCodec!!.configure(vf, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         videoSurface = videoCodec!!.createInputSurface()
         videoCodec!!.start()
@@ -254,13 +256,12 @@ private class ScreenAudioRecorder(
         audioCodec!!.start()
     }
 
-    private fun videoSize(dm: DisplayMetrics): Pair<Int, Int> {
+    private fun videoSize(
+        dm: DisplayMetrics,
+        caps: android.media.MediaCodecInfo.VideoCapabilities
+    ): Pair<Int, Int> {
         val displayWidth = dm.widthPixels.coerceAtLeast(1)
         val displayHeight = dm.heightPixels.coerceAtLeast(1)
-        val codecInfo = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.firstOrNull { info ->
-            info.isEncoder && info.supportedTypes.any { it.equals("video/avc", ignoreCase = true) }
-        } ?: throw IllegalStateException("H.264 encoder tapılmadı")
-        val caps = codecInfo.getCapabilitiesForType("video/avc").videoCapabilities
         val scale = minOf(1f, 1920f / maxOf(displayWidth, displayHeight).toFloat())
         val widthAlignment = caps.widthAlignment.coerceAtLeast(2)
         val heightAlignment = caps.heightAlignment.coerceAtLeast(2)
@@ -493,9 +494,10 @@ private class ScreenAudioRecorder(
         val uri = outputUri
         if (failure == null && uri != null) {
             try {
-                context.contentResolver.update(uri, ContentValues().apply {
+                val updated = context.contentResolver.update(uri, ContentValues().apply {
                     put(MediaStore.Video.Media.IS_PENDING, 0)
                 }, null, null)
+                if (updated <= 0) throw IllegalStateException("MP4 faylı qalereyada aktivləşdirilmədi")
             } catch (error: Exception) {
                 failure = "MP4 faylı qalereyada tamamlana bilmədi: " + error.localizedMessage
             }
