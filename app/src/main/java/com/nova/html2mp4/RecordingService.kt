@@ -17,6 +17,7 @@ import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
+import android.os.Looper
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
@@ -38,6 +39,7 @@ import android.view.WindowManager
 
 class RecordingService : Service() {
     private var recorder: ScreenAudioRecorder? = null
+    private val serviceMainHandler = Handler(Looper.getMainLooper())
 
     companion object {
         const val ACTION_START = "com.nova.html2mp4.action.START"
@@ -118,7 +120,29 @@ class RecordingService : Service() {
                     stopSelf()
                 })
             recorder = engine
-            engine.start()
+            Thread({
+                try {
+                    engine.start()
+                } catch (error: Exception) {
+                    Log.e("HTML2MP4", "Recorder initialization failed", error)
+                    engine.abortStart()
+                    serviceMainHandler.post {
+                        if (recorder === engine) recorder = null
+                        isRecording = false
+                        setPlaybackCapturePolicy(false)
+                        val cancelled = engine.wasCancelledDuringStart()
+                        val message = if (cancelled) {
+                            "Çəkiliş hazırlanarkən dayandırıldı"
+                        } else {
+                            "Qeyd başlatmaq olmadı: " +
+                                (error.localizedMessage ?: error.javaClass.simpleName)
+                        }
+                        sendStatus(if (cancelled) "stopped" else "error", message)
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf()
+                    }
+                }
+            }, "html2mp4-recorder-init").start()
         } catch (error: Exception) {
             Log.e("HTML2MP4", "Start failed", error)
             recorder?.abortStart()
@@ -225,9 +249,13 @@ private class ScreenAudioRecorder(
             val manager = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             projection = manager.getMediaProjection(resultCode, resultData)
                 ?: throw IllegalStateException("MediaProjection sessiyası alınmadı")
+            ensureNotStopping()
             createEncoders()
+            ensureNotStopping()
             createAudioCapture()
+            ensureNotStopping()
             createOutput()
+            ensureNotStopping()
 
             projection?.registerCallback(object : MediaProjection.Callback() {
                 override fun onStop() { requestStop() }
@@ -239,8 +267,10 @@ private class ScreenAudioRecorder(
                 android.hardware.display.DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                 videoSurface, null, mainHandler
             ) ?: throw IllegalStateException("VirtualDisplay yaradıla bilmədi")
+            ensureNotStopping()
 
             playbackCapture?.startRecording()
+            ensureNotStopping()
             workers = CountDownLatch(2)
             onStarted(captureWidth, captureHeight, captureFrameRate, captureBitRate)
             Thread({ drainVideo() }, "html2mp4-video").start()
@@ -303,8 +333,8 @@ private class ScreenAudioRecorder(
                 )
             }
             .sortedWith(
-                compareByDescending<EncoderCandidate> { it.advertisesTarget }
-                    .thenByDescending { it.hardware }
+                compareByDescending<EncoderCandidate> { it.hardware }
+                    .thenByDescending { it.advertisesTarget }
             )
             .toList()
 
@@ -428,6 +458,12 @@ private class ScreenAudioRecorder(
         if (playbackCapture?.state != android.media.AudioRecord.STATE_INITIALIZED) {
             throw IllegalStateException("Daxili audio yazısı başlatılmadı")
         }
+    }
+
+    fun wasCancelledDuringStart(): Boolean = stopping.get()
+
+    private fun ensureNotStopping() {
+        if (stopping.get()) throw IllegalStateException("Çəkiliş hazırlanarkən dayandırıldı")
     }
 
     fun requestStop() {
