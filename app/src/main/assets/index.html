@@ -2600,7 +2600,7 @@
               const uploaded = uploadBgImageToGL(img);
               root.style.setProperty('--cover', 'url("' + objectUrl + '")');
               if (!uploaded && webglReady) {
-                setLrcHint('Arxa fon WebGL teksturasına yüklənmədi; CSS görünüşü saxlanıldı.', true);
+                setCaptureStatus('Arxa fon WebGL teksturasına yüklənmədi; CSS görünüşü saxlanıldı.', true);
               } else if (!webglReady) {
                 hasCustomBg = true;
                 bgReady = false;
@@ -2610,7 +2610,7 @@
               if (token !== bgLoadToken || objectUrl !== bgObjectUrl) return;
               bgReady = false;
               hasCustomBg = false;
-              setLrcHint('Arxa fon şəkli açıla bilmədi.', true);
+              setCaptureStatus('Arxa fon şəkli açıla bilmədi.', true);
             };
             img.src = objectUrl;
           }
