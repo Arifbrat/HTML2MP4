@@ -88,10 +88,6 @@ def main() -> int:
             "const MAX_BG_VIDEO_TEXTURE_EDGE = 1280;",
             "const MAX_PLAYLIST_TRACKS = 20;",
             "let audioGraphAttempted = false;",
-            "uniform float uCaptureMode;",
-            "if (uCaptureMode > 0.5)",
-            "uLoc.uCaptureMode, nativeRecordingActive ? 1.0 : 0.0",
-            "uiNow - lastEqDomUpdate >= 1000 / 30",
         ),
         "bundled HTML player",
     )
@@ -111,7 +107,8 @@ def main() -> int:
             "VIDEO_WIDTH = 1080",
             "VIDEO_HEIGHT = 1920",
             "KEY_FRAME_RATE, TARGET_FPS",
-            "KEY_REPEAT_PREVIOUS_FRAME_AFTER",
+            "KEY_MAX_FPS_TO_ENCODER",
+            "setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, TARGET_FPS.toFloat())",
             "AVCProfileHigh",
             "AVCLevel42",
             "audio/mp4a-latm",
@@ -138,6 +135,10 @@ def main() -> int:
         ),
         "native recording service",
     )
+    if "KEY_REPEAT_PREVIOUS_FRAME_AFTER" in service:
+        print("ERROR: encoder must not auto-repeat frames; the capture renderer owns the 60 FPS timeline", file=sys.stderr)
+        return 1
+
     require_tokens(
         ACTIVITY,
         activity,

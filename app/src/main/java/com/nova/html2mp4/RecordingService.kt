@@ -488,13 +488,16 @@ private class ScreenAudioRecorder(
 
                             if (variant != "minimal") {
                                 setInteger(MediaFormat.KEY_PRIORITY, 0)
-                                setLong(
-                                    MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER,
-                                    1_000_000L / TARGET_FPS
-                                )
                                 if (Build.VERSION.SDK_INT >= 29) {
                                     setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
                                 }
+                            }
+                            // The GL capture renderer already produces deliberate
+                            // duplicate frames at 60Hz. Do not enable the encoder's
+                            // autonomous repeat-after-time feature as it can add
+                            // extra samples during GPU stalls. Cap surface input at 60.
+                            if (Build.VERSION.SDK_INT >= 29) {
+                                setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, TARGET_FPS.toFloat())
                             }
 
                             when (variant) {
