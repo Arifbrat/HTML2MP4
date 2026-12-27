@@ -3,16 +3,46 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+val ciRunNumber = providers.environmentVariable("GITHUB_RUN_NUMBER")
+    .orNull
+    ?.toIntOrNull()
+    ?.coerceAtLeast(1)
+    ?: 1
+
+val releaseKeyStorePath = providers.environmentVariable("ANDROID_KEYSTORE_PATH").orNull
+
 android {
     namespace = "com.nova.html2mp4"
     compileSdk = 35
+
     defaultConfig {
         applicationId = "com.nova.html2mp4"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = ciRunNumber
+        versionName = "1.1.$ciRunNumber"
     }
+
+    signingConfigs {
+        create("release") {
+            if (!releaseKeyStorePath.isNullOrBlank()) {
+                storeFile = file(releaseKeyStorePath)
+                storePassword = providers.environmentVariable("ANDROID_KEYSTORE_PASSWORD").orNull
+                keyAlias = providers.environmentVariable("ANDROID_KEY_ALIAS").orNull
+                keyPassword = providers.environmentVariable("ANDROID_KEY_PASSWORD").orNull
+            }
+        }
+    }
+
+    buildTypes {
+        getByName("release") {
+            isMinifyEnabled = false
+            if (!releaseKeyStorePath.isNullOrBlank()) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -25,4 +55,6 @@ kotlin {
     }
 }
 
-dependencies { implementation("androidx.core:core-ktx:1.15.0") }
+dependencies {
+    implementation("androidx.core:core-ktx:1.15.0")
+}
