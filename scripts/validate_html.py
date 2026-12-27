@@ -63,7 +63,7 @@ def main() -> int:
             print(f"ERROR: native recording integration missing: {token}", file=sys.stderr)
             return 1
 
-    scripts = re.findall(r"<script\\b[^>]*>([\\s\\S]*?)</script\\s*>", source, re.IGNORECASE)
+    scripts = re.findall(r"<script\b[^>]*>([\s\S]*?)</script\s*>", source, re.IGNORECASE)
     if not scripts:
         print("ERROR: no inline JavaScript found", file=sys.stderr)
         return 1
