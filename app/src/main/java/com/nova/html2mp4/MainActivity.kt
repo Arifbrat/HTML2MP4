@@ -109,6 +109,9 @@ class MainActivity : Activity() {
                     "stopped" -> {
                         pendingStart = false
                         serviceStartDispatched = false
+                        if (!htmlLoaded) {
+                            Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
+                        }
                         getSharedPreferences("html2mp4_status", Context.MODE_PRIVATE)
                             .edit().putBoolean("report_pending", false).apply()
                         restoreOrientationAfterRecording()
@@ -118,6 +121,9 @@ class MainActivity : Activity() {
                     "error" -> {
                         pendingStart = false
                         serviceStartDispatched = false
+                        if (!htmlLoaded) {
+                            Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
+                        }
                         getSharedPreferences("html2mp4_status", Context.MODE_PRIVATE)
                             .edit().putBoolean("report_pending", false).apply()
                         restoreOrientationAfterRecording()
@@ -997,6 +1003,7 @@ class MainActivity : Activity() {
             isAppearanceLightStatusBars = false
             isAppearanceLightNavigationBars = false
         }
+        if (::root.isInitialized) ViewCompat.requestApplyInsets(root)
     }
 
     private fun enterImmersiveHtmlMode() {
