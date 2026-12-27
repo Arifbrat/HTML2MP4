@@ -36,6 +36,8 @@ import android.widget.TextView
 import android.widget.Toast
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.util.UUID
 import java.util.concurrent.Executors
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
