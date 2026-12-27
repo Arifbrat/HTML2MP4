@@ -188,9 +188,13 @@ class RecordingService : Service() {
             .setContentText(message)
             .setContentIntent(open)
             .addAction(android.R.drawable.ic_media_pause, "Çəkilişi bitir", stopIntent)
+            // Keep the stop action in the compact notification controls.
             .setStyle(MediaStyle().setShowActionsInCompactView(0))
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOnlyAlertOnce(true)
             .setOngoing(true)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
             .build()
     }
 
