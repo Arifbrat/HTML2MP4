@@ -121,7 +121,9 @@ class RecordingService : Service() {
                 },
                 onFinished = { uri, error, measuredFps, maxFrameGapMs, longGapCount,
                                sourceFps, repeatedOutputFrames, unconsumedSourceFrames,
-                               videoDropped, audioDropped, audioPeakAmplitude ->
+                               videoDropped, audioDropped, audioPeakAmplitude,
+                               renderFps, averageEglSwapMs, maxEglSwapMs, slowEglSwapCount,
+                               sourceLongGaps, maxSourceGapMs ->
                     isRecording = false
                     isPreparing = false
                     recorder = null
@@ -132,9 +134,19 @@ class RecordingService : Service() {
                             "MP4 axını orta ${"%.2f".format(Locale.US, measuredFps)} FPS — 60 FPS hədəfinə çatmadı"
                         }
                         val sourceText = if (sourceFps > 0.0) {
-                            "ekran kadrları orta ${"%.1f".format(Locale.US, sourceFps)} FPS"
+                            "SurfaceTexture giriş callback-ləri orta ${"%.1f".format(Locale.US, sourceFps)}/s"
                         } else {
-                            "ekran kadr statistikası ölçülmədi"
+                            "SurfaceTexture giriş callback statistikası ölçülmədi"
+                        }
+                        val sourceGapText = if (sourceLongGaps > 0L) {
+                            "$sourceLongGaps giriş fasiləsi >25 ms, maksimum ${"%.0f".format(Locale.US, maxSourceGapMs)} ms"
+                        } else {
+                            "giriş callback fasilələri 25 ms-dən aşağıdır"
+                        }
+                        val pipelineText = if (renderFps > 0.0) {
+                            "EGL çıxışı ${"%.1f".format(Locale.US, renderFps)} FPS, swap orta/maks ${"%.2f".format(Locale.US, averageEglSwapMs)}/${"%.1f".format(Locale.US, maxEglSwapMs)} ms, $slowEglSwapCount swap 16.7 ms-ni keçdi"
+                        } else {
+                            "EGL swap statistikası ölçülmədi"
                         }
                         val gapText = if (longGapCount == 0L && maxFrameGapMs <= 25.0) {
                             "uzun fasilə yoxdur"
@@ -154,7 +166,7 @@ class RecordingService : Service() {
                             }
                         }.joinToString("; ")
                         val report = listOfNotNull(
-                            fpsText, sourceText, gapText, audioText,
+                            fpsText, sourceText, sourceGapText, pipelineText, gapText, audioText,
                             dropText.takeIf { it.isNotBlank() }
                         ).joinToString("; ")
                         sendStatus("stopped", "MP4 hazırdır — $report; Movies/HTML2MP4")
@@ -265,7 +277,8 @@ private class ScreenAudioRecorder(
     private val resultData: Intent,
     private val requestedFormat: String,
     private val onStarted: (Int, Int, Int, Int) -> Unit,
-    private val onFinished: (Uri?, String?, Double, Double, Long, Double, Long, Long, Long, Long, Int) -> Unit
+    private val onFinished: (Uri?, String?, Double, Double, Long, Double, Long, Long, Long, Long, Int,
+        Double, Double, Double, Long, Long, Double) -> Unit
 ) {
     private val stopping = AtomicBoolean(false)
     private val finished = AtomicBoolean(false)
@@ -833,6 +846,9 @@ private class ScreenAudioRecorder(
     }
 
     private fun drainVideo() {
+        try {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY)
+        } catch (_: Exception) { }
         var eos = false
         var signaled = false
         var stopStartedAt = 0L
@@ -1082,7 +1098,9 @@ private class ScreenAudioRecorder(
                 if (failure == null) uri else null, failure, measuredFps, maxFrameGapMs,
                 longGapCount, renderStats.sourceFps, renderStats.repeatedOutputFrames,
                 renderStats.unconsumedSourceFrames, videoSamplesDropped.get(),
-                audioSamplesDropped.get(), audioPeakAmplitude.get()
+                audioSamplesDropped.get(), audioPeakAmplitude.get(),
+                renderStats.renderFps, renderStats.averageEglSwapMs, renderStats.maxEglSwapMs,
+                renderStats.slowEglSwapCount, renderStats.sourceLongGaps, renderStats.maxSourceGapMs
             )
         }
     }
@@ -1151,7 +1169,10 @@ private class ProjectionCropRenderer(
     private val glHandler = android.os.Handler(glThread.looper)
     private val renderFrameRunnable = Runnable { renderScheduledFrame() }
     // Keep SurfaceTexture callbacks flowing while the GL thread renders/swaps 1080p frames.
-    private val frameCallbackThread = android.os.HandlerThread("html2mp4-frame-callback").apply { start() }
+    private val frameCallbackThread = android.os.HandlerThread(
+        "html2mp4-frame-callback",
+        android.os.Process.THREAD_PRIORITY_DISPLAY
+    ).apply { start() }
     private val frameCallbackHandler = android.os.Handler(frameCallbackThread.looper)
     private val released = AtomicBoolean(false)
     private val renderFailed = AtomicBoolean(false)
@@ -1160,11 +1181,25 @@ private class ProjectionCropRenderer(
     private val repeatedOutputFrames = AtomicLong(0L)
     private val firstSourceCallbackNs = AtomicLong(0L)
     private val lastSourceCallbackNs = AtomicLong(0L)
+    private val sourceLongGapCount = AtomicLong(0L)
+    private val sourceMaxGapNs = AtomicLong(0L)
+    private val outputFramesSubmitted = AtomicLong(0L)
+    private val firstOutputFrameNs = AtomicLong(0L)
+    private val lastOutputFrameNs = AtomicLong(0L)
+    private val eglSwapDurationTotalNs = AtomicLong(0L)
+    private val eglSwapDurationMaxNs = AtomicLong(0L)
+    private val slowEglSwapCount = AtomicLong(0L)
 
     data class Stats(
         val sourceFps: Double = 0.0,
         val repeatedOutputFrames: Long = 0L,
-        val unconsumedSourceFrames: Long = 0L
+        val unconsumedSourceFrames: Long = 0L,
+        val renderFps: Double = 0.0,
+        val averageEglSwapMs: Double = 0.0,
+        val maxEglSwapMs: Double = 0.0,
+        val slowEglSwapCount: Long = 0L,
+        val sourceLongGaps: Long = 0L,
+        val maxSourceGapMs: Double = 0.0
     )
 
     fun snapshot(): Stats {
@@ -1175,7 +1210,26 @@ private class ProjectionCropRenderer(
         val fps = if (received > 1L && first > 0L && last > first) {
             (received - 1L) * 1_000_000_000.0 / (last - first).toDouble()
         } else 0.0
-        return Stats(fps, repeatedOutputFrames.get(), (received - consumed).coerceAtLeast(0L))
+        val outputCount = outputFramesSubmitted.get()
+        val outputFirst = firstOutputFrameNs.get()
+        val outputLast = lastOutputFrameNs.get()
+        val renderFps = if (outputCount > 1L && outputFirst > 0L && outputLast > outputFirst) {
+            (outputCount - 1L) * 1_000_000_000.0 / (outputLast - outputFirst).toDouble()
+        } else 0.0
+        val averageSwapMs = if (outputCount > 0L) {
+            eglSwapDurationTotalNs.get() / outputCount.toDouble() / 1_000_000.0
+        } else 0.0
+        return Stats(
+            sourceFps = fps,
+            repeatedOutputFrames = repeatedOutputFrames.get(),
+            unconsumedSourceFrames = (received - consumed).coerceAtLeast(0L),
+            renderFps = renderFps,
+            averageEglSwapMs = averageSwapMs,
+            maxEglSwapMs = eglSwapDurationMaxNs.get() / 1_000_000.0,
+            slowEglSwapCount = slowEglSwapCount.get(),
+            sourceLongGaps = sourceLongGapCount.get(),
+            maxSourceGapMs = sourceMaxGapNs.get() / 1_000_000.0
+        )
     }
 
     private var eglDisplay: android.opengl.EGLDisplay = android.opengl.EGL14.EGL_NO_DISPLAY
@@ -1354,7 +1408,15 @@ private class ProjectionCropRenderer(
                 val callbackNs = System.nanoTime()
                 sourceFramesReceived.incrementAndGet()
                 firstSourceCallbackNs.compareAndSet(0L, callbackNs)
-                lastSourceCallbackNs.set(callbackNs)
+                val previousCallbackNs = lastSourceCallbackNs.getAndSet(callbackNs)
+                if (previousCallbackNs > 0L && callbackNs > previousCallbackNs) {
+                    val callbackGapNs = callbackNs - previousCallbackNs
+                    while (true) {
+                        val previousMax = sourceMaxGapNs.get()
+                        if (callbackGapNs <= previousMax || sourceMaxGapNs.compareAndSet(previousMax, callbackGapNs)) break
+                    }
+                    if (callbackGapNs > 25_000_000L) sourceLongGapCount.incrementAndGet()
+                }
                 frameAvailable.set(true)
                 if (!frameLoopStarted) {
                     frameLoopStarted = true
@@ -1501,9 +1563,20 @@ private class ProjectionCropRenderer(
             if (!android.opengl.EGLExt.eglPresentationTimeANDROID(eglDisplay, eglWindowSurface, presentationNs)) {
                 throw IllegalStateException("GPU kadr vaxtı encoder-ə ötürülmədi: " + eglError())
             }
+            val swapStartedNs = System.nanoTime()
             if (!android.opengl.EGL14.eglSwapBuffers(eglDisplay, eglWindowSurface)) {
                 throw IllegalStateException("GPU kadrı encoder-ə göndərilmədi: " + eglError())
             }
+            val swapDurationNs = (System.nanoTime() - swapStartedNs).coerceAtLeast(0L)
+            outputFramesSubmitted.incrementAndGet()
+            firstOutputFrameNs.compareAndSet(0L, swapStartedNs)
+            lastOutputFrameNs.set(System.nanoTime())
+            eglSwapDurationTotalNs.addAndGet(swapDurationNs)
+            while (true) {
+                val previousMax = eglSwapDurationMaxNs.get()
+                if (swapDurationNs <= previousMax || eglSwapDurationMaxNs.compareAndSet(previousMax, swapDurationNs)) break
+            }
+            if (swapDurationNs > FRAME_INTERVAL_NS) slowEglSwapCount.incrementAndGet()
             hasSubmittedFrame = true
             lastPresentationNs = presentationNs
 
