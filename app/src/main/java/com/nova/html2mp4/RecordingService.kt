@@ -582,9 +582,9 @@ private class ScreenAudioRecorder(
                         selectedCodecName = candidate.info.name
                         Log.i(
                             "HTML2MP4",
-                            "Selected $selectedCodecName: \${width}x\${height}, \${TARGET_FPS}fps, " +
-                                "\${bitrate}bps, variant=$variant, hardware=\${candidate.hardware}, " +
-                                "advertisesTarget=\${candidate.advertisesTarget}"
+                            "Selected $selectedCodecName: ${width}x${height}, ${TARGET_FPS}fps, " +
+                                "${bitrate}bps, variant=$variant, hardware=${candidate.hardware}, " +
+                                "advertisesTarget=${candidate.advertisesTarget}"
                         )
                         break
                     } catch (error: Exception) {
@@ -594,8 +594,8 @@ private class ScreenAudioRecorder(
                         try { codec?.release() } catch (_: Exception) {}
                         Log.w(
                             "HTML2MP4",
-                            "H.264 encoder rejected \${width}x\${height}@\${TARGET_FPS} at " +
-                                "\${bitrate}bps (variant=$variant): \${candidate.info.name}",
+                            "H.264 encoder rejected ${width}x${height}@${TARGET_FPS} at " +
+                                "${bitrate}bps (variant=$variant): ${candidate.info.name}",
                             error
                         )
                     }
@@ -623,8 +623,8 @@ private class ScreenAudioRecorder(
         captureBitRate = selectedBitRate
         Log.i(
             "HTML2MP4",
-            "Final capture profile: \${captureWidth}x\${captureHeight}@\${captureFrameRate}, " +
-                "\${captureBitRate}bps, encoder=$selectedCodecName"
+            "Final capture profile: ${captureWidth}x${captureHeight}@${captureFrameRate}, " +
+                "${captureBitRate}bps, encoder=$selectedCodecName"
         )
 
         createAudioEncoder()
