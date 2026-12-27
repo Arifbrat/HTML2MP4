@@ -1208,6 +1208,7 @@
         let nativeRecordingActive = false;
         let loopRunning = false;
         let bgVideoTextureReady = false;
+        let lastEqDomUpdate = 0;
 
         let queue = [];
         let index = 0;
@@ -1852,6 +1853,7 @@
         uniform vec4 uVolRect;
         uniform vec4 uRipple;
         uniform float uScale;
+        uniform float uCaptureMode;
 
         float hash12(vec2 p) {
           vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -1874,13 +1876,24 @@
           return max(mix(vec3(l), col, sat), 0.0);
         }
         vec3 blurBg(vec2 uv, float radiusUv, float lod) {
-          vec3 acc = textureLod(uBgTex, mirrorUV(uv), lod).rgb * 0.16;
           const vec2 k[12] = vec2[12](
             vec2( 0.440,  0.000), vec2(-0.415,  0.376), vec2( 0.056, -0.660),
             vec2( 0.484,  0.576), vec2(-0.818, -0.146), vec2( 0.720, -0.542),
             vec2(-0.220,  0.930), vec2(-0.620, -0.785), vec2( 0.996,  0.088),
             vec2(-0.910,  0.414), vec2( 0.258,  0.966), vec2( 0.360, -0.933)
           );
+          if (uCaptureMode > 0.5) {
+            // Six-tap capture blur plus center sample instead of thirteen taps.
+            vec3 fastAcc = textureLod(uBgTex, mirrorUV(uv), lod).rgb * 0.28;
+            for (int i = 0; i < 6; i++) {
+              float rScale = (i < 3) ? 0.62 : 1.0;
+              fastAcc += textureLod(
+                uBgTex, mirrorUV(uv + k[i * 2] * radiusUv * rScale), lod
+              ).rgb * 0.12;
+            }
+            return fastAcc;
+          }
+          vec3 acc = textureLod(uBgTex, mirrorUV(uv), lod).rgb * 0.16;
           for (int i = 0; i < 12; i++) {
             float w = (i < 6) ? 0.09 : 0.05;
             float rScale = (i < 6) ? 0.62 : 1.0;
@@ -1934,6 +1947,7 @@
           vec2 bp = (uv - 0.5) * bAspect;
           float moteGlow = 0.0;
           for (int i = 0; i < 6; i++) {
+            if (uCaptureMode > 0.5 && i >= 3) break;
             float fi = float(i);
             vec2 center = vec2(
               sin(uTime * (0.09 + fi * 0.017) + fi * 2.13) * 0.46 * bAspect.x,
@@ -2013,11 +2027,17 @@
                 vec3 rg = refract(-viewDir, nCard, 1.0 / 1.50);
                 vec3 rb = refract(-viewDir, nCard, 1.0 / 1.55);
                 float bend = mix(36.0 * s, 0.0, cEdgeU * cEdgeU) + rActive * 19.0 * s;
-                panelCol = vec3(
-                  ambientField(px + rr.xy * bend, bgLodShift, bgBright).r,
-                  ambientField(px + rg.xy * bend, bgLodShift, bgBright).g,
-                  ambientField(px + rb.xy * bend, bgLodShift, bgBright).b
-                );
+                if (uCaptureMode > 0.5) {
+                  // One averaged refraction sample during capture; preview keeps RGB split.
+                  vec2 captureRefract = (rr.xy + rg.xy + rb.xy) * (1.0 / 3.0);
+                  panelCol = ambientField(px + captureRefract * bend, bgLodShift, bgBright);
+                } else {
+                  panelCol = vec3(
+                    ambientField(px + rr.xy * bend, bgLodShift, bgBright).r,
+                    ambientField(px + rg.xy * bend, bgLodShift, bgBright).g,
+                    ambientField(px + rb.xy * bend, bgLodShift, bgBright).b
+                  );
+                }
               } else {
                 panelCol = ambientField(px, bgLodShift, bgBright);
               }
@@ -2046,13 +2066,25 @@
                 float vBezel = max(vRad * 0.85, 6.0);
                 float vU = clamp(-dVol / vBezel, 0.0, 1.0);
                 vec3 nV = squircleNormal(gV, dVol, vBezel, 1.48);
-                vec3 vBg = vU < 0.95
-                  ? vec3(
-                      smokedCardAt(px + refract(-viewDir, nV, 1.0 / 1.46).xy * mix(20.0 * s, 0.0, vU * vU), -0.55, 0.92).r,
-                      smokedCardAt(px + refract(-viewDir, nV, 1.0 / 1.50).xy * mix(20.0 * s, 0.0, vU * vU), -0.55, 0.92).g,
-                      smokedCardAt(px + refract(-viewDir, nV, 1.0 / 1.55).xy * mix(20.0 * s, 0.0, vU * vU), -0.55, 0.92).b
-                    )
-                  : smokedCardAt(px, -0.25, 0.86);
+                vec3 vBg;
+                if (vU < 0.95 && uCaptureMode > 0.5) {
+                  vec2 captureVolRefract = (
+                    refract(-viewDir, nV, 1.0 / 1.46).xy +
+                    refract(-viewDir, nV, 1.0 / 1.50).xy +
+                    refract(-viewDir, nV, 1.0 / 1.55).xy
+                  ) * (1.0 / 3.0);
+                  vBg = smokedCardAt(
+                    px + captureVolRefract * mix(20.0 * s, 0.0, vU * vU), -0.55, 0.92
+                  );
+                } else if (vU < 0.95) {
+                  vBg = vec3(
+                    smokedCardAt(px + refract(-viewDir, nV, 1.0 / 1.46).xy * mix(20.0 * s, 0.0, vU * vU), -0.55, 0.92).r,
+                    smokedCardAt(px + refract(-viewDir, nV, 1.0 / 1.50).xy * mix(20.0 * s, 0.0, vU * vU), -0.55, 0.92).g,
+                    smokedCardAt(px + refract(-viewDir, nV, 1.0 / 1.55).xy * mix(20.0 * s, 0.0, vU * vU), -0.55, 0.92).b
+                  );
+                } else {
+                  vBg = smokedCardAt(px, -0.25, 0.86);
+                }
                 vec3 vCol = mix(vBg * 1.12, vec3(0.05, 0.06, 0.08), 0.24) + vec3(0.96, 0.98, 1.0) * 0.044;
                 float vFr = fresnelSchlick(clamp(dot(nV, viewDir), 0.0, 1.0), 0.055);
                 float vSp = specSharp(nV, keyDir, viewDir, 2.0) * 0.44;
@@ -2239,7 +2271,7 @@
               'uRes', 'uTime', 'uPointer', 'uPointerActive', 'uPlaying', 'uBass',
               'uCoverTex', 'uCoverSize', 'uBgTex', 'uBgSize', 'uAccent', 'uVertical', 'uLrcMode',
               'uCardRect', 'uCardRad', 'uArtRect', 'uArtRad',
-              'uVolRect', 'uRipple', 'uScale'
+              'uVolRect', 'uRipple', 'uScale', 'uCaptureMode'
             ];
             uLoc = {};
             for (const n of names) uLoc[n] = gl.getUniformLocation(program, n);
@@ -2431,9 +2463,13 @@
             bassEnergy = lerp(bassEnergy, 0, clamp(dt * 6, 0, 1));
           }
 
-          eqBars.forEach((b, i) => { b.style.height = `${(barLevels[i] * 100).toFixed(1)}%`; });
-          lrcEqBars.forEach((b, i) => { b.style.height = `${(barLevels[i] * 100).toFixed(1)}%`; });
-          playBtn.style.setProperty('--beat', reducedMotion ? '0' : bassEnergy.toFixed(3));
+          const uiNow = performance.now();
+          if (!nativeRecordingActive || uiNow - lastEqDomUpdate >= 1000 / 30) {
+            lastEqDomUpdate = uiNow;
+            eqBars.forEach((b, i) => { b.style.height = `${(barLevels[i] * 100).toFixed(1)}%`; });
+            lrcEqBars.forEach((b, i) => { b.style.height = `${(barLevels[i] * 100).toFixed(1)}%`; });
+            playBtn.style.setProperty('--beat', reducedMotion ? '0' : bassEnergy.toFixed(3));
+          }
         }
 
         /* ============ MAIN RENDER LOOP ============ */
@@ -2496,6 +2532,7 @@
           gl.uniform3f(uLoc.uAccent, activeAccentVec[0], activeAccentVec[1], activeAccentVec[2]);
           gl.uniform1f(uLoc.uVertical, formatMode === '916' ? 1.0 : 0.0);
           gl.uniform1f(uLoc.uLrcMode, hasLrcMode ? 1.0 : 0.0);
+          gl.uniform1f(uLoc.uCaptureMode, nativeRecordingActive ? 1.0 : 0.0);
           gl.uniform4f(uLoc.uCardRect, rects.card[0], rects.card[1], rects.card[2], rects.card[3]);
           gl.uniform1f(uLoc.uCardRad, rects.cardRad);
           gl.uniform4f(uLoc.uArtRect, rects.art[0], rects.art[1], rects.art[2], rects.art[3]);

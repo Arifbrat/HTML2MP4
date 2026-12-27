@@ -1049,6 +1049,9 @@ private class ProjectionCropRenderer(
     }
 
     private fun initializeGl() {
+        try {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY)
+        } catch (_: Exception) { }
         require(sourceWidth > 0 && sourceHeight > 0 && outputWidth > 0 && outputHeight > 0) {
             "Ekran ölçüləri düzgün deyil"
         }
@@ -1103,6 +1106,13 @@ private class ProjectionCropRenderer(
         if (!android.opengl.EGL14.eglMakeCurrent(eglDisplay, eglWindowSurface, eglWindowSurface, eglContext)) {
             throw IllegalStateException("EGL səthi aktivləşdirilmədi: " + eglError())
         }
+        // This is an encoder input surface, not a display: don't wait for screen VSync.
+        if (!android.opengl.EGL14.eglSwapInterval(eglDisplay, 0)) {
+            Log.w("HTML2MP4", "EGL swap interval 0 qəbul edilmədi; sürücü standart rejimdə qalacaq: " + eglError())
+        }
+        android.opengl.GLES20.glDisable(android.opengl.GLES20.GL_BLEND)
+        android.opengl.GLES20.glDisable(android.opengl.GLES20.GL_DEPTH_TEST)
+        android.opengl.GLES20.glDisable(android.opengl.GLES20.GL_SCISSOR_TEST)
 
         val ids = IntArray(1)
         android.opengl.GLES20.glGenTextures(1, ids, 0)
@@ -1144,6 +1154,17 @@ private class ProjectionCropRenderer(
         android.opengl.GLES20.glViewport(0, 0, outputWidth, outputHeight)
         android.opengl.GLES20.glUseProgram(programId)
         android.opengl.GLES20.glUniform1i(textureLocation, 0)
+        // Attribute state is constant; configure it once, not on every frame.
+        vertexBuffer.position(0)
+        android.opengl.GLES20.glEnableVertexAttribArray(positionLocation)
+        android.opengl.GLES20.glVertexAttribPointer(
+            positionLocation, 2, android.opengl.GLES20.GL_FLOAT, false, 0, vertexBuffer
+        )
+        textureBuffer.position(0)
+        android.opengl.GLES20.glEnableVertexAttribArray(texCoordLocation)
+        android.opengl.GLES20.glVertexAttribPointer(
+            texCoordLocation, 2, android.opengl.GLES20.GL_FLOAT, false, 0, textureBuffer
+        )
 
         val texture = android.graphics.SurfaceTexture(textureId)
         texture.setDefaultBufferSize(sourceWidth, sourceHeight)
@@ -1256,20 +1277,8 @@ private class ProjectionCropRenderer(
             if (!hasRenderedFrame) return
 
             android.opengl.GLES20.glViewport(0, 0, outputWidth, outputHeight)
-            android.opengl.GLES20.glUseProgram(programId)
-            vertexBuffer.position(0)
-            android.opengl.GLES20.glEnableVertexAttribArray(positionLocation)
-            android.opengl.GLES20.glVertexAttribPointer(
-                positionLocation, 2, android.opengl.GLES20.GL_FLOAT, false, 0, vertexBuffer
-            )
-            textureBuffer.position(0)
-            android.opengl.GLES20.glEnableVertexAttribArray(texCoordLocation)
-            android.opengl.GLES20.glVertexAttribPointer(
-                texCoordLocation, 2, android.opengl.GLES20.GL_FLOAT, false, 0, textureBuffer
-            )
             android.opengl.GLES20.glActiveTexture(android.opengl.GLES20.GL_TEXTURE0)
             android.opengl.GLES20.glBindTexture(android.opengl.GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId)
-            android.opengl.GLES20.glUniform1i(textureLocation, 0)
             android.opengl.GLES20.glUniformMatrix4fv(textureMatrixLocation, 1, false, textureMatrix, 0)
             android.opengl.GLES20.glDrawArrays(android.opengl.GLES20.GL_TRIANGLE_STRIP, 0, 4)
 

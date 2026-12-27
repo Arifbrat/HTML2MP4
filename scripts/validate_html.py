@@ -88,6 +88,10 @@ def main() -> int:
             "const MAX_BG_VIDEO_TEXTURE_EDGE = 1280;",
             "const MAX_PLAYLIST_TRACKS = 20;",
             "let audioGraphAttempted = false;",
+            "uniform float uCaptureMode;",
+            "if (uCaptureMode > 0.5)",
+            "uLoc.uCaptureMode, nativeRecordingActive ? 1.0 : 0.0",
+            "uiNow - lastEqDomUpdate >= 1000 / 30",
         ),
         "bundled HTML player",
     )
@@ -129,6 +133,8 @@ def main() -> int:
             "scheduleStartUptimeMs = nowUptimeMs",
             "fun stopRendering()",
             "left, top,",
+            "eglSwapInterval(eglDisplay, 0)",
+            "THREAD_PRIORITY_DISPLAY",
         ),
         "native recording service",
     )
