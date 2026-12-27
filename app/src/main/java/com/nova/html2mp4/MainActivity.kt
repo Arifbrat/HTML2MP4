@@ -51,6 +51,9 @@ class MainActivity : Activity() {
     private lateinit var statusView: TextView
     private lateinit var selectOverlay: Button
     private lateinit var toolbar: LinearLayout
+    private lateinit var toolbarScroll: ScrollView
+    @Volatile private var activeHtmlHost: String = "html2mp4.local"
+    @Volatile private var outputFormat: String = "916"
     private var htmlLoaded = false
     private val htmlLoader = Executors.newSingleThreadExecutor()
     private var pendingStart = false
@@ -199,6 +202,16 @@ class MainActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dp(12) })
 
+        toolbarScroll = ScrollView(this).apply {
+            isFillViewport = false
+            clipToPadding = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            addView(toolbar, ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ))
+        }
+
         webView = WebView(this).apply {
             setBackgroundColor(android.graphics.Color.rgb(8, 11, 18))
             settings.javaScriptEnabled = true
@@ -260,12 +273,12 @@ class MainActivity : Activity() {
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                     val uri = request?.url ?: return true
-                    return uri.scheme != "https" || uri.host != "html2mp4.local"
+                    return uri.scheme != "https" || uri.host != activeHtmlHost
                 }
 
                 override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
                     val uri = request?.url ?: return null
-                    val local = uri.scheme == "https" && uri.host == "html2mp4.local"
+                    val local = uri.scheme == "https" && uri.host == activeHtmlHost
                     val embedded = uri.scheme == "data" || uri.scheme == "blob" || uri.scheme == "about"
                     return when {
                         local -> WebResourceResponse("text/plain", "UTF-8", 404, "Not Found", emptyMap(), ByteArrayInputStream(ByteArray(0)))
@@ -280,7 +293,7 @@ class MainActivity : Activity() {
                     htmlLoaded = true
                     selectOverlay.visibility = View.GONE
                     webView.visibility = View.VISIBLE
-                    toolbar.visibility = View.GONE
+                    toolbarScroll.visibility = View.GONE
                     enterImmersiveHtmlMode()
                     setStatus("HTML hazırdır. Qeydiyyat HTML tərəfindən başladılacaq.")
                 }
@@ -292,12 +305,16 @@ class MainActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ))
         webView.visibility = View.GONE
+        root.addView(toolbarScroll, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.TOP
+        ))
         selectOverlay = makeButton("HTML faylını seç") { chooseHtml() }.apply {
             textSize = 16f
             minHeight = dp(58)
             minimumHeight = dp(58)
             elevation = dp(4).toFloat()
             setPadding(dp(28), 0, dp(28), 0)
+            visibility = View.GONE
         }
         root.addView(selectOverlay, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, dp(58), Gravity.CENTER
@@ -314,25 +331,30 @@ class MainActivity : Activity() {
     }
 
     private fun cleanupInterruptedFiles() {
+        // Preserve app-private/cache files. Remove only abandoned unpublished
+        // MP4 rows older than 24 hours, never an active recording.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
         Thread({
             try {
-                listOf(filesDir, cacheDir, codeCacheDir, getExternalFilesDir(null), externalCacheDir).filterNotNull().forEach { dir ->
-                    dir.listFiles()?.forEach { it.deleteRecursively() }
-                }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    val collection = android.provider.MediaStore.Video.Media.getContentUri(android.provider.MediaStore.VOLUME_EXTERNAL)
-                    val projection = arrayOf(android.provider.MediaStore.Video.Media._ID)
-                    val selection = "${android.provider.MediaStore.Video.Media.RELATIVE_PATH}=? AND ${android.provider.MediaStore.Video.Media.IS_PENDING}=1"
-                    contentResolver.query(collection, projection, selection, arrayOf("Movies/HTML2MP4/"), null)?.use { cursor ->
-                        val idColumn = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Video.Media._ID)
-                        while (cursor.moveToNext()) {
-                            val id = cursor.getLong(idColumn)
-                            contentResolver.delete(android.content.ContentUris.withAppendedId(collection, id), null, null)
-                        }
+                val collection = android.provider.MediaStore.Video.Media.getContentUri(
+                    android.provider.MediaStore.VOLUME_EXTERNAL
+                )
+                val projection = arrayOf(android.provider.MediaStore.Video.Media._ID)
+                val cutoff = System.currentTimeMillis() / 1000L - 24L * 60L * 60L
+                val selection = "${android.provider.MediaStore.Video.Media.RELATIVE_PATH}=? AND " +
+                    "${android.provider.MediaStore.Video.Media.IS_PENDING}=1 AND " +
+                    "${android.provider.MediaStore.Video.Media.DATE_ADDED}<?"
+                contentResolver.query(
+                    collection, projection, selection, arrayOf("Movies/HTML2MP4/", cutoff.toString()), null
+                )?.use { cursor ->
+                    val idColumn = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Video.Media._ID)
+                    while (cursor.moveToNext()) {
+                        val id = cursor.getLong(idColumn)
+                        contentResolver.delete(android.content.ContentUris.withAppendedId(collection, id), null, null)
                     }
                 }
             } catch (error: Exception) {
-                android.util.Log.w("HTML2MP4", "Interrupted-file cleanup failed", error)
+                android.util.Log.w("HTML2MP4", "Interrupted MP4 cleanup failed", error)
             }
         }, "html2mp4-cleanup").start()
     }
@@ -399,13 +421,16 @@ class MainActivity : Activity() {
                 if (resultCode == RESULT_OK && data != null && pendingStart) {
                     setStatus("Ekran yazısı icazəsi alındı. Qeyd başladılır…")
                     launchRecordingService(data)
-                } else {
+                } else if (pendingStart) {
                     pendingStart = false
-                    if (resultCode != RESULT_OK) {
-                        setStatus("Ekran yazısı icazəsi verilmədi.")
-                        dispatchRecorderEvent("error", "Ekran yazısı icazəsi verilmədi")
-                resumeHtmlPlaybackAfterReady()
+                    val message = if (resultCode != RESULT_OK) {
+                        "Ekran yazısı icazəsi verilmədi."
+                    } else {
+                        "MediaProjection icazə məlumatı alınmadı."
                     }
+                    setStatus(message)
+                    dispatchRecorderEvent("error", message)
+                    resumeHtmlPlaybackAfterReady()
                 }
             }
         }
@@ -413,7 +438,8 @@ class MainActivity : Activity() {
 
     private fun loadHtml(uri: Uri) {
         selectOverlay.visibility = View.GONE
-        webView.visibility = View.VISIBLE
+        toolbarScroll.visibility = View.VISIBLE
+        webView.visibility = View.GONE
         setStatus("HTML faylı oxunur…")
         htmlLoader.execute {
             try {
@@ -421,12 +447,28 @@ class MainActivity : Activity() {
                     if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else -1L
                 } ?: -1L
                 if (size > MAX_HTML_BYTES) throw IllegalStateException("HTML faylı çox böyükdür (maksimum 50 MB).")
-                val html = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-                    ?: throw IllegalStateException("HTML faylı oxunmadı")
+                val output = ByteArrayOutputStream()
+                contentResolver.openInputStream(uri)?.buffered().use { input ->
+                    if (input == null) throw IllegalStateException("HTML faylı oxunmadı")
+                    val buffer = ByteArray(16 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        total += count
+                        if (total > MAX_HTML_BYTES) {
+                            throw IllegalStateException("HTML faylı çox böyükdür (maksimum 50 MB).")
+                        }
+                        output.write(buffer, 0, count)
+                    }
+                }
+                val html = String(output.toByteArray(), Charsets.UTF_8)
+                val uniqueHost = "html2mp4-${UUID.randomUUID()}.local"
                 runOnUiThread {
                     if (!isFinishing && !isDestroyed) {
-                        webView.loadDataWithBaseURL("https://html2mp4.local/", html, "text/html", "UTF-8", null)
-                        setStatus("HTML yükləndi. İlk versiyada HTML bir fayl daxilində olmalıdır.")
+                        activeHtmlHost = uniqueHost
+                        webView.loadDataWithBaseURL("https://$uniqueHost/", html, "text/html", "UTF-8", null)
+                        setStatus("HTML yükləndi. Bütün resurslar HTML faylının daxilində olmalıdır.")
                     }
                 }
             } catch (error: Throwable) {
@@ -536,16 +578,17 @@ class MainActivity : Activity() {
             action = RecordingService.ACTION_START
             putExtra(RecordingService.EXTRA_RESULT_CODE, Activity.RESULT_OK)
             putExtra(RecordingService.EXTRA_RESULT_DATA, data)
+            putExtra(RecordingService.EXTRA_FORMAT, outputFormat)
         }
         try {
             // Preserve the current orientation selected in the HTML screen.
             ContextCompat.startForegroundService(this, serviceIntent)
-            toolbar.visibility = View.GONE
+            toolbarScroll.visibility = View.GONE
             enterImmersiveHtmlMode()
             setStatus("Qeyd başladılır…")
         } catch (error: Exception) {
             pendingStart = false
-            toolbar.visibility = if (htmlLoaded) View.GONE else View.VISIBLE
+            toolbarScroll.visibility = if (htmlLoaded) View.GONE else View.VISIBLE
             setStatus("Qeyd başlatmaq olmadı: " + error.message)
             dispatchRecorderEvent("error", error.message ?: "Qeyd xətası")
             resumeHtmlPlaybackAfterReady()
@@ -583,6 +626,9 @@ class MainActivity : Activity() {
         @JavascriptInterface fun startRecording() { runOnUiThread { onHtmlStartRequested() } }
         @JavascriptInterface fun stopRecording() { runOnUiThread { onHtmlStopRequested() } }
         @JavascriptInterface fun isRecording(): Boolean = RecordingService.isRecording
+        @JavascriptInterface fun setOutputFormat(format: String) {
+            runOnUiThread { outputFormat = if (format == "169") "169" else "916" }
+        }
         @JavascriptInterface fun toggleOrientation() {
             runOnUiThread {
                 if (!RecordingService.isRecording) toggleOrientationFromHtml()
@@ -660,10 +706,10 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         if (htmlLoaded) {
-            toolbar.visibility = View.GONE
+            toolbarScroll.visibility = View.GONE
             enterImmersiveHtmlMode()
         } else if (::toolbar.isInitialized && !RecordingService.isRecording) {
-            toolbar.visibility = View.VISIBLE
+            toolbarScroll.visibility = View.VISIBLE
         }
     }
 
