@@ -140,7 +140,7 @@ def main() -> int:
             "audioSamplesDropped",
             "onSampleDropped",
             "ensureNotStopping()",
-            "thenByDescending<EncoderCandidate> { it.advertisesTarget }",
+            "compareByDescending<EncoderCandidate> { it.advertisesTarget }",
             "eglSwapInterval(eglDisplay, 0)",
             "THREAD_PRIORITY_DISPLAY",
         ),
