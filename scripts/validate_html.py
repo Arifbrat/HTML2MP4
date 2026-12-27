@@ -124,6 +124,9 @@ def main() -> int:
             "MediaFormat.KEY_OPERATING_RATE, TARGET_FPS",
             "info.isHardwareAccelerated",
             "AudioTimestamp ilk buferdə hazır olmadı",
+            "MediaFormat.KEY_OPERATING_RATE, TARGET_FPS",
+            "info.isHardwareAccelerated",
+            "AudioTimestamp ilk buferdə hazır olmadı",
             "firstFutureIndex",
             "scheduledFrameIndex = maxOf(scheduledFrameIndex, firstFutureIndex)",
             "AVCProfileHigh",
@@ -144,12 +147,11 @@ def main() -> int:
             "projectionWidth = dm.widthPixels",
             "outputAspect",
             "renderScheduledFrame()",
-            "FRAME_INTERVAL_NS = 1_000_000_000L / OUTPUT_FPS",
+            "FRAME_INTERVAL_NS = (1_000_000_000L + OUTPUT_FPS - 1L) / OUTPUT_FPS",
             "lastPresentationNs + FRAME_INTERVAL_NS",
             "maxOf(nowNs, minimumNextNs)",
-            "Drop the overdue schedule rather than trying to catch up",
-            "idealNextUptimeMs <= nowUptimeMs",
-            "scheduleStartUptimeMs = nowUptimeMs",
+            "firstFutureIndex",
+            "scheduledFrameIndex = maxOf(scheduledFrameIndex, firstFutureIndex)",
             "fun stopRendering()",
             "left, top,",
             "sourceFramesReceived",
@@ -166,6 +168,10 @@ def main() -> int:
         ),
         "native recording service",
     )
+    if re.search(r"\\\\\\$\\\\\{", service):
+        print("ERROR: Kotlin log interpolation must not be escaped as a literal string", file=sys.stderr)
+        return 1
+
     if "KEY_REPEAT_PREVIOUS_FRAME_AFTER" in service:
         print("ERROR: encoder must not auto-repeat frames; the capture renderer owns the 60 FPS timeline", file=sys.stderr)
         return 1
