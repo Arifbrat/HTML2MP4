@@ -57,32 +57,48 @@ jobs:
         if: env.HAS_RELEASE_SIGNING != 'true'
         run: gradle --no-daemon lintDebug assembleDebug
 
-      - name: Upload APK as a downloadable Actions artifact
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: HTML2MP4-${{ github.run_number }}-APK
-          path: app/build/outputs/apk/**/*.apk
-          if-no-files-found: error
-          retention-days: 30
+      - name: Select APK for GitHub Release
+        id: release_apk
+        shell: bash
+        run: |
+          if [ "${HAS_RELEASE_SIGNING}" = "true" ]; then
+            APK_PATH="app/build/outputs/apk/release/app-release.apk"
+            BUILD_KIND="signed release"
+          else
+            APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
+            BUILD_KIND="debug (temporary signing key)"
+          fi
+          test -s "$APK_PATH"
+          sha256sum "$APK_PATH" > "$APK_PATH.sha256"
+          echo "path=$APK_PATH" >> "$GITHUB_OUTPUT"
+          echo "kind=$BUILD_KIND" >> "$GITHUB_OUTPUT"
+          {
+            echo "### APK publication"
+            echo "- Destination: GitHub Releases"
+            echo "- Build: $BUILD_KIND"
+            echo "- APK: $APK_PATH"
+            echo "- SHA-256: $(cut -d ' ' -f 1 "$APK_PATH.sha256")"
+          } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Publish signed APK in GitHub Releases
-        if: env.HAS_RELEASE_SIGNING == 'true'
+      - name: Publish APK directly in GitHub Releases
         uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           tag_name: "v1.1.${{ github.run_number }}"
           name: "HTML2MP4 v1.1.${{ github.run_number }}"
           target_commitish: ${{ github.sha }}
           generate_release_notes: true
+          body: |
+            APK birbaşa GitHub Releases bölməsində yerləşdirilib.
+
+            Build növü: ${{ steps.release_apk.outputs.kind }}.
+
+            ${{ env.HAS_RELEASE_SIGNING == 'true' && 'Bu APK layihənin daimi release açarı ilə imzalanıb.' || 'Bu, GitHub runner-in müvəqqəti debug açarı ilə imzalanmış test APK-sidir. Növbəti versiyanı yeniləmək üçün daimi release signing açarı konfiqurasiya edilməlidir; əks halda əvvəlki APK silinməlidir.' }}
           draft: false
-          prerelease: false
-          make_latest: true
+          prerelease: ${{ env.HAS_RELEASE_SIGNING != 'true' }}
+          make_latest: ${{ env.HAS_RELEASE_SIGNING == 'true' }}
           fail_on_unmatched_files: true
-          files: app/build/outputs/apk/release/app-release.apk
+          files: |
+            ${{ steps.release_apk.outputs.path }}
+            ${{ steps.release_apk.outputs.path }}.sha256
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Explain unsigned build
-        if: env.HAS_RELEASE_SIGNING != 'true'
-        run: |
-          echo "Release signing secrets are not configured." >> "$GITHUB_STEP_SUMMARY"
-          echo "No APK artifact is uploaded. Configure the four ANDROID_KEYSTORE_* secrets to publish the signed APK directly in GitHub Releases." >> "$GITHUB_STEP_SUMMARY"
