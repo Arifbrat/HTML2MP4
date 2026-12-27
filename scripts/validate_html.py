@@ -132,6 +132,15 @@ def main() -> int:
             "scheduleStartUptimeMs = nowUptimeMs",
             "fun stopRendering()",
             "left, top,",
+            "sourceFramesReceived",
+            "sourceFramesConsumed",
+            "repeatedOutputFrames",
+            "audioPeakAmplitude",
+            "videoSamplesDropped",
+            "audioSamplesDropped",
+            "onSampleDropped",
+            "ensureNotStopping()",
+            "thenByDescending<EncoderCandidate> { it.advertisesTarget }",
             "eglSwapInterval(eglDisplay, 0)",
             "THREAD_PRIORITY_DISPLAY",
         ),
@@ -147,7 +156,7 @@ def main() -> int:
         (
             "WebViewAssetLoader",
             "WebViewCompat.addWebMessageListener",
-            "sourceOrigin.host.equals(activeHtmlHost",
+            "origin.host.equals(activeHtmlHost",
             "addDocumentStartJavaScript",
             "useWideViewPort = true",
             "loadWithOverviewMode = false",
@@ -155,6 +164,8 @@ def main() -> int:
             "USER_GESTURE_WINDOW_MS",
             "pauseHtmlUntilRecorderReady",
             "abortPendingStart",
+            "serviceStartDispatched",
+            "(origin.port == -1 || origin.port == 443)",
         ),
         "Android activity",
     )
@@ -165,6 +176,13 @@ def main() -> int:
     if "installHtmlControls()" in activity:
         print("ERROR: imported HTML must not receive injected visible controls", file=sys.stderr)
         return 1
+    if "marqueeTimers" in source:
+        print("ERROR: marquee timer IDs must not accumulate in an unbounded list", file=sys.stderr)
+        return 1
+    if "marqueeTimer = 0" not in source or "bgLoadToken" not in source:
+        print("ERROR: bounded marquee timer and race-safe background loader are required", file=sys.stderr)
+        return 1
+
     require_tokens(
         MANIFEST,
         manifest,
