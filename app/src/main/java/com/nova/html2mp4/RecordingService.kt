@@ -288,7 +288,7 @@ private class ScreenAudioRecorder(
             .codecInfos
             .asSequence()
             .filter { info ->
-                info.isEncoder && !info.isAlias &&
+                info.isEncoder &&
                     info.supportedTypes.any { it.equals("video/avc", ignoreCase = true) }
             }
             .map { info ->
@@ -331,7 +331,6 @@ private class ScreenAudioRecorder(
             } catch (_: Exception) {
                 continue
             }
-            if (!caps.isSizeSupported(width, height)) continue
             val bitrates = bitrateOptions.map { caps.bitrateRange.clamp(it) }.distinct().sortedDescending()
 
             for (bitrate in bitrates) {
