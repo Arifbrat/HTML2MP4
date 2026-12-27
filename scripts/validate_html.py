@@ -120,6 +120,11 @@ def main() -> int:
             "eglPresentationTimeANDROID",
             "projectionWidth = dm.widthPixels",
             "outputAspect",
+            "renderScheduledFrame()",
+            "FRAME_INTERVAL_NS = 1_000_000_000L / OUTPUT_FPS",
+            "outputFrameIndex * 1_000_000_000L / OUTPUT_FPS",
+            "fun stopRendering()",
+            "left, top,",
         ),
         "native recording service",
     )

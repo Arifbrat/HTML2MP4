@@ -296,6 +296,7 @@ private class ScreenAudioRecorder(
                 sourceHeight = projectionHeight,
                 outputWidth = captureWidth,
                 outputHeight = captureHeight,
+                sessionBaseUs = sessionBaseUs,
                 onFailure = { error ->
                     workerFailure.compareAndSet(null, error)
                     requestStop()
@@ -673,6 +674,7 @@ private class ScreenAudioRecorder(
 
     fun requestStop() {
         if (!stopping.compareAndSet(false, true)) return
+        projectionRenderer?.stopRendering()
         try { display?.release() } catch (_: Exception) {}
         try { playbackCapture?.stop() } catch (_: Exception) {}
     }
@@ -956,10 +958,13 @@ private class ProjectionCropRenderer(
     private val sourceHeight: Int,
     private val outputWidth: Int,
     private val outputHeight: Int,
+    private val sessionBaseUs: Long,
     private val onFailure: (Exception) -> Unit
 ) {
     companion object {
         private const val EGL_RECORDABLE_ANDROID = 0x3142
+        private const val OUTPUT_FPS = 60L
+        private const val FRAME_INTERVAL_NS = 1_000_000_000L / OUTPUT_FPS
         private const val VERTEX_SHADER = """
             attribute vec4 aPosition;
             attribute vec2 aTexCoord;
@@ -1003,7 +1008,12 @@ private class ProjectionCropRenderer(
     private var texCoordLocation = -1
     private var textureLocation = -1
     private var textureMatrixLocation = -1
-    private var lastPresentationNs = 0L
+    private var frameLoopStarted = false
+    private var frameScheduleStartMs = 0L
+    private var outputFrameIndex = 0L
+    private var hasRenderedFrame = false
+    @Volatile private var renderingStopped = false
+    private val frameAvailable = AtomicBoolean(false)
     private val textureMatrix = FloatArray(16)
     private lateinit var vertexBuffer: java.nio.FloatBuffer
     private lateinit var textureBuffer: java.nio.FloatBuffer
@@ -1135,7 +1145,17 @@ private class ProjectionCropRenderer(
 
         val texture = android.graphics.SurfaceTexture(textureId)
         texture.setDefaultBufferSize(sourceWidth, sourceHeight)
-        texture.setOnFrameAvailableListener({ _ -> renderFrame() }, glHandler)
+        texture.setOnFrameAvailableListener({ _ ->
+            if (!released.get() && !renderingStopped) {
+                frameAvailable.set(true)
+                if (!frameLoopStarted) {
+                    frameLoopStarted = true
+                    frameScheduleStartMs = SystemClock.uptimeMillis()
+                    outputFrameIndex = 0L
+                    renderScheduledFrame()
+                }
+            }
+        }, glHandler)
         surfaceTexture = texture
         projectionSurface = Surface(texture)
     }
@@ -1160,10 +1180,10 @@ private class ProjectionCropRenderer(
             right = 1f - margin
         }
         return floatArrayOf(
-            left, bottom,
-            right, bottom,
             left, top,
-            right, top
+            right, top,
+            left, bottom,
+            right, bottom
         )
     }
 
@@ -1212,12 +1232,21 @@ private class ProjectionCropRenderer(
         return program
     }
 
-    private fun renderFrame() {
-        if (released.get() || renderFailed.get()) return
+    /**
+     * Emits a constant 60 FPS EGL input timeline. When Android delivers no new
+     * screen buffer for a tick, the last texture is drawn again with the next
+     * 60 FPS presentation timestamp instead of extending the previous frame.
+     */
+    private fun renderScheduledFrame() {
+        if (released.get() || renderingStopped || renderFailed.get()) return
         try {
             val texture = surfaceTexture ?: return
-            texture.updateTexImage()
-            texture.getTransformMatrix(textureMatrix)
+            if (frameAvailable.getAndSet(false)) {
+                texture.updateTexImage()
+                texture.getTransformMatrix(textureMatrix)
+                hasRenderedFrame = true
+            }
+            if (!hasRenderedFrame) return
 
             android.opengl.GLES20.glViewport(0, 0, outputWidth, outputHeight)
             android.opengl.GLES20.glUseProgram(programId)
@@ -1237,25 +1266,31 @@ private class ProjectionCropRenderer(
             android.opengl.GLES20.glUniformMatrix4fv(textureMatrixLocation, 1, false, textureMatrix, 0)
             android.opengl.GLES20.glDrawArrays(android.opengl.GLES20.GL_TRIANGLE_STRIP, 0, 4)
 
-            val sourceTimestamp = texture.timestamp
-            val presentationNs = if (sourceTimestamp > 0L) {
-                maxOf(sourceTimestamp, lastPresentationNs + 1L)
-            } else {
-                maxOf(System.nanoTime(), lastPresentationNs + 1L)
-            }
+            // MediaCodec receives exact 1/60-second PTS increments, independent
+            // of irregular SurfaceTexture callback intervals.
+            val presentationNs = sessionBaseUs * 1_000L +
+                (outputFrameIndex * 1_000_000_000L / OUTPUT_FPS)
             if (!android.opengl.EGLExt.eglPresentationTimeANDROID(eglDisplay, eglWindowSurface, presentationNs)) {
                 throw IllegalStateException("GPU kadr vaxtı encoder-ə ötürülmədi: " + eglError())
             }
             if (!android.opengl.EGL14.eglSwapBuffers(eglDisplay, eglWindowSurface)) {
                 throw IllegalStateException("GPU kadrı encoder-ə göndərilmədi: " + eglError())
             }
-            lastPresentationNs = presentationNs
+
+            outputFrameIndex += 1L
+            val nextDeadlineMs = frameScheduleStartMs +
+                ((outputFrameIndex * 1_000L + OUTPUT_FPS / 2L) / OUTPUT_FPS)
+            glHandler.postAtTime({ renderScheduledFrame() }, nextDeadlineMs)
         } catch (error: Exception) {
             if (renderFailed.compareAndSet(false, true)) {
                 Log.e("HTML2MP4", "Projection crop rendering failed", error)
                 onFailure(IllegalStateException("Ekran görüntüsü tam ölçüdə emal edilə bilmədi", error))
             }
         }
+    }
+
+    fun stopRendering() {
+        renderingStopped = true
     }
 
     private fun eglError(): String =
