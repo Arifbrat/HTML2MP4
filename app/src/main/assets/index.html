@@ -3025,12 +3025,20 @@
         audio.addEventListener('pause', () => setPlaying(false));
         audio.addEventListener('error', () => setPlaying(false));
         audio.addEventListener('ended', () => {
-          if (queue.length > 1 && index < queue.length - 1) loadTrack(nextIndex(1), true);
-          else {
+          if (queue.length > 1 && index < queue.length - 1) {
+            loadTrack(nextIndex(1), true);
+          } else {
             setPlaying(false);
             try { audio.currentTime = 0; } catch (_) {}
             seek.value = 0; setFill(seek, 0, 0, 1000); updateTimes(0);
             if (hasLrcMode) { activeLrcIdx = -1; renderLrcLineT07W18('', 1); }
+            // End the native capture when the final song ends so no silent tail
+            // is appended to the TikTok video. The notification Stop action is
+            // still available for an earlier manual finish.
+            if (nativeRecordingActive && window.AndroidRecorder &&
+                typeof window.AndroidRecorder.stopRecording === 'function') {
+              try { window.AndroidRecorder.stopRecording(); } catch (_) {}
+            }
           }
         });
 
