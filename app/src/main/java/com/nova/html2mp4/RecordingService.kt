@@ -1,5 +1,6 @@
 package com.nova.html2mp4
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,6 +8,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.ContentValues
 import android.content.Context
+import android.content.pm.PackageManager
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.MediaCodec
@@ -269,7 +271,14 @@ private class ScreenAudioRecorder(
             ) ?: throw IllegalStateException("VirtualDisplay yaradıla bilmədi")
             ensureNotStopping()
 
-            playbackCapture?.startRecording()
+            if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                throw SecurityException("RECORD_AUDIO icazəsi artıq aktiv deyil")
+            }
+            try {
+                playbackCapture?.startRecording()
+            } catch (error: SecurityException) {
+                throw IllegalStateException("Daxili audio capture icazəsi rədd edildi", error)
+            }
             ensureNotStopping()
             workers = CountDownLatch(2)
             onStarted(captureWidth, captureHeight, captureFrameRate, captureBitRate)
@@ -436,6 +445,9 @@ private class ScreenAudioRecorder(
     }
 
     private fun createAudioCapture() {
+        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            throw SecurityException("Daxili audio capture üçün RECORD_AUDIO icazəsi tələb olunur")
+        }
         val p = projection ?: throw IllegalStateException("MediaProjection yoxdur")
         val config = android.media.AudioPlaybackCaptureConfiguration.Builder(p)
             // Only the player's own media output is recorded, not other apps.
