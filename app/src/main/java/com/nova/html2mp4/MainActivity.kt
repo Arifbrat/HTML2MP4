@@ -551,14 +551,8 @@ class MainActivity : Activity() {
         when (requestCode) {
             REQUEST_HTML -> {
                 if (resultCode == RESULT_OK && data?.data != null) {
-                    try {
-                        contentResolver.takePersistableUriPermission(
-                            data.data!!,
-                            data.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION
-                        )
-                    } catch (_: Exception) {
-                        // Some document providers grant only temporary read access.
-                    }
+                    // The selected document is copied into private app storage immediately,
+                    // so a long-lived document permission is not needed.
                     loadHtml(data.data!!)
                 }
             }
