@@ -57,6 +57,8 @@ class RecordingService : Service() {
         private const val NOTIFICATION_ID = 2207
         @Volatile var isRecording = false
             private set
+        @Volatile var isPreparing = false
+            private set
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -79,6 +81,7 @@ class RecordingService : Service() {
             return
         }
         createNotificationChannel()
+        isPreparing = true
         try {
             setPlaybackCapturePolicy(true)
             val notification = buildNotification("HTML səhifəsi qeydə alınır")
@@ -93,6 +96,7 @@ class RecordingService : Service() {
             val engine = ScreenAudioRecorder(this, resultCode, resultData,
                 intent.getStringExtra(EXTRA_FORMAT) ?: "916",
                 onStarted = { width, height, fps, bitRate ->
+                    isPreparing = false
                     isRecording = true
                     val rateText = if (bitRate % 1_000_000 == 0) {
                         "${bitRate / 1_000_000} Mbps"
@@ -106,6 +110,7 @@ class RecordingService : Service() {
                 },
                 onFinished = { uri, error, measuredFps ->
                     isRecording = false
+                    isPreparing = false
                     recorder = null
                     setPlaybackCapturePolicy(false)
                     if (error == null && uri != null) {
@@ -131,6 +136,7 @@ class RecordingService : Service() {
                     serviceMainHandler.post {
                         if (recorder === engine) recorder = null
                         isRecording = false
+                        isPreparing = false
                         setPlaybackCapturePolicy(false)
                         val cancelled = engine.wasCancelledDuringStart()
                         val message = if (cancelled) {
@@ -150,6 +156,7 @@ class RecordingService : Service() {
             recorder?.abortStart()
             recorder = null
             isRecording = false
+            isPreparing = false
             setPlaybackCapturePolicy(false)
             sendStatus("error", "Qeyd başlatmaq olmadı: " + (error.localizedMessage ?: error.javaClass.simpleName))
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -208,6 +215,8 @@ class RecordingService : Service() {
         } else {
             isRecording = false
         }
+        isPreparing = false
+        isRecording = false
         try { setPlaybackCapturePolicy(false) } catch (_: Exception) {}
         super.onDestroy()
     }
