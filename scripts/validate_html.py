@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 HTML = ROOT / "app" / "src" / "main" / "assets" / "index.html"
 SERVICE = ROOT / "app" / "src" / "main" / "java" / "com" / "nova" / "html2mp4" / "RecordingService.kt"
 ACTIVITY = ROOT / "app" / "src" / "main" / "java" / "com" / "nova" / "html2mp4" / "MainActivity.kt"
+MANIFEST = ROOT / "app" / "src" / "main" / "AndroidManifest.xml"
 
 
 class IdCollector(HTMLParser):
@@ -43,7 +44,7 @@ def require_tokens(path: Path, source: str, tokens: tuple[str, ...], label: str)
 
 
 def main() -> int:
-    for path in (HTML, SERVICE, ACTIVITY):
+    for path in (HTML, SERVICE, ACTIVITY, MANIFEST):
         if not path.is_file():
             print(f"ERROR: required source file missing: {path}", file=sys.stderr)
             return 1
@@ -51,6 +52,7 @@ def main() -> int:
     source = HTML.read_text(encoding="utf-8")
     service = SERVICE.read_text(encoding="utf-8")
     activity = ACTIVITY.read_text(encoding="utf-8")
+    manifest = MANIFEST.read_text(encoding="utf-8")
 
     parser = IdCollector()
     parser.feed(source)
@@ -143,14 +145,37 @@ def main() -> int:
         ACTIVITY,
         activity,
         (
-            "AndroidRecorderBridge",
-            "SCREEN_ORIENTATION_LOCKED",
-            "restoreOrientationAfterRecording",
-            "applyOutputOrientation",
-            "UUID.randomUUID()",
+            "WebViewAssetLoader",
+            "WebViewCompat.addWebMessageListener",
+            "sourceOrigin.host.equals(activeHtmlHost",
+            "addDocumentStartJavaScript",
+            "useWideViewPort = true",
+            "loadWithOverviewMode = false",
             "total > MAX_HTML_BYTES",
+            "USER_GESTURE_WINDOW_MS",
+            "pauseHtmlUntilRecorderReady",
+            "abortPendingStart",
         ),
         "Android activity",
+    )
+
+    if "addJavascriptInterface(" in activity:
+        print("ERROR: insecure addJavascriptInterface bridge must not be present", file=sys.stderr)
+        return 1
+    if "installHtmlControls()" in activity:
+        print("ERROR: imported HTML must not receive injected visible controls", file=sys.stderr)
+        return 1
+    require_tokens(
+        MANIFEST,
+        manifest,
+        (
+            'android.permission.INTERNET',
+            'android:allowBackup="false"',
+            'android:usesCleartextTraffic="false"',
+            'android:exported="false"',
+            'android:foregroundServiceType="mediaProjection"',
+        ),
+        "Android manifest",
     )
 
     scripts = re.findall(r"<script\b[^>]*>([\s\S]*?)</script\s*>", source, re.IGNORECASE)
