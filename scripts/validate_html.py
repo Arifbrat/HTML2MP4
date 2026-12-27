@@ -67,6 +67,10 @@ def main() -> int:
     if audio_input is None or "multiple" not in audio_input:
         print("ERROR: audio input must support selecting multiple playlist tracks", file=sys.stderr)
         return 1
+    lrc_input = next((item for item in parser.file_inputs if item.get("id") == "lrcInput"), None)
+    if lrc_input is None or "accept" in lrc_input:
+        print("ERROR: LRC input must not filter extensions through provider MIME mappings", file=sys.stderr)
+        return 1
 
     required_ids = {
         "setupModal", "startShowBtn", "audioInput", "coverInput",
@@ -90,6 +94,12 @@ def main() -> int:
             "const MAX_BG_VIDEO_TEXTURE_EDGE = 1280;",
             "const MAX_PLAYLIST_TRACKS = 20;",
             "let audioGraphAttempted = false;",
+            "setCaptureStatus",
+            "AudioContext",
+            "frameAccumulator < TARGET_RENDER_INTERVAL_MS - 1.25",
+            "deUnsynchronise",
+            'id="captureStatus"',
+            'id="lrcInput" type="file"',
         ),
         "bundled HTML player",
     )
@@ -111,6 +121,11 @@ def main() -> int:
             "KEY_FRAME_RATE, TARGET_FPS",
             "KEY_MAX_FPS_TO_ENCODER",
             "setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, TARGET_FPS.toFloat())",
+            "MediaFormat.KEY_OPERATING_RATE, TARGET_FPS",
+            "info.isHardwareAccelerated",
+            "AudioTimestamp ilk buferdə hazır olmadı",
+            "firstFutureIndex",
+            "scheduledFrameIndex = maxOf(scheduledFrameIndex, firstFutureIndex)",
             "AVCProfileHigh",
             "AVCLevel42",
             "audio/mp4a-latm",
@@ -145,7 +160,7 @@ def main() -> int:
             "audioSamplesDropped",
             "onSampleDropped",
             "ensureNotStopping()",
-            "compareByDescending<EncoderCandidate> { it.advertisesTarget }",
+            "compareByDescending<EncoderCandidate> { it.hardware }",
             "eglSwapInterval(eglDisplay, 0)",
             "THREAD_PRIORITY_DISPLAY",
         ),
@@ -172,11 +187,18 @@ def main() -> int:
             "serviceStartDispatched",
             "enableAppAudioPlaybackCapture",
             "ALLOW_CAPTURE_BY_ALL",
+            'setOf("https://" + host)',
+            "ACTION_OPEN_DOCUMENT",
+            "MotionEvent.ACTION_UP",
+            "orientationWaitAttempts",
             "(origin.port == -1 || origin.port == 443)",
         ),
         "Android activity",
     )
 
+    if 'setOf("*")' in activity or 'setOf("https://" + host)' not in activity:
+        print("ERROR: native WebMessageListener must be scoped to the imported HTML origin", file=sys.stderr)
+        return 1
     if "addJavascriptInterface(" in activity:
         print("ERROR: insecure addJavascriptInterface bridge must not be present", file=sys.stderr)
         return 1

@@ -331,17 +331,29 @@ private class ScreenAudioRecorder(
             try {
                 val capture = playbackCapture
                     ?: throw IllegalStateException("Daxili audio capture yoxdur")
+                val audioRecordStartNs = System.nanoTime()
                 capture.startRecording()
                 val timestamp = AudioTimestamp()
-                audioStartOffsetUs = if (
-                    capture.getTimestamp(timestamp, AudioTimestamp.TIMEBASE_MONOTONIC) ==
-                    android.media.AudioRecord.SUCCESS
-                ) {
-                    val captureStartUs = timestamp.nanoTime / 1_000L -
-                        (timestamp.framePosition * 1_000_000L / SAMPLE_RATE)
-                    (captureStartUs - sessionBaseUs).coerceAtLeast(0L)
-                } else {
-                    (System.nanoTime() / 1_000L - sessionBaseUs).coerceAtLeast(0L)
+                var timestampReady = false
+                val timestampDeadline = SystemClock.elapsedRealtime() + 180L
+                while (!stopping.get() && SystemClock.elapsedRealtime() <= timestampDeadline) {
+                    if (capture.getTimestamp(timestamp, AudioTimestamp.TIMEBASE_MONOTONIC) ==
+                        android.media.AudioRecord.SUCCESS && timestamp.framePosition > 0L
+                    ) {
+                        val captureStartUs = timestamp.nanoTime / 1_000L -
+                            (timestamp.framePosition * 1_000_000L / SAMPLE_RATE)
+                        audioStartOffsetUs = (captureStartUs - sessionBaseUs).coerceAtLeast(0L)
+                        timestampReady = true
+                        break
+                    }
+                    Thread.sleep(5L)
+                }
+                if (!timestampReady) {
+                    // Use the actual start call time, not the later timeout time, as fallback.
+                    audioStartOffsetUs = (
+                        audioRecordStartNs / 1_000L - sessionBaseUs
+                    ).coerceAtLeast(0L)
+                    Log.w("HTML2MP4", "AudioTimestamp ilk buferdə hazır olmadı; başlanğıc vaxtı fallback istifadə edildi")
                 }
             } catch (error: SecurityException) {
                 throw IllegalStateException("Daxili audio capture icazəsi rədd edildi", error)
@@ -417,6 +429,7 @@ private class ScreenAudioRecorder(
             .asSequence()
             .filter { info ->
                 info.isEncoder &&
+                    info.isHardwareAccelerated &&
                     info.supportedTypes.any { it.equals("video/avc", ignoreCase = true) }
             }
             .map { info ->
@@ -443,14 +456,14 @@ private class ScreenAudioRecorder(
                 )
             }
             .sortedWith(
-                compareByDescending<EncoderCandidate> { it.advertisesTarget }
-                    .thenByDescending { it.hardware }
+                compareByDescending<EncoderCandidate> { it.hardware }
+                    .thenByDescending { it.advertisesTarget }
                     .thenByDescending { it.achievableMaxFps }
             )
             .toList()
 
         if (candidates.isEmpty()) {
-            throw IllegalStateException("Cihazda H.264 video encoder tapılmadı")
+            throw IllegalStateException("Cihazda aparat H.264 video encoder tapılmadı")
         }
 
         val bitrateOptions = intArrayOf(
@@ -513,9 +526,8 @@ private class ScreenAudioRecorder(
 
                             if (variant != "minimal") {
                                 setInteger(MediaFormat.KEY_PRIORITY, 0)
-                                if (Build.VERSION.SDK_INT >= 29) {
-                                    setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
-                                }
+                                setInteger(MediaFormat.KEY_OPERATING_RATE, TARGET_FPS)
+                                setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
                             }
                             // The GL capture renderer already produces deliberate
                             // duplicate frames at 60Hz. Do not enable the encoder's
@@ -597,7 +609,7 @@ private class ScreenAudioRecorder(
                 ?: "Uyğun encoder konfiqurasiyası tapılmadı"
             throw IllegalStateException(
                 "Cihazda 1080p 60 FPS H.264 konfiqurasiyası başladılmadı. " +
-                    "Bütün hardware/software encoder-lər, 12–3 Mbps bitrate və uyğun profil " +
+                    "Aparat H.264 encoder-ləri, 12–3 Mbps bitrate və uyğun profil " +
                     "variantları yoxlanıldı; keyfiyyət və FPS səssiz şəkildə aşağı salınmadı. " +
                     "Səbəb: $detail"
             )
@@ -1016,7 +1028,7 @@ private class ProjectionCropRenderer(
     companion object {
         private const val EGL_RECORDABLE_ANDROID = 0x3142
         private const val OUTPUT_FPS = 60L
-        private const val FRAME_INTERVAL_NS = 1_000_000_000L / OUTPUT_FPS
+        private const val FRAME_INTERVAL_NS = (1_000_000_000L + OUTPUT_FPS - 1L) / OUTPUT_FPS
         private const val FRAME_INTERVAL_MS_NUMERATOR = 1_000L
         private const val VERTEX_SHADER = """
             attribute vec4 aPosition;
@@ -1384,19 +1396,19 @@ private class ProjectionCropRenderer(
             }
             lastPresentationNs = presentationNs
 
-            // Absolute 60 Hz cadence with no backlog catch-up. If rendering is
-            // late, the next frame starts from now rather than emitting bursts.
+            // Preserve the original 60 Hz phase after a slow swap. Skip elapsed
+            // deadlines, but never emit multiple catch-up frames back-to-back.
             scheduledFrameIndex += 1L
+            val nowUptimeMs = SystemClock.uptimeMillis()
+            val elapsedSinceStartMs = (nowUptimeMs - scheduleStartUptimeMs).coerceAtLeast(0L)
+            val firstFutureIndex = (elapsedSinceStartMs * OUTPUT_FPS) / FRAME_INTERVAL_MS_NUMERATOR + 1L
+            scheduledFrameIndex = maxOf(scheduledFrameIndex, firstFutureIndex)
             var idealNextUptimeMs = scheduleStartUptimeMs +
                 ((scheduledFrameIndex * FRAME_INTERVAL_MS_NUMERATOR + OUTPUT_FPS / 2L) / OUTPUT_FPS)
-            val nowUptimeMs = SystemClock.uptimeMillis()
             if (idealNextUptimeMs <= nowUptimeMs) {
-                // Drop the overdue schedule rather than trying to catch up with
-                // several near-back-to-back frames after a slow GPU render.
-                scheduleStartUptimeMs = nowUptimeMs
-                scheduledFrameIndex = 1L
+                scheduledFrameIndex += 1L
                 idealNextUptimeMs = scheduleStartUptimeMs +
-                    ((FRAME_INTERVAL_MS_NUMERATOR + OUTPUT_FPS / 2L) / OUTPUT_FPS)
+                    ((scheduledFrameIndex * FRAME_INTERVAL_MS_NUMERATOR + OUTPUT_FPS / 2L) / OUTPUT_FPS)
             }
             glHandler.postAtTime({ renderScheduledFrame() }, idealNextUptimeMs)
         } catch (error: Exception) {

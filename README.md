@@ -20,14 +20,17 @@ HTML2MP4 opens a selected HTML file in Android System WebView and records the re
 - Landscape: **1920 × 1080**, H.264, 60 FPS target.
 - AAC-LC audio: 48 kHz stereo, 192 kbps.
 - Default video bitrate: 12 Mbps. Compatible lower bitrate configurations are tried if an encoder rejects the preferred bitrate.
-- Encoder selection prioritizes advertised support for the requested size and frame rate before hardware acceleration.
+- Encoder selection is hardware-only: software H.264 encoders are deliberately excluded to avoid CPU overload while compositing a full-screen 1080p60 stream. Hardware candidates are ranked by advertised support for the exact dimensions and frame rate.
 - SurfaceTexture callbacks are dispatched on a lightweight handler thread separate from the EGL rendering thread, so GPU frame rendering does not block incoming screen-frame notifications.
+- A slow EGL swap now skips expired deadlines while preserving the original 60 Hz phase; it does not add a fresh full-frame wait after every stall. The player shader's background blur has been reduced from 13 to 5 mipmapped texture samples per field evaluation.
 - The report separates encoded MP4 sample FPS from incoming SurfaceTexture callback rate, repeated output frames, callbacks not consumed by the renderer, and non-monotonic samples dropped by the muxer. A configured 60 FPS encoder is not proof that the display produced 60 unique frames per second.
 - The audio report samples captured PCM peak amplitude and warns when no meaningful signal was observed. A non-silent peak is a signal check, not a full audio quality or synchronization test.
 - Encoder search checks for cancellation between candidates and configurations.
 - Device playback audio is captured through Android AudioPlaybackCapture from eligible media, game and unknown-usage streams across apps; the microphone is not selected. Other apps can still block capture through their own playback-capture policy, and call/notification/system sounds are not guaranteed to be capturable.
 - The app enables its own playback-capture policy before creating the WebView so the HTML page's audio can be included as well.
-- The app pauses HTML audio/video while permission dialogs are open and restores playback if recording is cancelled or fails.
+- The WebMessageListener is registered only for the selected HTML file's unique HTTPS origin. External top-level links are opened outside the app, while HTTPS subresources can still load.
+- The Web Audio graph is created and resumed directly from the HTML start-button click before Android permission dialogs appear; playback begins after MediaProjection is ready.
+- Audio start timing polls AudioRecord timestamps briefly after the first capture frames become available, then uses the original monotonic start time as an explicit fallback.
 
 ## Recording and file safety
 

@@ -53,7 +53,12 @@ window.addEventListener('androidrecorderstatus', (event) => {
 });
 
 function startDemo() {
-  if (!window.AndroidRecorder || startPending || AndroidRecorder.isRecording()) return;
+  if (!window.AndroidRecorder) {
+    stateLabel.textContent = 'Bu demo yalnız HTML2MP4 tətbiqinin daxilində işləyir.';
+    stateLabel.classList.remove('hidden');
+    return;
+  }
+  if (startPending || AndroidRecorder.isRecording()) return;
   startPending = true;
   stateLabel.classList.add('hidden');
   AndroidRecorder.startRecording();

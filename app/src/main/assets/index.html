@@ -768,6 +768,8 @@
         .setup-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:16px}
         .setup-head h2{margin:0;font-size:19px;font-weight:720;letter-spacing:-.025em}
         .setup-head p{margin:4px 0 0;font-size:12.5px;color:var(--muted)}
+        .capture-status{margin:0 0 12px;font-size:12.5px;line-height:1.4;color:var(--muted)}
+        .capture-status.is-error{color:#ff9b9b}
         .setup-close{
           appearance:none;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.07);
           color:#fff;width:36px;height:36px;border-radius:50%;font-size:18px;line-height:1;flex:0 0 auto;
@@ -901,6 +903,7 @@
             <button class="setup-close" id="setupCloseBtn" type="button" aria-label="Bağla">×</button>
           </div>
 
+          <p class="capture-status" id="captureStatus" role="status" aria-live="polite" hidden></p>
           <div class="setup-grid">
             <div class="field full">
               <label for="audioInput">Musiqi seçin</label>
@@ -945,7 +948,7 @@
             <!-- YENİ: Sadəcə .lrc faylı seçici (telefonda gizlənməsin deyə accept atributu yoxdur!) -->
             <div class="field full">
               <label for="lrcInput">LRC söz faylı (ixtiyari)</label>
-              <input class="file-native" id="lrcInput" type="file" accept=".lrc,.txt,text/plain">
+              <input class="file-native" id="lrcInput" type="file">
               <div class="file-picker-row">
                 <label class="file-picker" for="lrcInput" id="lrcPickerLabel">
                   <span class="file-pick-btn">LRC seç</span>
@@ -1187,6 +1190,7 @@
         const lrcFileName = $('lrcFileName');
         const lrcClearBtn = $('lrcClearBtn');
         const lrcHint = $('lrcHint');
+        const captureStatus = $('captureStatus');
 
         /* Hidden Fullscreen Toggle */
         const fsToggleBtn = $('fsToggleBtn');
@@ -1388,6 +1392,12 @@
         function setLrcHint(msg, isError = false) {
           lrcHint.textContent = msg || '';
           lrcHint.classList.toggle('is-error', !!isError);
+        }
+
+        function setCaptureStatus(msg, isError = false) {
+          captureStatus.textContent = msg || '';
+          captureStatus.hidden = !msg;
+          captureStatus.classList.toggle('is-error', !!isError);
         }
 
         function applyLrcModeState() {
@@ -1868,18 +1878,13 @@
           return max(mix(vec3(l), col, sat), 0.0);
         }
         vec3 blurBg(vec2 uv, float radiusUv, float lod) {
-          vec3 acc = textureLod(uBgTex, mirrorUV(uv), lod).rgb * 0.16;
-          const vec2 k[12] = vec2[12](
-            vec2( 0.440,  0.000), vec2(-0.415,  0.376), vec2( 0.056, -0.660),
-            vec2( 0.484,  0.576), vec2(-0.818, -0.146), vec2( 0.720, -0.542),
-            vec2(-0.220,  0.930), vec2(-0.620, -0.785), vec2( 0.996,  0.088),
-            vec2(-0.910,  0.414), vec2( 0.258,  0.966), vec2( 0.360, -0.933)
-          );
-          for (int i = 0; i < 12; i++) {
-            float w = (i < 6) ? 0.09 : 0.05;
-            float rScale = (i < 6) ? 0.62 : 1.0;
-            acc += textureLod(uBgTex, mirrorUV(uv + k[i] * radiusUv * rScale), lod).rgb * w;
-          }
+          // The high mip level is already blurred; four directional taps retain
+          // softness while avoiding the old 13-read sample kernel.
+          vec3 acc = textureLod(uBgTex, mirrorUV(uv), lod).rgb * 0.28;
+          acc += textureLod(uBgTex, mirrorUV(uv + vec2( radiusUv, 0.0)), lod).rgb * 0.18;
+          acc += textureLod(uBgTex, mirrorUV(uv + vec2(-radiusUv, 0.0)), lod).rgb * 0.18;
+          acc += textureLod(uBgTex, mirrorUV(uv + vec2(0.0,  radiusUv)), lod).rgb * 0.18;
+          acc += textureLod(uBgTex, mirrorUV(uv + vec2(0.0, -radiusUv)), lod).rgb * 0.18;
           return acc;
         }
         float sdRoundedBox(vec2 p, vec2 b, float r) {
@@ -2450,8 +2455,8 @@
           const rafDelta = clamp(now - lastRafClock, 0, 50);
           lastRafClock = now;
           frameAccumulator += rafDelta;
-          if (frameAccumulator < TARGET_RENDER_INTERVAL_MS - 0.5) return;
-          frameAccumulator %= TARGET_RENDER_INTERVAL_MS;
+          if (frameAccumulator < TARGET_RENDER_INTERVAL_MS - 1.25) return;
+          frameAccumulator -= TARGET_RENDER_INTERVAL_MS;
           const dt = clamp((now - lastFrameClock) * 0.001, 0.001, 0.05);
           lastFrameClock = now;
           const elapsed = (now - startClock) * 0.001;
@@ -2617,6 +2622,20 @@
           } catch (_) { return ''; }
         }
 
+        function deUnsynchronise(bytes) {
+          const output = new Uint8Array(bytes.length);
+          let written = 0;
+          for (let i = 0; i < bytes.length; i++) {
+            const value = bytes[i];
+            output[written++] = value;
+            if (value === 0xff && i + 1 < bytes.length && bytes[i + 1] === 0x00) {
+              const next = i + 2 < bytes.length ? bytes[i + 2] : -1;
+              if (next === -1 || next === 0x00 || (next & 0xe0) === 0xe0) i++;
+            }
+          }
+          return output.subarray(0, written);
+        }
+
         async function readMp3Tags(file) {
           const out = { title: '', artist: '', coverBlob: null };
           try {
@@ -2628,24 +2647,33 @@
             const ver = buf[3];
             if (ver !== 3 && ver !== 4) return out;
             const tagSize = ((buf[6] & 0x7f) << 21) | ((buf[7] & 0x7f) << 14) | ((buf[8] & 0x7f) << 7) | (buf[9] & 0x7f);
-            let pos = 10;
+            const storedEnd = Math.min(buf.length, 10 + tagSize);
+            let tagData = buf.subarray(10, storedEnd);
+            // ID3v2.3 applies unsynchronisation to the whole tag before frame parsing.
+            if (ver === 3 && (buf[5] & 0x80)) tagData = deUnsynchronise(tagData);
+            let pos = 0;
             if (buf[5] & 0x40) {
-              if (pos + 4 > buf.length) return out;
+              if (pos + 4 > tagData.length) return out;
               const ext = ver === 4
-                ? ((buf[pos] & 0x7f) << 21) | ((buf[pos + 1] & 0x7f) << 14) | ((buf[pos + 2] & 0x7f) << 7) | (buf[pos + 3] & 0x7f)
-                : (buf[pos] << 24) | (buf[pos + 1] << 16) | (buf[pos + 2] << 8) | buf[pos + 3];
+                ? ((tagData[pos] & 0x7f) << 21) | ((tagData[pos + 1] & 0x7f) << 14) | ((tagData[pos + 2] & 0x7f) << 7) | (tagData[pos + 3] & 0x7f)
+                : (tagData[pos] << 24) | (tagData[pos + 1] << 16) | (tagData[pos + 2] << 8) | tagData[pos + 3];
               pos += (ver === 4 ? ext : ext + 4);
             }
-            const end = Math.min(buf.length, 10 + tagSize);
-            while (pos + 10 <= end && buf[pos] !== 0) {
-              const id = String.fromCharCode(buf[pos], buf[pos + 1], buf[pos + 2], buf[pos + 3]);
+            const end = tagData.length;
+            while (pos + 10 <= end && tagData[pos] !== 0) {
+              const id = String.fromCharCode(tagData[pos], tagData[pos + 1], tagData[pos + 2], tagData[pos + 3]);
               const size = ver === 4
-                ? ((buf[pos + 4] & 0x7f) << 21) | ((buf[pos + 5] & 0x7f) << 14) | ((buf[pos + 6] & 0x7f) << 7) | (buf[pos + 7] & 0x7f)
-                : ((buf[pos + 4] << 24) >>> 0) + (buf[pos + 5] << 16) + (buf[pos + 6] << 8) + buf[pos + 7];
+                ? ((tagData[pos + 4] & 0x7f) << 21) | ((tagData[pos + 5] & 0x7f) << 14) | ((tagData[pos + 6] & 0x7f) << 7) | (tagData[pos + 7] & 0x7f)
+                : ((tagData[pos + 4] << 24) >>> 0) + (tagData[pos + 5] << 16) + (tagData[pos + 6] << 8) + tagData[pos + 7];
+              const formatFlags = tagData[pos + 9];
               pos += 10;
-              if (!size || pos + size > buf.length) break;
-              const frame = buf.subarray(pos, pos + size);
+              if (!size || pos + size > end) break;
+              let frame = tagData.subarray(pos, pos + size);
               pos += size;
+              // ID3v2.4 frame data length describes its stored, unsynchronised bytes.
+              if (ver === 4 && ((buf[5] & 0x80) || (formatFlags & 0x02))) {
+                frame = deUnsynchronise(frame);
+              }
               if (id === 'TIT2' && frame.length > 1 && !out.title) out.title = decodeId3Text(frame.subarray(1), frame[0]);
               else if (id === 'TPE1' && frame.length > 1 && !out.artist) out.artist = decodeId3Text(frame.subarray(1), frame[0]);
               else if (id === 'APIC' && frame.length > 4 && !out.coverBlob) {
@@ -2818,6 +2846,14 @@
         function beginPresentation() {
           if (nativeStartPending || nativeRecordingActive) return;
           if (window.AndroidRecorder && typeof window.AndroidRecorder.startRecording === 'function') {
+            // Resume AudioContext while the original HTML button click is still active.
+            // The native permission dialogs may finish after Chromium's user-activation window.
+            setCaptureStatus('');
+            initAudioGraph();
+            if (audioContext && audioContext.state === 'suspended') {
+              const resume = audioContext.resume();
+              if (resume && typeof resume.catch === 'function') resume.catch(() => {});
+            }
             nativeStartPending = true;
             try {
               if (typeof window.AndroidRecorder.setOutputFormat === 'function') {
@@ -2827,7 +2863,7 @@
               window.AndroidRecorder.startRecording();
             } catch (error) {
               nativeStartPending = false;
-              setLrcHint('Çəkilişi başlatmaq olmadı: ' + (error && error.message ? error.message : 'xəta'), true);
+              setCaptureStatus('Çəkilişi başlatmaq olmadı: ' + (error && error.message ? error.message : 'xəta'), true);
               openSetup();
             }
             return;
@@ -2844,14 +2880,17 @@
 
         window.addEventListener('androidrecorderstatus', event => {
           const detail = event && event.detail ? event.detail : {};
-          if (detail.state === 'recording' && nativeStartPending) {
+          if (detail.state === 'preparing') {
+            setCaptureStatus(detail.message || 'Qeydiyyat hazırlanır…');
+          } else if (detail.state === 'recording' && nativeStartPending) {
             nativeStartPending = false;
             nativeRecordingActive = true;
+            setCaptureStatus(detail.message || 'Qeydiyyat gedir…');
             startPresentationPlayback();
           } else if (detail.state === 'error') {
             nativeStartPending = false;
             nativeRecordingActive = false;
-            setLrcHint(detail.message || 'Çəkiliş baş tutmadı.', true);
+            setCaptureStatus(detail.message || 'Çəkiliş baş tutmadı.', true);
             openSetup();
           } else if (detail.state === 'stopped') {
             nativeStartPending = false;
@@ -2859,7 +2898,7 @@
             try { audio.pause(); } catch (_) {}
             setPlaying(false);
             if (bgIsVideo) bgVideo.pause();
-            setLrcHint(detail.message || 'MP4 hazırdır. Yenidən çəkmək üçün Başlat düyməsinə bas.', false);
+            setCaptureStatus(detail.message || 'MP4 hazırdır. Yenidən çəkmək üçün Başlat düyməsinə bas.');
             openSetup();
           }
         });

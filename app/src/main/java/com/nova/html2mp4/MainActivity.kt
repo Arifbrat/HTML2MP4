@@ -70,6 +70,7 @@ class MainActivity : Activity() {
     private var preRecordingOrientation: Int? = null
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     private var lastUserGestureAt = 0L
+    private var orientationWaitAttempts = 0
 
     private val htmlLoader = Executors.newSingleThreadExecutor()
     private val projectionManager by lazy {
@@ -208,11 +209,7 @@ class MainActivity : Activity() {
                         }
                     }.distinct()
 
-                    val isVisualMedia = mimeTypes.isNotEmpty() &&
-                        mimeTypes.all { it.startsWith("image/") || it.startsWith("video/") }
-                    val chooserIntent = Intent(
-                        if (isVisualMedia) Intent.ACTION_GET_CONTENT else Intent.ACTION_OPEN_DOCUMENT
-                    ).apply {
+                    val chooserIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                         addCategory(Intent.CATEGORY_OPENABLE)
                         type = if (mimeTypes.size == 1) mimeTypes[0] else "*/*"
                         if (mimeTypes.isNotEmpty()) {
@@ -265,7 +262,23 @@ class MainActivity : Activity() {
                 ): Boolean {
                     val uri = request?.url ?: return true
                     return when (uri.scheme?.lowercase()) {
-                        "https" -> false
+                        "https" -> {
+                            val isLocalHtmlOrigin =
+                                uri.host.equals(activeHtmlHost, ignoreCase = true) &&
+                                    (uri.port == -1 || uri.port == 443)
+                            if (isLocalHtmlOrigin) {
+                                false
+                            } else {
+                                if (request?.isForMainFrame == true) {
+                                    try {
+                                        startActivity(Intent(Intent.ACTION_VIEW, uri))
+                                    } catch (_: ActivityNotFoundException) {
+                                        android.util.Log.w("HTML2MP4", "No browser can handle " + uri)
+                                    }
+                                }
+                                true
+                            }
+                        }
                         "mailto", "tel", "sms" -> {
                             try {
                                 startActivity(Intent(Intent.ACTION_VIEW, uri))
@@ -334,8 +347,6 @@ class MainActivity : Activity() {
             }
         }
 
-        configureSecureRecorderBridge()
-
         root.addView(
             webView,
             FrameLayout.LayoutParams(
@@ -393,7 +404,7 @@ class MainActivity : Activity() {
         setOnClickListener { chooseHtml() }
     }
 
-    private fun configureSecureRecorderBridge() {
+    private fun configureSecureRecorderBridge(host: String) {
         val supported =
             WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) &&
                 WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
@@ -406,10 +417,15 @@ class MainActivity : Activity() {
             return
         }
 
+        try {
+            WebViewCompat.removeWebMessageListener(webView, "HTML2MP4Native")
+        } catch (_: Exception) {
+            // It is harmless when this is the first imported page.
+        }
         WebViewCompat.addWebMessageListener(
             webView,
             "HTML2MP4Native",
-            setOf("*"),
+            setOf("https://" + host),
             object : WebViewCompat.WebMessageListener {
                 override fun onPostMessage(
                     view: WebView,
@@ -657,6 +673,7 @@ class MainActivity : Activity() {
                                 WebViewAssetLoader.InternalStoragePathHandler(this, readyDir)
                             )
                             .build()
+                        configureSecureRecorderBridge(activeHtmlHost)
                         installRecorderAdapter(activeHtmlHost)
                         htmlLoaded = false
                         selectButton.visibility = View.GONE
@@ -827,6 +844,25 @@ class MainActivity : Activity() {
     }
 
     private fun launchRecordingService(data: Intent) {
+        val expectedOrientation = if (outputFormat == "169") {
+            Configuration.ORIENTATION_LANDSCAPE
+        } else {
+            Configuration.ORIENTATION_PORTRAIT
+        }
+        if (resources.configuration.orientation != expectedOrientation) {
+            if (orientationWaitAttempts < 20) {
+                orientationWaitAttempts += 1
+                applyOutputOrientation()
+                webView.postDelayed({
+                    if (pendingStart && !serviceStartDispatched) launchRecordingService(data)
+                }, 100L)
+                return
+            }
+            orientationWaitAttempts = 0
+            abortPendingStart("Seçilmiş video formatı üçün ekran istiqaməti hazırlana bilmədi.")
+            return
+        }
+        orientationWaitAttempts = 0
         serviceStartDispatched = true
         val serviceIntent = Intent(this, RecordingService::class.java).apply {
             action = RecordingService.ACTION_START
@@ -1027,7 +1063,9 @@ class MainActivity : Activity() {
         (value * resources.displayMetrics.density).toInt()
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN ||
+            event.actionMasked == MotionEvent.ACTION_UP
+        ) {
             lastUserGestureAt = SystemClock.uptimeMillis()
         }
         return super.dispatchTouchEvent(event)
