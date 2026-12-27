@@ -533,6 +533,7 @@
           height:100%;
           min-height:100dvh;
           max-width:1440px;
+          container-type:inline-size;
           padding:clamp(24px,4.5vw,60px) clamp(24px,5.5vw,84px);
         }
         body.frame-916 .lrc-stage{
@@ -540,6 +541,7 @@
           justify-content:center;
           gap:clamp(28px,6vh,48px);
           width:min(100vw,calc(100dvh * 9 / 16));
+          height:min(100dvh,calc(100vw * 16 / 9));
           min-height:min(100dvh,calc(100vw * 16 / 9));
           padding:36px 7%;
         }
@@ -1198,7 +1200,7 @@
 
         const reducedMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
         const TARGET_RENDER_INTERVAL_MS = 1000 / 60;
-        const MAX_BG_VIDEO_TEXTURE_EDGE = 1280;
+        const MAX_BG_VIDEO_TEXTURE_EDGE = 512;
         const MAX_DPR = 1.5;
         const MAX_AUDIO_BYTES = 250 * 1024 * 1024;
         const MAX_PLAYLIST_TRACKS = 20;
@@ -1305,6 +1307,7 @@
         let coverTexW = 1024, coverTexH = 1024;
         let bgTexW = 1024, bgTexH = 1024;
         let webglReady = false;
+        let webglContextListenersAttached = false;
         let uLoc = {};
         let dirtyRects = true;
         let lastVW = 0, lastVH = 0;
@@ -2161,27 +2164,22 @@
 
         function updateBgVideoTexture(now) {
           if (!gl || !bgTex || !bgIsVideo || bgVideo.readyState < 2) return;
-          if (now - lastBgVidUpload < TARGET_RENDER_INTERVAL_MS) return;
           const mediaTime = Number(bgVideo.currentTime) || 0;
           if (bgVideoTextureReady && Math.abs(mediaTime - lastBgVideoTime) < 0.0005) return;
-          lastBgVidUpload = now;
-          lastBgVideoTime = mediaTime;
           try {
             const vw = bgVideo.videoWidth || 0;
             const vh = bgVideo.videoHeight || 0;
             if (!vw || !vh) return;
-            const textureLimit = Math.min(
-              MAX_BG_VIDEO_TEXTURE_EDGE,
-              Math.max(1024, Math.max(glassCanvas.width, glassCanvas.height))
-            );
+            // The video is sampled through a high blur LOD; a small base texture
+            // plus generated mipmaps prevents sharp, offset ghost copies.
+            const textureLimit = MAX_BG_VIDEO_TEXTURE_EDGE;
             const ratio = Math.min(1, textureLimit / Math.max(vw, vh));
             const tw = Math.max(1, Math.round(vw * ratio));
             const th = Math.max(1, Math.round(vh * ratio));
             const resized = bgTexW !== tw || bgTexH !== th;
             if (resized) bgVideoTextureReady = false;
             let textureSource = bgVideo;
-            // Keep the 1280px cap for large videos; upload ordinary mobile-sized
-            // video frames directly to WebGL and avoid the intermediate 2D canvas.
+            // Keep the blurred ambient video base texture within the small pixel budget.
             if (tw !== vw || th !== vh) {
               if (bgVideoCanvas.width !== tw || bgVideoCanvas.height !== th) {
                 bgVideoCanvas.width = tw;
@@ -2197,13 +2195,17 @@
               gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, textureSource);
               gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.MIRRORED_REPEAT);
               gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.MIRRORED_REPEAT);
-              gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+              gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
               gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+              gl.generateMipmap(gl.TEXTURE_2D);
               bgVideoTextureReady = true;
             } else {
               gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, textureSource);
+              gl.generateMipmap(gl.TEXTURE_2D);
             }
             bgTexW = tw; bgTexH = th;
+            lastBgVidUpload = now;
+            lastBgVideoTime = mediaTime;
             bgReady = true;
           } catch (_) {}
         }
@@ -2252,26 +2254,36 @@
             gl.uniform1i(uLoc.uCoverTex, 0);
             gl.uniform1i(uLoc.uBgTex, 0);
 
-            glassCanvas.addEventListener('webglcontextlost', e => {
-              e.preventDefault();
-              webglReady = false;
-              root.classList.remove('has-webgl');
-              root.classList.add('no-webgl');
-            });
-            glassCanvas.addEventListener('webglcontextrestored', () => {
-              if (initWebGL()) {
-                bgReady = false;
+            if (!webglContextListenersAttached) {
+              glassCanvas.addEventListener('webglcontextlost', e => {
+                e.preventDefault();
+                webglReady = false;
+                bgVideoTextureReady = false;
+                lastBgVideoTime = -1;
                 lastBgVidUpload = 0;
-                uploadCoverToGL(cover);
+                root.classList.remove('has-webgl');
+                root.classList.add('no-webgl');
+              });
+              glassCanvas.addEventListener('webglcontextrestored', () => {
+                bgVideoTextureReady = false;
+                lastBgVideoTime = -1;
+                lastBgVidUpload = 0;
+                bgTexW = 0;
+                bgTexH = 0;
+                if (initWebGL()) {
+                  bgReady = false;
+                  uploadCoverToGL(cover);
                 if (hasCustomBg && !bgIsVideo && bgObjectUrl) {
                   const img = new Image();
                   img.onload = () => uploadBgImageToGL(img);
                   img.src = bgObjectUrl;
                 }
-                dirtyRects = true;
-                startLoop();
-              }
-            });
+                  dirtyRects = true;
+                  startLoop();
+                }
+              });
+              webglContextListenersAttached = true;
+            }
 
             webglReady = true;
             root.classList.remove('no-webgl');
@@ -2462,7 +2474,10 @@
           lastRafClock = now;
           frameAccumulator += rafDelta;
           if (frameAccumulator < TARGET_RENDER_INTERVAL_MS - 1.25) return;
-          frameAccumulator = Math.max(0, frameAccumulator - TARGET_RENDER_INTERVAL_MS);
+          frameAccumulator = Math.min(
+            Math.max(0, frameAccumulator - TARGET_RENDER_INTERVAL_MS),
+            TARGET_RENDER_INTERVAL_MS * 0.24
+          );
           const dt = clamp((now - lastFrameClock) * 0.001, 0.001, 0.05);
           lastFrameClock = now;
           const elapsed = (now - startClock) * 0.001;
@@ -3186,7 +3201,14 @@
 
         audio.addEventListener('play', () => setPlaying(true));
         audio.addEventListener('pause', () => setPlaying(false));
-        audio.addEventListener('error', () => setPlaying(false));
+        audio.addEventListener('error', () => {
+          setPlaying(false);
+          setCaptureStatus('Musiqi faylı səsləndirilə bilmədi. Faylı yenidən seçin.', true);
+          if (nativeRecordingActive && window.AndroidRecorder &&
+              typeof window.AndroidRecorder.stopRecording === 'function') {
+            try { window.AndroidRecorder.stopRecording(); } catch (_) {}
+          }
+        });
         audio.addEventListener('ended', () => {
           if (queue.length > 1 && index < queue.length - 1) {
             loadTrack(nextIndex(1), true);

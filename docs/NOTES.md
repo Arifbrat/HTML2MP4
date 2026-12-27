@@ -14,4 +14,4 @@ The page receives `androidrecorderstatus` events. Internal audio uses AudioPlayb
 - The pre-muxer sample queue has a hard memory limit.
 - Encoder errors propagate to the final recording result.
 - A Stop action is available from the foreground notification.
-- The UI orientation switch is hidden together with the toolbar during capture.
+- The setup panel is hidden before capture; recording remains controllable from the foreground notification.

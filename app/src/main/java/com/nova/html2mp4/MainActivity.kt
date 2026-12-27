@@ -136,6 +136,7 @@ class MainActivity : Activity() {
                         resumeHtmlPlaybackAfterReady()
                     }
                 }
+                updateKeepScreenOnState()
             }
         }
     }
@@ -264,11 +265,13 @@ class MainActivity : Activity() {
                 }
 
                 override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
-                    consoleMessage?.let {
-                        android.util.Log.d(
-                            "HTML2MP4-Web",
-                            it.message() + " (" + it.sourceId() + ":" + it.lineNumber() + ")"
-                        )
+                    if (BuildConfig.DEBUG) {
+                        consoleMessage?.let {
+                            android.util.Log.d(
+                                "HTML2MP4-Web",
+                                it.message() + " (" + it.sourceId() + ":" + it.lineNumber() + ")"
+                            )
+                        }
                     }
                     return true
                 }
@@ -316,7 +319,8 @@ class MainActivity : Activity() {
                 ): WebResourceResponse? {
                     val uri = request?.url ?: return null
                     if (uri.scheme.equals("https", ignoreCase = true) &&
-                        uri.host.equals(activeHtmlHost, ignoreCase = true)
+                        uri.host.equals(activeHtmlHost, ignoreCase = true) &&
+                        (uri.port == -1 || uri.port == 443)
                     ) {
                         return assetLoader?.shouldInterceptRequest(uri)
                             ?: blockedResponse(404, "Local resource not found")
@@ -437,6 +441,11 @@ class MainActivity : Activity() {
                 "HTML2MP4",
                 "Installed Android System WebView does not support secure document-start messaging."
             )
+            Toast.makeText(
+                this,
+                "Android System WebView köhnədir. WebView-i yeniləyin və yenidən cəhd edin.",
+                Toast.LENGTH_LONG
+            ).show()
             return
         }
 
@@ -707,7 +716,7 @@ class MainActivity : Activity() {
                         webView.visibility = View.VISIBLE
                         webView.loadUrl("https://" + activeHtmlHost + "/assets/index.html")
                     }
-                } catch (error: Throwable) {
+                } catch (error: Exception) {
                     importDir?.deleteRecursively()
                     runOnUiThread {
                         if (!isFinishing && !isDestroyed) {
@@ -735,8 +744,13 @@ class MainActivity : Activity() {
 
     private fun onHtmlStartRequested() {
         if (!htmlLoaded || pendingStart || RecordingService.isRecording || RecordingService.isPreparing) return
+        if (!recorderBridgeAvailable) {
+            Toast.makeText(this, "Təhlükəsiz WebView körpüsü hazır deyil. WebView-i yeniləyin.", Toast.LENGTH_LONG).show()
+            return
+        }
         applyOutputOrientation()
         pendingStart = true
+        updateKeepScreenOnState()
         pauseHtmlUntilRecorderReady()
         dispatchRecorderEvent("preparing", "İcazələr və qeyd sistemi hazırlanır")
         requestRecordingPermissions()
@@ -820,6 +834,7 @@ class MainActivity : Activity() {
         orientationWaitAttempts = 0
         pendingStart = false
         serviceStartDispatched = false
+        updateKeepScreenOnState()
         restoreOrientationAfterRecording()
         dispatchRecorderEvent("error", message)
         resumeHtmlPlaybackAfterReady()
@@ -1139,6 +1154,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         activityResumed = true
+        updateKeepScreenOnState()
         if (htmlLoaded) {
             enterImmersiveHtmlMode()
         } else if (::selectButton.isInitialized) {
@@ -1152,6 +1168,15 @@ class MainActivity : Activity() {
     override fun onPause() {
         activityResumed = false
         super.onPause()
+    }
+
+    private fun updateKeepScreenOnState() {
+        val keepAwake = pendingStart || RecordingService.isPreparing || RecordingService.isRecording
+        if (keepAwake) {
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
     }
 
     private fun syncPickerRecordingState() {
@@ -1189,6 +1214,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         try { unregisterReceiver(statusReceiver) } catch (_: Exception) {}
         fileChooserCallback?.onReceiveValue(null)
         fileChooserCallback = null
@@ -1199,11 +1225,20 @@ class MainActivity : Activity() {
         if (::webView.isInitialized) {
             try { WebViewCompat.removeWebMessageListener(webView, "HTML2MP4Native") } catch (_: Exception) {}
         }
-        activeHtmlHost.takeIf { it.isNotBlank() }?.let { host ->
-            try { android.webkit.WebStorage.getInstance().deleteOrigin("https://" + host) } catch (_: Exception) {}
+        val captureStillActive = RecordingService.isRecording || RecordingService.isPreparing
+        if (!captureStillActive) {
+            activeHtmlHost.takeIf { it.isNotBlank() }?.let { host ->
+                try { android.webkit.WebStorage.getInstance().deleteOrigin("https://" + host) } catch (_: Exception) {}
+            }
+            val importDirs = listOfNotNull(activeImportDir, oldImportDirToDelete).distinct()
+            if (importDirs.isNotEmpty()) {
+                Thread({
+                    importDirs.forEach { directory ->
+                        try { directory.deleteRecursively() } catch (_: Exception) {}
+                    }
+                }, "html2mp4-import-cleanup").start()
+            }
         }
-        activeImportDir?.deleteRecursively()
-        oldImportDirToDelete?.deleteRecursively()
         if (::webView.isInitialized) {
             webView.stopLoading()
             webView.loadUrl("about:blank")

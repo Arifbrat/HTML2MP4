@@ -1,6 +1,7 @@
 package com.nova.html2mp4
 
 import android.Manifest
+import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -90,14 +91,21 @@ class RecordingService : Service() {
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
 
             val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
+            if (resultCode != Activity.RESULT_OK) {
+                throw IllegalArgumentException("MediaProjection icazə nəticəsi etibarlı deyil")
+            }
             @Suppress("DEPRECATION")
             val resultData: Intent? = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
                 else intent.getParcelableExtra<Intent>(EXTRA_RESULT_DATA)
             if (resultData == null) throw IllegalArgumentException("MediaProjection icazəsi tapılmadı")
 
-            val engine = ScreenAudioRecorder(this, resultCode, resultData,
+            lateinit var engine: ScreenAudioRecorder
+            engine = ScreenAudioRecorder(this, resultCode, resultData,
                 intent.getStringExtra(EXTRA_FORMAT) ?: "916",
-                onStarted = { width, height, fps, bitRate ->
+                onStarted = onStarted@{ width, height, fps, bitRate ->
+                    if (engine.wasCancelledDuringStart() || recorder !== engine) {
+                        return@onStarted
+                    }
                     isPreparing = false
                     isRecording = true
                     val rateText = if (bitRate % 1_000_000 == 0) {
@@ -239,12 +247,12 @@ class RecordingService : Service() {
     override fun onDestroy() {
         val activeRecorder = recorder
         if (activeRecorder != null) {
+            // Do not announce completion while codec workers are still draining.
             activeRecorder.requestStop()
         } else {
+            isPreparing = false
             isRecording = false
         }
-        isPreparing = false
-        isRecording = false
         super.onDestroy()
     }
 }
@@ -259,6 +267,9 @@ private class ScreenAudioRecorder(
 ) {
     private val stopping = AtomicBoolean(false)
     private val finished = AtomicBoolean(false)
+    private val lifecycleLock = Any()
+    private val projectionResizeLock = Any()
+    @Volatile private var pendingCapturedSize: Pair<Int, Int>? = null
     private val workerFailure = AtomicReference<Throwable?>(null)
     private val videoSamplesWritten = AtomicLong(0L)
     private val videoFirstPtsUs = AtomicLong(-1L)
@@ -274,21 +285,21 @@ private class ScreenAudioRecorder(
     private var captureFrameRate = 0
     private var captureBitRate = 0
     private var captureDensityDpi = 0
-    private var projectionWidth = 0
-    private var projectionHeight = 0
-    private var projectionRenderer: ProjectionCropRenderer? = null
+    @Volatile private var projectionWidth = 0
+    @Volatile private var projectionHeight = 0
+    @Volatile private var projectionRenderer: ProjectionCropRenderer? = null
     private var audioStartOffsetUs = 0L
     private val mainHandler = Handler(context.mainLooper)
-    private var projection: MediaProjection? = null
-    private var display: android.hardware.display.VirtualDisplay? = null
-    private var videoCodec: MediaCodec? = null
-    private var audioCodec: MediaCodec? = null
-    private var playbackCapture: android.media.AudioRecord? = null
-    private var videoSurface: Surface? = null
-    private var outputUri: Uri? = null
-    private var descriptor: ParcelFileDescriptor? = null
-    private var muxer: MediaMuxer? = null
-    private var coordinator: MuxerCoordinator? = null
+    @Volatile private var projection: MediaProjection? = null
+    @Volatile private var display: android.hardware.display.VirtualDisplay? = null
+    @Volatile private var videoCodec: MediaCodec? = null
+    @Volatile private var audioCodec: MediaCodec? = null
+    @Volatile private var playbackCapture: android.media.AudioRecord? = null
+    @Volatile private var videoSurface: Surface? = null
+    @Volatile private var outputUri: Uri? = null
+    @Volatile private var descriptor: ParcelFileDescriptor? = null
+    @Volatile private var muxer: MediaMuxer? = null
+    @Volatile private var coordinator: MuxerCoordinator? = null
     private var workers: CountDownLatch? = null
 
     fun start() {
@@ -306,6 +317,12 @@ private class ScreenAudioRecorder(
 
             projection?.registerCallback(object : MediaProjection.Callback() {
                 override fun onStop() { requestStop() }
+
+                override fun onCapturedContentResize(width: Int, height: Int) {
+                    if (Build.VERSION.SDK_INT >= 34) {
+                        resizeProjectionSource(width, height)
+                    }
+                }
             }, mainHandler)
             sessionBaseUs = System.nanoTime() / 1_000L
             coordinator?.setSessionBaseUs(sessionBaseUs)
@@ -328,6 +345,9 @@ private class ScreenAudioRecorder(
                 android.hardware.display.DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                 projectionSurface, null, mainHandler
             ) ?: throw IllegalStateException("VirtualDisplay yaradıla bilmədi")
+            pendingCapturedSize?.let { pending ->
+                resizeProjectionSource(pending.first, pending.second)
+            }
             ensureNotStopping()
 
             if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -348,8 +368,8 @@ private class ScreenAudioRecorder(
             workers = CountDownLatch(2)
             Thread({ drainVideo() }, "html2mp4-video").start()
             Thread({ encodeAudio() }, "html2mp4-audio").start()
-            // Publish RECORDING only after both encoder drain loops are already running.
-            onStarted(captureWidth, captureHeight, captureFrameRate, captureBitRate)
+            // Publish RECORDING only while the stop request has not won the lifecycle race.
+            notifyStartedIfActive()
         } catch (error: Exception) {
             abortStart()
             throw error
@@ -675,6 +695,48 @@ private class ScreenAudioRecorder(
         return if (format == "169") VIDEO_HEIGHT to VIDEO_WIDTH else VIDEO_WIDTH to VIDEO_HEIGHT
     }
 
+    private fun scaledProjectionSize(sourceWidth: Int, sourceHeight: Int): Pair<Int, Int> {
+        val safeWidth = sourceWidth.coerceAtLeast(2)
+        val safeHeight = sourceHeight.coerceAtLeast(2)
+        val scale = maxOf(
+            captureWidth.toDouble() / safeWidth.toDouble(),
+            captureHeight.toDouble() / safeHeight.toDouble()
+        ).coerceAtMost(1.0)
+        fun evenDimension(value: Double): Int {
+            val rounded = (value + 0.5).toInt().coerceAtLeast(2)
+            return rounded + (rounded % 2)
+        }
+        return evenDimension(safeWidth * scale) to evenDimension(safeHeight * scale)
+    }
+
+    private fun resizeProjectionSource(sourceWidth: Int, sourceHeight: Int) {
+        if (sourceWidth < 2 || sourceHeight < 2 || stopping.get()) return
+        synchronized(projectionResizeLock) {
+            if (stopping.get()) return
+            val targetDisplay = display
+            val renderer = projectionRenderer
+            if (targetDisplay == null || renderer == null) {
+                pendingCapturedSize = sourceWidth to sourceHeight
+                return
+            }
+            pendingCapturedSize = null
+            val (newWidth, newHeight) = scaledProjectionSize(sourceWidth, sourceHeight)
+            if (newWidth == projectionWidth && newHeight == projectionHeight) return
+            projectionWidth = newWidth
+            projectionHeight = newHeight
+            renderer.resizeSource(newWidth, newHeight)
+            try {
+                targetDisplay.resize(newWidth, newHeight, captureDensityDpi)
+                Log.i("HTML2MP4", "Captured content resized to ${newWidth}x${newHeight}")
+            } catch (error: Exception) {
+                val failure = IllegalStateException("VirtualDisplay ölçüsü dəyişdirilə bilmədi", error)
+                Log.e("HTML2MP4", "VirtualDisplay resize failed", error)
+                workerFailure.compareAndSet(null, failure)
+                requestStop()
+            }
+        }
+    }
+
     private fun createAudioCapture() {
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             throw SecurityException("Daxili audio capture üçün RECORD_AUDIO icazəsi tələb olunur")
@@ -700,9 +762,13 @@ private class ScreenAudioRecorder(
             throw IllegalStateException("AudioRecord üçün uyğun bufer ölçüsü tapılmadı: $requiredBuffer")
         }
         val min = requiredBuffer.coerceAtLeast(8192)
+        val bufferSizeBytes = (min.toLong() * 4L)
+            .coerceAtMost(4L * 1024L * 1024L)
+            .coerceAtLeast(min.toLong())
+            .toInt()
         playbackCapture = android.media.AudioRecord.Builder()
             .setAudioFormat(format)
-            .setBufferSizeInBytes(min * 2)
+            .setBufferSizeInBytes(bufferSizeBytes)
             .setAudioPlaybackCaptureConfig(config)
             .build()
         if (playbackCapture?.state != android.media.AudioRecord.STATE_INITIALIZED) {
@@ -716,16 +782,32 @@ private class ScreenAudioRecorder(
         if (stopping.get()) throw IllegalStateException("Çəkiliş hazırlanarkən dayandırıldı")
     }
 
+    private fun notifyStartedIfActive() {
+        synchronized(lifecycleLock) {
+            if (stopping.get()) return
+            onStarted(captureWidth, captureHeight, captureFrameRate, captureBitRate)
+        }
+    }
+
     fun requestStop() {
-        if (!stopping.compareAndSet(false, true)) return
-        projectionRenderer?.stopRendering()
-        try { display?.release() } catch (_: Exception) {}
-        try { playbackCapture?.stop() } catch (_: Exception) {}
+        synchronized(lifecycleLock) {
+            if (!stopping.compareAndSet(false, true)) return
+            projectionRenderer?.stopRendering()
+            try { display?.release() } catch (_: Exception) {}
+            try { playbackCapture?.stop() } catch (_: Exception) {}
+        }
     }
 
     fun abortStart() {
-        if (!finished.compareAndSet(false, true)) return
-        stopping.set(true)
+        val shouldAbort = synchronized(lifecycleLock) {
+            if (!finished.compareAndSet(false, true)) {
+                false
+            } else {
+                stopping.set(true)
+                true
+            }
+        }
+        if (!shouldAbort) return
         releaseResources(abortMuxer = true)
         outputUri?.let { try { context.contentResolver.delete(it, null, null) } catch (_: Exception) {} }
     }
@@ -851,8 +933,15 @@ private class ScreenAudioRecorder(
                                     ) {
                                         val captureStartUs = timestamp.nanoTime / 1_000L -
                                             (timestamp.framePosition * 1_000_000L / SAMPLE_RATE)
-                                        firstAudioUs = sessionBaseUs +
-                                            (captureStartUs - sessionBaseUs).coerceAtLeast(0L)
+                                        val reportedOffsetUs = captureStartUs - sessionBaseUs
+                                        val safeOffsetUs = reportedOffsetUs.coerceIn(0L, 500_000L)
+                                        if (reportedOffsetUs != safeOffsetUs) {
+                                            Log.w(
+                                                "HTML2MP4",
+                                                "AudioTimestamp start offset outside sanity window: ${reportedOffsetUs}us"
+                                            )
+                                        }
+                                        firstAudioUs = sessionBaseUs + safeOffsetUs
                                     } else {
                                         Log.w("HTML2MP4", "AudioTimestamp ilk PCM buferində hazır deyil; start vaxtı istifadə olunur")
                                     }
@@ -1019,8 +1108,8 @@ private class ScreenAudioRecorder(
  */
 private class ProjectionCropRenderer(
     private val encoderSurface: Surface,
-    private val sourceWidth: Int,
-    private val sourceHeight: Int,
+    private var sourceWidth: Int,
+    private var sourceHeight: Int,
     private val outputWidth: Int,
     private val outputHeight: Int,
     private val sessionBaseUs: Long,
@@ -1043,7 +1132,7 @@ private class ProjectionCropRenderer(
         """
         private const val FRAGMENT_SHADER = """
             #extension GL_OES_EGL_image_external : require
-            precision mediump float;
+            precision highp float;
             uniform samplerExternalOES uTexture;
             varying vec2 vTexCoord;
             void main() {
@@ -1277,6 +1366,24 @@ private class ProjectionCropRenderer(
         }, frameCallbackHandler)
         surfaceTexture = texture
         projectionSurface = Surface(texture)
+    }
+
+    fun resizeSource(width: Int, height: Int) {
+        if (width < 2 || height < 2 || released.get()) return
+        glHandler.post {
+            if (released.get()) return@post
+            sourceWidth = width
+            sourceHeight = height
+            surfaceTexture?.setDefaultBufferSize(width, height)
+            if (::textureBuffer.isInitialized && texCoordLocation >= 0) {
+                textureBuffer.clear()
+                textureBuffer.put(createCenterCropTextureCoords())
+                textureBuffer.position(0)
+                android.opengl.GLES20.glVertexAttribPointer(
+                    texCoordLocation, 2, android.opengl.GLES20.GL_FLOAT, false, 0, textureBuffer
+                )
+            }
+        }
     }
 
     private fun createCenterCropTextureCoords(): FloatArray {
