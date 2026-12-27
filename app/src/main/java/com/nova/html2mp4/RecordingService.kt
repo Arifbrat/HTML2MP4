@@ -76,6 +76,7 @@ class RecordingService : Service() {
         }
         createNotificationChannel()
         try {
+            setPlaybackCapturePolicy(true)
             val notification = buildNotification("HTML səhifəsi qeydə alınır")
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
 
@@ -102,6 +103,7 @@ class RecordingService : Service() {
                 onFinished = { uri, error, measuredFps ->
                     isRecording = false
                     recorder = null
+                    setPlaybackCapturePolicy(false)
                     if (error == null && uri != null) {
                         val fpsText = if (measuredFps >= 59.5) {
                             "60 FPS"
@@ -122,6 +124,7 @@ class RecordingService : Service() {
             recorder?.abortStart()
             recorder = null
             isRecording = false
+            setPlaybackCapturePolicy(false)
             sendStatus("error", "Qeyd başlatmaq olmadı: " + (error.localizedMessage ?: error.javaClass.simpleName))
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
@@ -163,6 +166,15 @@ class RecordingService : Service() {
         })
     }
 
+    private fun setPlaybackCapturePolicy(enabled: Boolean) {
+        val manager = getSystemService(AUDIO_SERVICE) as android.media.AudioManager
+        manager.allowedCapturePolicy = if (enabled) {
+            android.media.AudioAttributes.ALLOW_CAPTURE_BY_ALL
+        } else {
+            android.media.AudioAttributes.ALLOW_CAPTURE_BY_SYSTEM
+        }
+    }
+
     override fun onDestroy() {
         val activeRecorder = recorder
         if (activeRecorder != null) {
@@ -170,6 +182,7 @@ class RecordingService : Service() {
         } else {
             isRecording = false
         }
+        try { setPlaybackCapturePolicy(false) } catch (_: Exception) {}
         super.onDestroy()
     }
 }
