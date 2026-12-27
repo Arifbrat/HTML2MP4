@@ -965,6 +965,7 @@ private class ProjectionCropRenderer(
         private const val EGL_RECORDABLE_ANDROID = 0x3142
         private const val OUTPUT_FPS = 60L
         private const val FRAME_INTERVAL_NS = 1_000_000_000L / OUTPUT_FPS
+        private const val FRAME_INTERVAL_MS_NUMERATOR = 1_000L
         private const val VERTEX_SHADER = """
             attribute vec4 aPosition;
             attribute vec2 aTexCoord;
@@ -1009,8 +1010,9 @@ private class ProjectionCropRenderer(
     private var textureLocation = -1
     private var textureMatrixLocation = -1
     private var frameLoopStarted = false
-    private var frameScheduleStartMs = 0L
-    private var outputFrameIndex = 0L
+    private var scheduleStartUptimeMs = 0L
+    private var scheduledFrameIndex = 0L
+    private var lastPresentationNs = 0L
     private var hasRenderedFrame = false
     @Volatile private var renderingStopped = false
     private val frameAvailable = AtomicBoolean(false)
@@ -1150,8 +1152,8 @@ private class ProjectionCropRenderer(
                 frameAvailable.set(true)
                 if (!frameLoopStarted) {
                     frameLoopStarted = true
-                    frameScheduleStartMs = SystemClock.uptimeMillis()
-                    outputFrameIndex = 0L
+                    scheduleStartUptimeMs = SystemClock.uptimeMillis()
+                    scheduledFrameIndex = 0L
                     renderScheduledFrame()
                 }
             }
@@ -1237,6 +1239,11 @@ private class ProjectionCropRenderer(
      * screen buffer for a tick, the last texture is drawn again with the next
      * 60 FPS presentation timestamp instead of extending the previous frame.
      */
+    /**
+     * Emits no faster than 60 FPS. Timestamps use the same monotonic clock as
+     * System.nanoTime(), and late GPU frames are not followed by catch-up bursts.
+     * The output sample PTS therefore cannot imply a physically impossible >60 FPS.
+     */
     private fun renderScheduledFrame() {
         if (released.get() || renderingStopped || renderFailed.get()) return
         try {
@@ -1266,21 +1273,30 @@ private class ProjectionCropRenderer(
             android.opengl.GLES20.glUniformMatrix4fv(textureMatrixLocation, 1, false, textureMatrix, 0)
             android.opengl.GLES20.glDrawArrays(android.opengl.GLES20.GL_TRIANGLE_STRIP, 0, 4)
 
-            // MediaCodec receives exact 1/60-second PTS increments, independent
-            // of irregular SurfaceTexture callback intervals.
-            val presentationNs = sessionBaseUs * 1_000L +
-                (outputFrameIndex * 1_000_000_000L / OUTPUT_FPS)
+            // Use a monotonic real timestamp but clamp fast renders to 60 FPS.
+            val nowNs = System.nanoTime()
+            val minimumNextNs = if (lastPresentationNs == 0L) {
+                sessionBaseUs * 1_000L
+            } else {
+                lastPresentationNs + FRAME_INTERVAL_NS
+            }
+            val presentationNs = maxOf(nowNs, minimumNextNs)
             if (!android.opengl.EGLExt.eglPresentationTimeANDROID(eglDisplay, eglWindowSurface, presentationNs)) {
                 throw IllegalStateException("GPU kadr vaxtı encoder-ə ötürülmədi: " + eglError())
             }
             if (!android.opengl.EGL14.eglSwapBuffers(eglDisplay, eglWindowSurface)) {
                 throw IllegalStateException("GPU kadrı encoder-ə göndərilmədi: " + eglError())
             }
+            lastPresentationNs = presentationNs
 
-            outputFrameIndex += 1L
-            val nextDeadlineMs = frameScheduleStartMs +
-                ((outputFrameIndex * 1_000L + OUTPUT_FPS / 2L) / OUTPUT_FPS)
-            glHandler.postAtTime({ renderScheduledFrame() }, nextDeadlineMs)
+            // Absolute 60 Hz cadence with no backlog catch-up. If rendering is
+            // late, the next frame starts from now rather than emitting bursts.
+            scheduledFrameIndex += 1L
+            val idealNextUptimeMs = scheduleStartUptimeMs +
+                ((scheduledFrameIndex * FRAME_INTERVAL_MS_NUMERATOR + OUTPUT_FPS / 2L) / OUTPUT_FPS)
+            val nowUptimeMs = SystemClock.uptimeMillis()
+            val nextUptimeMs = maxOf(idealNextUptimeMs, nowUptimeMs + 1L)
+            glHandler.postAtTime({ renderScheduledFrame() }, nextUptimeMs)
         } catch (error: Exception) {
             if (renderFailed.compareAndSet(false, true)) {
                 Log.e("HTML2MP4", "Projection crop rendering failed", error)
