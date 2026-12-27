@@ -219,6 +219,10 @@ def main() -> int:
         "Android activity",
     )
 
+    if activity.count("if (activityResumed)") != 2:
+        print("ERROR: both stopped and error reports must be deferred while Activity is backgrounded", file=sys.stderr)
+        return 1
+
     if 'setOf("*")' in activity or 'setOf("https://" + host)' not in activity:
         print("ERROR: native WebMessageListener must be scoped to the imported HTML origin", file=sys.stderr)
         return 1

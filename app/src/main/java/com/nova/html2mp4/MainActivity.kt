@@ -128,10 +128,15 @@ class MainActivity : Activity() {
                         pendingStart = false
                         serviceStartDispatched = false
                         if (!htmlLoaded) {
-                            Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
+                            if (activityResumed) {
+                                Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
+                                getSharedPreferences("html2mp4_status", Context.MODE_PRIVATE)
+                                    .edit().putBoolean("report_pending", false).apply()
+                            }
+                        } else {
+                            getSharedPreferences("html2mp4_status", Context.MODE_PRIVATE)
+                                .edit().putBoolean("report_pending", false).apply()
                         }
-                        getSharedPreferences("html2mp4_status", Context.MODE_PRIVATE)
-                            .edit().putBoolean("report_pending", false).apply()
                         restoreOrientationAfterRecording()
                         syncPickerRecordingState()
                         resumeHtmlPlaybackAfterReady()
