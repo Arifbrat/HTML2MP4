@@ -758,6 +758,9 @@ private class ScreenAudioRecorder(
             val info = MediaCodec.BufferInfo()
             while (!eos) {
                 if (stopping.get() && !signaled) {
+                    if (projectionRenderer?.hasSubmittedFrame() != true) {
+                        throw IllegalStateException("Çəkiliş ilk ekran kadrı encoder-ə ötürülməmiş dayandırıldı")
+                    }
                     try { videoCodec?.signalEndOfInputStream() }
                     catch (error: Exception) { throw IllegalStateException("Video encoder EOS siqnalı göndərilmədi", error) }
                     signaled = true
@@ -1103,6 +1106,7 @@ private class ProjectionCropRenderer(
     private var scheduledFrameIndex = 0L
     private var lastPresentationNs = 0L
     private var hasRenderedFrame = false
+    @Volatile private var hasSubmittedFrame = false
     @Volatile private var renderingStopped = false
     private val frameAvailable = AtomicBoolean(false)
     private val textureMatrix = FloatArray(16)
@@ -1394,6 +1398,7 @@ private class ProjectionCropRenderer(
             if (!android.opengl.EGL14.eglSwapBuffers(eglDisplay, eglWindowSurface)) {
                 throw IllegalStateException("GPU kadrı encoder-ə göndərilmədi: " + eglError())
             }
+            hasSubmittedFrame = true
             lastPresentationNs = presentationNs
 
             // Preserve the original 60 Hz phase after a slow swap. Skip elapsed
@@ -1418,6 +1423,8 @@ private class ProjectionCropRenderer(
             }
         }
     }
+
+    fun hasSubmittedFrame(): Boolean = hasSubmittedFrame
 
     fun stopRendering() {
         renderingStopped = true
