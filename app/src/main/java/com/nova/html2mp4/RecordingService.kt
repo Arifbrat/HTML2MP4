@@ -225,6 +225,11 @@ class RecordingService : Service() {
     }
 
     private fun sendStatus(state: String, message: String) {
+        getSharedPreferences("html2mp4_status", Context.MODE_PRIVATE).edit()
+            .putString("last_state", state)
+            .putString("last_message", message)
+            .putBoolean("report_pending", state == "stopped" || state == "error")
+            .apply()
         sendBroadcast(Intent(ACTION_STATUS).setPackage(packageName).apply {
             putExtra(EXTRA_STATE, state)
             putExtra(EXTRA_MESSAGE, message)
@@ -331,38 +336,20 @@ private class ScreenAudioRecorder(
             try {
                 val capture = playbackCapture
                     ?: throw IllegalStateException("Daxili audio capture yoxdur")
+                // Start the PCM reader immediately after AudioRecord so its small
+                // ring buffer is drained while the MediaProjection pipeline settles.
                 val audioRecordStartNs = System.nanoTime()
                 capture.startRecording()
-                val timestamp = AudioTimestamp()
-                var timestampReady = false
-                val timestampDeadline = SystemClock.elapsedRealtime() + 180L
-                while (!stopping.get() && SystemClock.elapsedRealtime() <= timestampDeadline) {
-                    if (capture.getTimestamp(timestamp, AudioTimestamp.TIMEBASE_MONOTONIC) ==
-                        android.media.AudioRecord.SUCCESS && timestamp.framePosition > 0L
-                    ) {
-                        val captureStartUs = timestamp.nanoTime / 1_000L -
-                            (timestamp.framePosition * 1_000_000L / SAMPLE_RATE)
-                        audioStartOffsetUs = (captureStartUs - sessionBaseUs).coerceAtLeast(0L)
-                        timestampReady = true
-                        break
-                    }
-                    Thread.sleep(5L)
-                }
-                if (!timestampReady) {
-                    // Use the actual start call time, not the later timeout time, as fallback.
-                    audioStartOffsetUs = (
-                        audioRecordStartNs / 1_000L - sessionBaseUs
-                    ).coerceAtLeast(0L)
-                    Log.w("HTML2MP4", "AudioTimestamp ilk buferdə hazır olmadı; başlanğıc vaxtı fallback istifadə edildi")
-                }
+                audioStartOffsetUs = (audioRecordStartNs / 1_000L - sessionBaseUs).coerceAtLeast(0L)
             } catch (error: SecurityException) {
                 throw IllegalStateException("Daxili audio capture icazəsi rədd edildi", error)
             }
             ensureNotStopping()
             workers = CountDownLatch(2)
-            onStarted(captureWidth, captureHeight, captureFrameRate, captureBitRate)
             Thread({ drainVideo() }, "html2mp4-video").start()
             Thread({ encodeAudio() }, "html2mp4-audio").start()
+            // Publish RECORDING only after both encoder drain loops are already running.
+            onStarted(captureWidth, captureHeight, captureFrameRate, captureBitRate)
         } catch (error: Exception) {
             abortStart()
             throw error
@@ -411,12 +398,23 @@ private class ScreenAudioRecorder(
         @Suppress("DEPRECATION")
         (context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(dm)
         captureDensityDpi = dm.densityDpi
-        projectionWidth = dm.widthPixels.coerceAtLeast(1)
-        projectionHeight = dm.heightPixels.coerceAtLeast(1)
 
-        // TikTok preset: retain exact Full HD dimensions and 60 FPS. Only bitrate
-        // and optional codec hints are varied; no silent resolution/FPS downgrade.
+        // Keep the virtual display's aspect ratio but avoid rendering pixels that
+        // the 1080p output will discard. Never upscale the source display.
         val (width, height) = videoSize(requestedFormat)
+        val displayWidth = dm.widthPixels.coerceAtLeast(2)
+        val displayHeight = dm.heightPixels.coerceAtLeast(2)
+        val sourceScale = maxOf(
+            width.toDouble() / displayWidth.toDouble(),
+            height.toDouble() / displayHeight.toDouble()
+        ).coerceAtMost(1.0)
+        projectionWidth = ((displayWidth * sourceScale + 0.5).toInt().coerceAtLeast(2)).let {
+            it + (it % 2)
+        }
+        projectionHeight = ((displayHeight * sourceScale + 0.5).toInt().coerceAtLeast(2)).let {
+            it + (it % 2)
+        }
+        Log.i("HTML2MP4", "VirtualDisplay source: ${projectionWidth}x${projectionHeight} from ${displayWidth}x${displayHeight}")
         data class EncoderCandidate(
             val info: android.media.MediaCodecInfo,
             val advertisesTarget: Boolean,
@@ -483,6 +481,7 @@ private class ScreenAudioRecorder(
             "default-vbr",
             "default-cbr",
             "default-auto",
+            "minimal-operating",
             "minimal"
         )
 
@@ -525,16 +524,17 @@ private class ScreenAudioRecorder(
                             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
 
                             if (variant != "minimal") {
-                                setInteger(MediaFormat.KEY_PRIORITY, 0)
+                                // Keep the target processing rate in the last fallback
+                                // that still supports this optional encoder hint.
                                 setInteger(MediaFormat.KEY_OPERATING_RATE, TARGET_FPS)
-                                setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
                             }
-                            // The GL capture renderer already produces deliberate
-                            // duplicate frames at 60Hz. Do not enable the encoder's
-                            // autonomous repeat-after-time feature as it can add
-                            // extra samples during GPU stalls. Cap surface input at 60.
-                            if (Build.VERSION.SDK_INT >= 29) {
-                                setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, TARGET_FPS.toFloat())
+                            if (variant != "minimal" && variant != "minimal-operating") {
+                                setInteger(MediaFormat.KEY_PRIORITY, 0)
+                                if (Build.VERSION.SDK_INT >= 29) {
+                                    setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
+                                    // Surface input is already paced by the GL renderer.
+                                    setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, TARGET_FPS.toFloat())
+                                }
                             }
 
                             when (variant) {
@@ -799,7 +799,8 @@ private class ScreenAudioRecorder(
         var pendingRead = 0
         var inputEos = false
         var outputEos = false
-        val firstAudioUs = sessionBaseUs + audioStartOffsetUs
+        var firstAudioUs = sessionBaseUs + audioStartOffsetUs
+        var audioTimestampResolved = false
         var stopStartedAt = 0L
         val pcm = ByteArray(4 * 1024)
         val info = MediaCodec.BufferInfo()
@@ -830,32 +831,32 @@ private class ScreenAudioRecorder(
                         if (pendingRead == 0) {
                             val rawRead = capture.read(
                                 pcm, 0, pcm.size,
-                                android.media.AudioRecord.READ_NON_BLOCKING
+                                android.media.AudioRecord.READ_BLOCKING
                             )
                             if (rawRead == 0) {
-                                // Keep a continuous AAC timeline while the player is silent.
-                                val elapsedUs = (
-                                    System.nanoTime() / 1_000L - sessionBaseUs
-                                ).coerceAtLeast(0L)
-                                val elapsedAfterCaptureStart = (
-                                    elapsedUs - audioStartOffsetUs
-                                ).coerceAtLeast(0L)
-                                val targetFrames = elapsedAfterCaptureStart * SAMPLE_RATE / 1_000_000L
-                                val silenceFrames = (targetFrames - frames)
-                                    .coerceIn(0L, (pcm.size / (2 * CHANNELS)).toLong())
-                                    .toInt()
-                                if (silenceFrames > 0) {
-                                    pendingRead = silenceFrames * 2 * CHANNELS
-                                    java.util.Arrays.fill(pcm, 0, pendingRead, 0.toByte())
-                                } else {
-                                    Thread.sleep(3)
-                                }
+                                // A blocking read normally returns captured PCM, including silence.
+                                // Never synthesize time-based zeroes: queued real PCM may still arrive.
+                                Thread.sleep(2L)
                             } else if (rawRead < 0) {
                                 if (!stopping.get()) {
                                     throw IllegalStateException("AudioRecord oxuma xətası: $rawRead")
                                 }
-                                // A stop request can interrupt a non-blocking read; send EOS below.
+                                // stop() interrupts a blocking read; the next loop queues encoder EOS.
                             } else {
+                                if (!audioTimestampResolved) {
+                                    audioTimestampResolved = true
+                                    val timestamp = AudioTimestamp()
+                                    if (capture.getTimestamp(timestamp, AudioTimestamp.TIMEBASE_MONOTONIC) ==
+                                        android.media.AudioRecord.SUCCESS && timestamp.framePosition > 0L
+                                    ) {
+                                        val captureStartUs = timestamp.nanoTime / 1_000L -
+                                            (timestamp.framePosition * 1_000_000L / SAMPLE_RATE)
+                                        firstAudioUs = sessionBaseUs +
+                                            (captureStartUs - sessionBaseUs).coerceAtLeast(0L)
+                                    } else {
+                                        Log.w("HTML2MP4", "AudioTimestamp ilk PCM buferində hazır deyil; start vaxtı istifadə olunur")
+                                    }
+                                }
                                 // Track peak PCM16 amplitude to identify an unexpectedly silent capture.
                                 var sampleOffset = 0
                                 var peak = 0
@@ -970,9 +971,6 @@ private class ScreenAudioRecorder(
                 }, null, null)
                 if (updated <= 0) throw IllegalStateException("MP4 faylı qalereyada aktivləşdirilmədi")
                 context.contentResolver.notifyChange(uri, null)
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-                    context.sendBroadcast(Intent(Intent.ACTION_MEDIA_SCANNER_SCAN_FILE, uri))
-                }
             } catch (error: Exception) {
                 failure = "MP4 faylı qalereyada tamamlana bilmədi: " + error.localizedMessage
                 try { context.contentResolver.delete(uri, null, null) } catch (_: Exception) {}
@@ -1504,6 +1502,7 @@ private class MuxerCoordinator(
     private val waiting = ArrayList<Sample>()
     private var waitingBytes = 0L
     private val lastPtsByTrack = HashMap<Int, Long>()
+    private val lastQueuedPtsByTrack = HashMap<Int, Long>()
     private val maxWaitingBytes = 16L * 1024L * 1024L
 
     @Synchronized fun setSessionBaseUs(value: Long) {
@@ -1525,7 +1524,18 @@ private class MuxerCoordinator(
 
     @Synchronized fun write(type: Int, source: ByteBuffer, info: MediaCodec.BufferInfo) {
         if (completed || info.size <= 0) return
-        val relativePts = (info.presentationTimeUs - sessionBaseUs).coerceAtLeast(0L)
+        val rawRelativePts = info.presentationTimeUs - sessionBaseUs
+        var relativePts = rawRelativePts.coerceAtLeast(0L)
+        val previousQueuedPts = lastQueuedPtsByTrack[type]
+        if (previousQueuedPts != null && relativePts <= previousQueuedPts) {
+            if (type == AUDIO) {
+                relativePts = previousQueuedPts + 1L
+            } else {
+                onSampleDropped(type)
+                return
+            }
+        }
+        lastQueuedPtsByTrack[type] = relativePts
         if (!started) {
             if (waitingBytes + info.size > maxWaitingBytes) {
                 throw IllegalStateException("Encoder formatı gecikir: gözləmə buferi 16 MB limitini keçdi")

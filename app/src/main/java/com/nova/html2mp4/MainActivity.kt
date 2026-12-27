@@ -98,22 +98,30 @@ class MainActivity : Activity() {
                     "preparing" -> {
                         pendingStart = true
                         serviceStartDispatched = true
+                        syncPickerRecordingState()
                     }
                     "recording" -> {
                         pendingStart = false
                         serviceStartDispatched = false
+                        syncPickerRecordingState()
                         resumeHtmlPlaybackAfterReady()
                     }
                     "stopped" -> {
                         pendingStart = false
                         serviceStartDispatched = false
+                        getSharedPreferences("html2mp4_status", Context.MODE_PRIVATE)
+                            .edit().putBoolean("report_pending", false).apply()
                         restoreOrientationAfterRecording()
+                        syncPickerRecordingState()
                         releaseHtmlPlaybackWait()
                     }
                     "error" -> {
                         pendingStart = false
                         serviceStartDispatched = false
+                        getSharedPreferences("html2mp4_status", Context.MODE_PRIVATE)
+                            .edit().putBoolean("report_pending", false).apply()
                         restoreOrientationAfterRecording()
+                        syncPickerRecordingState()
                         resumeHtmlPlaybackAfterReady()
                     }
                 }
@@ -372,10 +380,14 @@ class MainActivity : Activity() {
         )
 
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
-            val safe = insets.getInsets(
-                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
-            )
-            view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+            if (htmlLoaded) {
+                view.setPadding(0, 0, 0, 0)
+            } else {
+                val safe = insets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+                )
+                view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+            }
             insets
         }
         setContentView(root)
@@ -558,6 +570,10 @@ class MainActivity : Activity() {
     }
 
     private fun chooseHtml() {
+        if (RecordingService.isRecording || RecordingService.isPreparing || pendingStart) {
+            Toast.makeText(this, "Çəkiliş davam edir. Əvvəlcə bildirişdən dayandır.", Toast.LENGTH_SHORT).show()
+            return
+        }
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"
@@ -850,7 +866,11 @@ class MainActivity : Activity() {
         } else {
             Configuration.ORIENTATION_PORTRAIT
         }
-        if (resources.configuration.orientation != expectedOrientation) {
+        val orientationCanBeRequested =
+            !isInMultiWindowMode && resources.configuration.smallestScreenWidthDp < 600
+        if (orientationCanBeRequested &&
+            resources.configuration.orientation != expectedOrientation
+        ) {
             if (orientationWaitAttempts < 20) {
                 orientationWaitAttempts += 1
                 applyOutputOrientation()
@@ -922,6 +942,7 @@ class MainActivity : Activity() {
     }
 
     private fun applyOutputOrientation() {
+        if (isInMultiWindowMode || resources.configuration.smallestScreenWidthDp >= 600) return
         val target = if (outputFormat == "169") {
             ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         } else {
@@ -931,6 +952,10 @@ class MainActivity : Activity() {
     }
 
     private fun lockOrientationForRecording() {
+        if (isInMultiWindowMode || resources.configuration.smallestScreenWidthDp >= 600) {
+            preRecordingOrientation = null
+            return
+        }
         if (preRecordingOrientation == null) {
             preRecordingOrientation = requestedOrientation
         }
@@ -961,6 +986,12 @@ class MainActivity : Activity() {
     }
 
     private fun setPickerSystemBars() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+            }
+        }
         WindowInsetsControllerCompat(window, window.decorView).apply {
             show(WindowInsetsCompat.Type.systemBars())
             isAppearanceLightStatusBars = false
@@ -969,6 +1000,13 @@ class MainActivity : Activity() {
     }
 
     private fun enterImmersiveHtmlMode() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        root.setPadding(0, 0, 0, 0)
         WindowInsetsControllerCompat(window, window.decorView).apply {
             hide(WindowInsetsCompat.Type.systemBars())
             systemBarsBehavior =
@@ -988,6 +1026,7 @@ class MainActivity : Activity() {
             try { it.remove() } catch (_: Exception) {}
         }
         recorderScriptHandler = null
+        try { WebViewCompat.removeWebMessageListener(webView, "HTML2MP4Native") } catch (_: Exception) {}
         activeHtmlHost.takeIf { it.isNotBlank() }?.let { host ->
             try { android.webkit.WebStorage.getInstance().deleteOrigin("https://" + host) } catch (_: Exception) {}
         }
@@ -1092,7 +1131,31 @@ class MainActivity : Activity() {
         } else if (::selectButton.isInitialized) {
             selectButton.visibility = View.VISIBLE
             setPickerSystemBars()
+            syncPickerRecordingState()
+            showUnseenRecordingReport()
         }
+    }
+
+    private fun syncPickerRecordingState() {
+        if (!::selectButton.isInitialized || htmlLoaded) return
+        val active = RecordingService.isRecording || RecordingService.isPreparing || pendingStart
+        selectButton.isEnabled = !active
+        selectButton.text = if (active) {
+            "Çəkiliş gedir — bildirişdən dayandır"
+        } else {
+            "HTML faylını seç"
+        }
+    }
+
+    private fun showUnseenRecordingReport() {
+        if (RecordingService.isRecording || RecordingService.isPreparing) return
+        val prefs = getSharedPreferences("html2mp4_status", Context.MODE_PRIVATE)
+        if (!prefs.getBoolean("report_pending", false)) return
+        val message = prefs.getString("last_message", null)
+        if (!message.isNullOrBlank()) {
+            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+        }
+        prefs.edit().putBoolean("report_pending", false).apply()
     }
 
     @Deprecated("Use the system back dispatcher")
@@ -1114,6 +1177,9 @@ class MainActivity : Activity() {
         htmlLoader.shutdownNow()
         recorderScriptHandler?.let {
             try { it.remove() } catch (_: Exception) {}
+        }
+        if (::webView.isInitialized) {
+            try { WebViewCompat.removeWebMessageListener(webView, "HTML2MP4Native") } catch (_: Exception) {}
         }
         activeHtmlHost.takeIf { it.isNotBlank() }?.let { host ->
             try { android.webkit.WebStorage.getInstance().deleteOrigin("https://" + host) } catch (_: Exception) {}

@@ -2177,25 +2177,31 @@
             const ratio = Math.min(1, textureLimit / Math.max(vw, vh));
             const tw = Math.max(1, Math.round(vw * ratio));
             const th = Math.max(1, Math.round(vh * ratio));
-            const resized = bgVideoCanvas.width !== tw || bgVideoCanvas.height !== th;
-            if (resized) {
-              bgVideoCanvas.width = tw;
-              bgVideoCanvas.height = th;
-              bgVideoTextureReady = false;
+            const resized = bgTexW !== tw || bgTexH !== th;
+            if (resized) bgVideoTextureReady = false;
+            let textureSource = bgVideo;
+            // Keep the 1280px cap for large videos; upload ordinary mobile-sized
+            // video frames directly to WebGL and avoid the intermediate 2D canvas.
+            if (tw !== vw || th !== vh) {
+              if (bgVideoCanvas.width !== tw || bgVideoCanvas.height !== th) {
+                bgVideoCanvas.width = tw;
+                bgVideoCanvas.height = th;
+              }
+              bgVideoCtx.drawImage(bgVideo, 0, 0, tw, th);
+              textureSource = bgVideoCanvas;
             }
-            bgVideoCtx.drawImage(bgVideo, 0, 0, tw, th);
             gl.activeTexture(gl.TEXTURE1);
             gl.bindTexture(gl.TEXTURE_2D, bgTex);
             gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
             if (!bgVideoTextureReady) {
-              gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bgVideoCanvas);
+              gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, textureSource);
               gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.MIRRORED_REPEAT);
               gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.MIRRORED_REPEAT);
               gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
               gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
               bgVideoTextureReady = true;
             } else {
-              gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, bgVideoCanvas);
+              gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, textureSource);
             }
             bgTexW = tw; bgTexH = th;
             bgReady = true;
@@ -2456,7 +2462,7 @@
           lastRafClock = now;
           frameAccumulator += rafDelta;
           if (frameAccumulator < TARGET_RENDER_INTERVAL_MS - 1.25) return;
-          frameAccumulator -= TARGET_RENDER_INTERVAL_MS;
+          frameAccumulator = Math.max(0, frameAccumulator - TARGET_RENDER_INTERVAL_MS);
           const dt = clamp((now - lastFrameClock) * 0.001, 0.001, 0.05);
           lastFrameClock = now;
           const elapsed = (now - startClock) * 0.001;
@@ -2673,6 +2679,10 @@
               // ID3v2.4 frame data length describes its stored, unsynchronised bytes.
               if (ver === 4 && ((buf[5] & 0x80) || (formatFlags & 0x02))) {
                 frame = deUnsynchronise(frame);
+              }
+              if (ver === 4 && (formatFlags & 0x01)) {
+                if (frame.length < 4) continue;
+                frame = frame.subarray(4);
               }
               if (id === 'TIT2' && frame.length > 1 && !out.title) out.title = decodeId3Text(frame.subarray(1), frame[0]);
               else if (id === 'TPE1' && frame.length > 1 && !out.artist) out.artist = decodeId3Text(frame.subarray(1), frame[0]);
@@ -2945,7 +2955,7 @@
           const files = Array.from(e.target.files || []);
           if (!files.length) return;
           if (files.length > MAX_PLAYLIST_TRACKS) {
-            setLrcHint('Bir dəfəyə maksimum 20 musiqi seçilə bilər.', true);
+            setCaptureStatus('Bir dəfəyə maksimum 20 musiqi seçilə bilər.', true);
             audioInput.value = '';
             return;
           }
@@ -2954,7 +2964,7 @@
             (!f.type.startsWith('audio/') && !/\.(mp3|m4a|aac|wav|ogg|flac|opus|webm)$/i.test(f.name))
           );
           if (invalid) {
-            setLrcHint(
+            setCaptureStatus(
               invalid.size > MAX_AUDIO_BYTES
                 ? 'Hər musiqi faylı maksimum 250 MB ola bilər.'
                 : 'Dəstəklənməyən musiqi faylıdır: ' + invalid.name,
@@ -2964,7 +2974,7 @@
             return;
           }
 
-          setLrcHint('');
+          setCaptureStatus('');
           userEditedTitle = false;
           userEditedArtist = false;
           audioUrls.forEach(u => URL.revokeObjectURL(u));
@@ -2986,8 +2996,8 @@
         coverInput.addEventListener('change', e => {
           const f = e.target.files?.[0];
           if (!f) return;
-          if (f.size > MAX_COVER_BYTES || (!f.type.startsWith('image/') && !/\.(jpg|jpeg|png|webp|gif)$/i.test(f.name))) { setLrcHint('Albom şəkli maksimum 20 MB olmalı və şəkil formatında olmalıdır.', true); coverInput.value = ''; return; }
-          setLrcHint('');
+          if (f.size > MAX_COVER_BYTES || (!f.type.startsWith('image/') && !/\.(jpg|jpeg|png|webp|gif)$/i.test(f.name))) { setCaptureStatus('Albom şəkli maksimum 20 MB olmalı və şəkil formatında olmalıdır.', true); coverInput.value = ''; return; }
+          setCaptureStatus('');
           setFilePickerUI(coverPickerLabel, coverFileName, f.name);
           setCoverBlob(f, (titleInput.value || 'Midnight Echoes') + ' albom şəkli', true);
           coverInput.value = '';
@@ -2999,9 +3009,9 @@
           try {
             setBgFile(f);
             setFilePickerUI(bgPickerLabel, bgFileName, f.name);
-            setLrcHint('');
+            setCaptureStatus('');
           } catch (error) {
-            setLrcHint(error.message || 'Arxa fon faylı qəbul edilmədi.', true);
+            setCaptureStatus(error.message || 'Arxa fon faylı qəbul edilmədi.', true);
           }
           bgInput.value = '';
         });
