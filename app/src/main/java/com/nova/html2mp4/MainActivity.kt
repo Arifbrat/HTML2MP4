@@ -175,6 +175,11 @@ class MainActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, dp(52)
         ).apply { topMargin = dp(11) }
         selectCard.addView(selectButton)
+        val bundledButton = makeButton("Daxili Liquid Glass player-i aç") { loadBundledHtml() }
+        bundledButton.layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(52)
+        ).apply { topMargin = dp(9) }
+        selectCard.addView(bundledButton)
         toolbar.addView(selectCard, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dp(19) })
@@ -384,6 +389,25 @@ class MainActivity : Activity() {
         elevation = dp(2).toFloat()
         setPadding(dp(12), 0, dp(12), 0)
         setOnClickListener { action() }
+    }
+
+    private fun loadBundledHtml() {
+        setStatus("Daxili player hazırlanır…")
+        try {
+            val html = assets.open("index.html").bufferedReader(Charsets.UTF_8).use { it.readText() }
+            if (html.toByteArray(Charsets.UTF_8).size > MAX_HTML_BYTES) {
+                throw IllegalStateException("Daxili HTML faylı limitdən böyükdür.")
+            }
+            activeHtmlHost = "html2mp4-${UUID.randomUUID()}.local"
+            webView.visibility = View.VISIBLE
+            webView.loadDataWithBaseURL(
+                "https://$activeHtmlHost/", html, "text/html", "UTF-8", null
+            )
+        } catch (error: Exception) {
+            toolbarScroll.visibility = View.VISIBLE
+            webView.visibility = View.GONE
+            setStatus("Daxili player açıla bilmədi: " + (error.localizedMessage ?: "xəta"))
+        }
     }
 
     private fun chooseHtml() {
