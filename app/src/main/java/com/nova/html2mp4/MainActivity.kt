@@ -707,7 +707,10 @@ class MainActivity : Activity() {
                 if(b.style.display!==nextDisplay)b.style.display=nextDisplay;
                 controls.forEach(function(e){
                   var t=(e.innerText||e.value||'').replace(/\s+/g,' ').trim().toLocaleLowerCase();
-                  if((t.indexOf('çəkilişi bitir')>=0||t.indexOf('çəkilişi dayandır')>=0)&&e.style.display!=='none'){
+                  // Keep the explicit stop control on the HTML2MP4 demo page visible.
+                  // Other imported HTML stop controls remain hidden as requested for the player UI.
+                  var isDemoStop=e.id==='stop'||e.id==='html2mp4-stop'||e.hasAttribute('data-html2mp4-stop');
+                  if(!isDemoStop&&(t.indexOf('çəkilişi bitir')>=0||t.indexOf('çəkilişi dayandır')>=0)&&e.style.display!=='none'){
                     e.style.display='none';
                     e.setAttribute('aria-hidden','true');
                   }
