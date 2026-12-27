@@ -247,65 +247,101 @@ private class ScreenAudioRecorder(
         (context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(dm)
         captureDensityDpi = dm.densityDpi
         val (width, height) = videoSize(dm)
-        data class EncoderChoice(
+
+        data class EncoderCandidate(
             val info: android.media.MediaCodecInfo,
-            val frameRate: Int,
-            val bitRate: Int,
+            val advertisesTarget: Boolean,
             val hardware: Boolean
         )
 
-        // Try the desired 60 FPS first, then standard lower rates. The report
-        // from this device advertises about 52 FPS at Full HD, so 50 is the
-        // next practical target instead of rejecting the whole recording.
-        val frameRateOptions = intArrayOf(60, 50, 48, 30, 25, 24, 20, 15)
-        val choice = android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS)
+        // Keep the TikTok export profile fixed: 1080x1920, H.264, 60 FPS, 12 Mbps.
+        // Do not reject a codec only because its published capability table is conservative:
+        // some OEM encoders accept the target when MediaCodec.configure() is actually tried.
+        // Every H.264 encoder is attempted at the exact target configuration below.
+        val candidates = android.media.MediaCodecList(android.media.MediaCodecList.ALL_CODECS)
             .codecInfos
             .asSequence()
-            .filter { it.isEncoder && it.supportedTypes.any { type -> type.equals("video/avc", ignoreCase = true) } }
-            .mapNotNull { info ->
-                try {
-                    val caps = info.getCapabilitiesForType("video/avc").videoCapabilities
-                    val supportedFps = frameRateOptions.firstOrNull { fps ->
-                        caps.areSizeAndRateSupported(width, height, fps.toDouble())
-                    } ?: return@mapNotNull null
-                    val supportedBitRate = caps.bitrateRange.clamp(VIDEO_BIT_RATE)
-                    EncoderChoice(
-                        info = info,
-                        frameRate = supportedFps,
-                        bitRate = supportedBitRate,
-                        hardware = android.os.Build.VERSION.SDK_INT >= 29 && info.isHardwareAccelerated
-                    )
+            .filter { info ->
+                info.isEncoder &&
+                    !info.isAlias &&
+                    info.supportedTypes.any { type -> type.equals("video/avc", ignoreCase = true) }
+            }
+            .map { info ->
+                val advertisesTarget = try {
+                    info.getCapabilitiesForType("video/avc")
+                        .videoCapabilities
+                        .areSizeAndRateSupported(width, height, TARGET_FPS.toDouble())
                 } catch (_: Exception) {
-                    null
+                    false
                 }
+                EncoderCandidate(
+                    info = info,
+                    advertisesTarget = advertisesTarget,
+                    hardware = Build.VERSION.SDK_INT >= 29 && info.isHardwareAccelerated
+                )
             }
             .sortedWith(
-                compareByDescending<EncoderChoice> { it.frameRate }
+                compareByDescending<EncoderCandidate> { it.advertisesTarget }
                     .thenByDescending { it.hardware }
             )
-            .firstOrNull()
-            ?: throw IllegalStateException(
-                "H.264 encoder 1080p (${width}×${height}) üçün uyğun sürət tapa bilmədi. Daha aşağı qətnamə dəstəyi tələb olunur."
-            )
+            .toList()
 
-        // Choose the codec explicitly: createEncoderByType() may return a
-        // different encoder whose size/rate limits are lower.
-        videoCodec = MediaCodec.createByCodecName(choice.info.name)
+        if (candidates.isEmpty()) {
+            throw IllegalStateException("Cihazda H.264 video encoder tapılmadı")
+        }
+
+        var selectedCodec: MediaCodec? = null
+        var selectedSurface: Surface? = null
+        var lastCodecError: Exception? = null
+
+        for (candidate in candidates) {
+            var codec: MediaCodec? = null
+            var surface: Surface? = null
+            try {
+                codec = MediaCodec.createByCodecName(candidate.info.name)
+                val format = MediaFormat.createVideoFormat("video/avc", width, height).apply {
+                    setInteger(
+                        MediaFormat.KEY_COLOR_FORMAT,
+                        android.media.MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface
+                    )
+                    setInteger(MediaFormat.KEY_BIT_RATE, TARGET_VIDEO_BIT_RATE)
+                    setInteger(MediaFormat.KEY_FRAME_RATE, TARGET_FPS)
+                    setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+                }
+
+                // The real configure/start attempt is authoritative; capability metadata
+                // is used only to order candidates, never as a hard rejection.
+                codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                surface = codec.createInputSurface()
+                codec.start()
+
+                selectedCodec = codec
+                selectedSurface = surface
+                break
+            } catch (error: Exception) {
+                lastCodecError = error
+                try { surface?.release() } catch (_: Exception) {}
+                try { codec?.stop() } catch (_: Exception) {}
+                try { codec?.release() } catch (_: Exception) {}
+                Log.w("HTML2MP4", "H.264 encoder rejected target profile: ${candidate.info.name}", error)
+            }
+        }
+
+        if (selectedCodec == null || selectedSurface == null) {
+            val detail = lastCodecError?.localizedMessage ?: lastCodecError?.javaClass?.simpleName
+                ?: "Uyğun encoder konfiqurasiyası qəbul edilmədi"
+            throw IllegalStateException(
+                "1080p 60 FPS H.264 profilini (1080×1920, 12 Mbps) bu cihazın tətbiqlərə açıq encoder-ləri qəbul etmədi. " +
+                    "Daxili ekran yazıcısının 90 FPS seçimi bu MediaProjection encoder yoluna zəmanət vermir. Səbəb: $detail"
+            )
+        }
+
+        videoCodec = selectedCodec
+        videoSurface = selectedSurface
         captureWidth = width
         captureHeight = height
-        captureFrameRate = choice.frameRate
-        captureBitRate = choice.bitRate
-
-        val vf = MediaFormat.createVideoFormat("video/avc", width, height).apply {
-            setInteger(MediaFormat.KEY_COLOR_FORMAT, android.media.MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-            setInteger(MediaFormat.KEY_BIT_RATE, captureBitRate)
-            setInteger(MediaFormat.KEY_FRAME_RATE, captureFrameRate)
-            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
-            setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 1_000_000L / captureFrameRate)
-        }
-        videoCodec!!.configure(vf, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-        videoSurface = videoCodec!!.createInputSurface()
-        videoCodec!!.start()
+        captureFrameRate = TARGET_FPS
+        captureBitRate = TARGET_VIDEO_BIT_RATE
 
         val af = MediaFormat.createAudioFormat("audio/mp4a-latm", SAMPLE_RATE, CHANNELS).apply {
             setInteger(MediaFormat.KEY_AAC_PROFILE, android.media.MediaCodecInfo.CodecProfileLevel.AACObjectLC)
@@ -563,7 +599,8 @@ private class ScreenAudioRecorder(
     companion object {
         private const val VIDEO_WIDTH = 1080
         private const val VIDEO_HEIGHT = 1920
-        private const val VIDEO_BIT_RATE = 12_000_000
+        private const val TARGET_FPS = 60
+        private const val TARGET_VIDEO_BIT_RATE = 12_000_000
         private const val SAMPLE_RATE = 48_000
         private const val AUDIO_BIT_RATE = 192_000
         private const val CHANNELS = 2
