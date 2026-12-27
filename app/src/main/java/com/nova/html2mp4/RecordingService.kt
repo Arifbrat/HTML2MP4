@@ -85,11 +85,17 @@ class RecordingService : Service() {
             if (resultData == null) throw IllegalArgumentException("MediaProjection icazəsi tapılmadı")
 
             val engine = ScreenAudioRecorder(this, resultCode, resultData,
-                onStarted = {
+                onStarted = { width, height, fps, bitRate ->
                     isRecording = true
-                    sendStatus("recording", "Qeyd gedir")
+                    val rateText = if (bitRate % 1_000_000 == 0) {
+                        "${bitRate / 1_000_000} Mbps"
+                    } else {
+                        "${"%.1f".format(Locale.US, bitRate / 1_000_000.0)} Mbps"
+                    }
+                    val status = "Qeyd gedir — ${width}×${height}, ${fps} FPS, $rateText"
+                    sendStatus("recording", status)
                     (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
-                        .notify(NOTIFICATION_ID, buildNotification("HTML görüntüsü və daxili audio qeydə alınır"))
+                        .notify(NOTIFICATION_ID, buildNotification(status))
                 },
                 onFinished = { uri, error ->
                     isRecording = false
@@ -162,7 +168,7 @@ private class ScreenAudioRecorder(
     private val context: Context,
     private val resultCode: Int,
     private val resultData: Intent,
-    private val onStarted: () -> Unit,
+    private val onStarted: (Int, Int, Int, Int) -> Unit,
     private val onFinished: (Uri?, String?) -> Unit
 ) {
     private val stopping = AtomicBoolean(false)
@@ -172,6 +178,8 @@ private class ScreenAudioRecorder(
     private var sessionBaseUs = 0L
     private var captureWidth = 0
     private var captureHeight = 0
+    private var captureFrameRate = 0
+    private var captureBitRate = 0
     private var captureDensityDpi = 0
     private val mainHandler = Handler(context.mainLooper)
     private var projection: MediaProjection? = null
@@ -208,7 +216,7 @@ private class ScreenAudioRecorder(
 
             playbackCapture?.startRecording()
             workers = CountDownLatch(2)
-            onStarted()
+            onStarted(captureWidth, captureHeight, captureFrameRate, captureBitRate)
             Thread({ drainVideo() }, "html2mp4-video").start()
             Thread({ encodeAudio() }, "html2mp4-audio").start()
         } catch (error: Exception) {
@@ -239,38 +247,61 @@ private class ScreenAudioRecorder(
         (context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(dm)
         captureDensityDpi = dm.densityDpi
         val (width, height) = videoSize(dm)
-        val codecInfo = android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS)
+        data class EncoderChoice(
+            val info: android.media.MediaCodecInfo,
+            val frameRate: Int,
+            val bitRate: Int,
+            val hardware: Boolean
+        )
+
+        // Try the desired 60 FPS first, then standard lower rates. The report
+        // from this device advertises about 52 FPS at Full HD, so 50 is the
+        // next practical target instead of rejecting the whole recording.
+        val frameRateOptions = intArrayOf(60, 50, 48, 30, 25, 24, 20, 15)
+        val choice = android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS)
             .codecInfos
             .asSequence()
             .filter { it.isEncoder && it.supportedTypes.any { type -> type.equals("video/avc", ignoreCase = true) } }
             .mapNotNull { info ->
                 try {
                     val caps = info.getCapabilitiesForType("video/avc").videoCapabilities
-                    if (caps.areSizeAndRateSupported(width, height, VIDEO_FRAME_RATE.toDouble()) &&
-                        caps.bitrateRange.contains(VIDEO_BIT_RATE)) info else null
+                    val supportedFps = frameRateOptions.firstOrNull { fps ->
+                        caps.areSizeAndRateSupported(width, height, fps.toDouble())
+                    } ?: return@mapNotNull null
+                    val supportedBitRate = caps.bitrateRange.clamp(VIDEO_BIT_RATE)
+                    EncoderChoice(
+                        info = info,
+                        frameRate = supportedFps,
+                        bitRate = supportedBitRate,
+                        hardware = android.os.Build.VERSION.SDK_INT >= 29 && info.isHardwareAccelerated
+                    )
                 } catch (_: Exception) {
                     null
                 }
             }
-            .sortedByDescending { info ->
-                if (android.os.Build.VERSION.SDK_INT >= 29 && info.isHardwareAccelerated) 1 else 0
-            }
+            .sortedWith(
+                compareByDescending<EncoderChoice> { it.frameRate }
+                    .thenByDescending { it.hardware }
+            )
             .firstOrNull()
             ?: throw IllegalStateException(
-                "Telefonun H.264 encoder-ləri arasında ${width}x${height} ölçüdə 60 FPS və 12 Mbps dəstəkləyən uyğun encoder tapılmadı."
+                "H.264 encoder 1080p (${width}×${height}) üçün uyğun sürət tapa bilmədi. Daha aşağı qətnamə dəstəyi tələb olunur."
             )
 
-        // createEncoderByType() ilk tapdığı codec-i seçə bilər; həmin codec uyğun
-        // olmadıqda cihazın digər uyğun H.264 encoder-ləri yoxlanılmamış qalır.
-        videoCodec = MediaCodec.createByCodecName(codecInfo.name)
+        // Choose the codec explicitly: createEncoderByType() may return a
+        // different encoder whose size/rate limits are lower.
+        videoCodec = MediaCodec.createByCodecName(choice.info.name)
         captureWidth = width
         captureHeight = height
+        captureFrameRate = choice.frameRate
+        captureBitRate = choice.bitRate
+
         val vf = MediaFormat.createVideoFormat("video/avc", width, height).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, android.media.MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-            setInteger(MediaFormat.KEY_BIT_RATE, VIDEO_BIT_RATE)
-            setInteger(MediaFormat.KEY_FRAME_RATE, VIDEO_FRAME_RATE)
+            setInteger(MediaFormat.KEY_BIT_RATE, captureBitRate)
+            setInteger(MediaFormat.KEY_FRAME_RATE, captureFrameRate)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
-            setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 16_667L)
+            setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 1_000_000L / captureFrameRate)
         }
         videoCodec!!.configure(vf, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         videoSurface = videoCodec!!.createInputSurface()
@@ -532,7 +563,6 @@ private class ScreenAudioRecorder(
     companion object {
         private const val VIDEO_WIDTH = 1080
         private const val VIDEO_HEIGHT = 1920
-        private const val VIDEO_FRAME_RATE = 60
         private const val VIDEO_BIT_RATE = 12_000_000
         private const val SAMPLE_RATE = 48_000
         private const val AUDIO_BIT_RATE = 192_000
