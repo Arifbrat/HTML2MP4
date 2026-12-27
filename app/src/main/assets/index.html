@@ -3059,7 +3059,7 @@
         document.querySelectorAll('#formatGroup .seg-btn').forEach(b => b.addEventListener('click', () => setFormatMode(b.dataset.format)));
 
         $('startShowBtn').addEventListener('click', beginPresentation);
-        $('setupCloseBtn').addEventListener('click', closeSetupOnly);
+        $('setupCloseBtn').addEventListener('click', () => closeSetupOnly());
 
         /* Double-tap album cover (both classic & #16 LRC mode) to reopen Setup */
         const handleArtDoubleTap = () => {

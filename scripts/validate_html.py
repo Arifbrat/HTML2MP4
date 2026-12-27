@@ -92,6 +92,7 @@ def main() -> int:
             "function preparePresentationForCapture()",
             "function closeSetupOnly(autoPlayBg = true)",
             "closeSetupOnly(false)",
+            "$('setupCloseBtn').addEventListener('click', () => closeSetupOnly());",
             "viewport-fit=cover",
             "const TARGET_RENDER_INTERVAL_MS = 1000 / 60;",
             "const MAX_BG_VIDEO_TEXTURE_EDGE = 1280;",
@@ -223,7 +224,11 @@ def main() -> int:
         print("ERROR: both stopped and error reports must be deferred while Activity is backgrounded", file=sys.stderr)
         return 1
 
-    if "        showUnseenRecordingReport()\\n    }\\n\\n    override fun onPause()" not in activity:
+    resume_block = re.search(
+        r"override fun onResume\(\)\s*\{([\s\S]*?)\n\s*}\s*\n\s*override fun onPause\(\)",
+        activity,
+    )
+    if resume_block is None or "showUnseenRecordingReport()" not in resume_block.group(1):
         print("ERROR: missed reports must be checked on every Activity resume", file=sys.stderr)
         return 1
 
