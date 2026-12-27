@@ -790,6 +790,7 @@ class MainActivity : Activity() {
     }
 
     private fun abortPendingStart(message: String) {
+        orientationWaitAttempts = 0
         pendingStart = false
         serviceStartDispatched = false
         restoreOrientationAfterRecording()
