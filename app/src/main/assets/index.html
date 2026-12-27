@@ -904,7 +904,7 @@
           <div class="setup-grid">
             <div class="field full">
               <label for="audioInput">Musiqi seçin</label>
-              <input class="file-native" id="audioInput" type="file" accept="audio/*,.mp3,.m4a,.aac,.wav,.ogg,.flac,.opus,.webm">
+              <input class="file-native" id="audioInput" type="file" multiple accept="audio/*,.mp3,.m4a,.aac,.wav,.ogg,.flac,.opus,.webm">
               <label class="file-picker" for="audioInput" id="audioPickerLabel">
                 <span class="file-pick-btn">Musiqi seç</span>
                 <span class="file-pick-name" id="audioFileName">Seçilməyib</span>
@@ -1199,6 +1199,7 @@
         const MAX_BG_VIDEO_TEXTURE_EDGE = 1280;
         const MAX_DPR = 1.5;
         const MAX_AUDIO_BYTES = 250 * 1024 * 1024;
+        const MAX_PLAYLIST_TRACKS = 20;
         const MAX_COVER_BYTES = 20 * 1024 * 1024;
         const MAX_BG_IMAGE_BYTES = 30 * 1024 * 1024;
         const MAX_BG_VIDEO_BYTES = 150 * 1024 * 1024;
@@ -1265,6 +1266,7 @@
         let analyser = null;
         let gainNode = null;
         let sourceNode = null;
+        let audioGraphAttempted = false;
         let freq = null;
         const eqRanges = [
           [18, 30, 1.55],
@@ -2359,6 +2361,10 @@
 
         function initAudioGraph() {
           if (analyser) return true;
+          // An HTMLAudioElement can only be attached to one MediaElementSourceNode.
+          // Never retry source creation after a partial failure.
+          if (audioGraphAttempted) return false;
+          audioGraphAttempted = true;
           const AC = window.AudioContext || window.webkitAudioContext;
           if (!AC) return false;
           try {
@@ -2377,6 +2383,8 @@
           } catch (_) {
             analyser = null;
             gainNode = null;
+            try { if (audioContext && audioContext.state !== 'closed') audioContext.close(); } catch (_) {}
+            audioContext = null;
             return false;
           }
         }
@@ -2705,6 +2713,10 @@
           const tr = queue[index];
 
           audio.src = tr.url;
+          if (hasLrcMode) {
+            activeLrcIdx = -1;
+            renderLrcLineT07W18('', 1);
+          }
           if (!userEditedTitle) setTrackTitle(tr.title, true);
           if (!userEditedArtist) setTrackArtist(tr.artist || 'Naməlum sənətçi', true);
           seek.value = 0; setFill(seek, 0, 0, 1000);
@@ -2866,19 +2878,43 @@
 
         /* ============ SETUP BINDINGS ============ */
         audioInput.addEventListener('change', e => {
-          const f = e.target.files?.[0];
-          if (!f) return;
-          if (f.size > MAX_AUDIO_BYTES) { setLrcHint('Musiqi faylı maksimum 250 MB ola bilər.', true); audioInput.value = ''; return; }
-          if (!f.type.startsWith('audio/') && !/\.(mp3|m4a|aac|wav|ogg|flac|opus|webm)$/i.test(f.name)) { setLrcHint('Dəstəklənməyən musiqi faylıdır.', true); audioInput.value = ''; return; }
+          const files = Array.from(e.target.files || []);
+          if (!files.length) return;
+          if (files.length > MAX_PLAYLIST_TRACKS) {
+            setLrcHint('Bir dəfəyə maksimum 20 musiqi seçilə bilər.', true);
+            audioInput.value = '';
+            return;
+          }
+          const invalid = files.find(f =>
+            f.size > MAX_AUDIO_BYTES ||
+            (!f.type.startsWith('audio/') && !/\.(mp3|m4a|aac|wav|ogg|flac|opus|webm)$/i.test(f.name))
+          );
+          if (invalid) {
+            setLrcHint(
+              invalid.size > MAX_AUDIO_BYTES
+                ? 'Hər musiqi faylı maksimum 250 MB ola bilər.'
+                : 'Dəstəklənməyən musiqi faylıdır: ' + invalid.name,
+              true
+            );
+            audioInput.value = '';
+            return;
+          }
+
           setLrcHint('');
-          setFilePickerUI(audioPickerLabel, audioFileName, f.name);
           userEditedTitle = false;
           userEditedArtist = false;
           audioUrls.forEach(u => URL.revokeObjectURL(u));
           audioUrls = [];
-          const u = URL.createObjectURL(f);
-          audioUrls.push(u);
-          queue = [parseFilename(f, u)];
+          queue = files.map(file => {
+            const url = URL.createObjectURL(file);
+            audioUrls.push(url);
+            return parseFilename(file, url);
+          });
+          setFilePickerUI(
+            audioPickerLabel,
+            audioFileName,
+            files.length === 1 ? files[0].name : files.length + ' musiqi seçildi'
+          );
           loadTrack(0, false);
           audioInput.value = '';
         });

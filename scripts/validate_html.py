@@ -61,6 +61,11 @@ def main() -> int:
         print("ERROR: duplicate HTML ids: " + ", ".join(sorted(duplicates)), file=sys.stderr)
         return 1
 
+    audio_input = next((item for item in parser.file_inputs if item.get("id") == "audioInput"), None)
+    if audio_input is None or "multiple" not in audio_input:
+        print("ERROR: audio input must support selecting multiple playlist tracks", file=sys.stderr)
+        return 1
+
     required_ids = {
         "setupModal", "startShowBtn", "audioInput", "coverInput",
         "bgInput", "lrcInput", "formatGroup", "player", "audio",
@@ -81,6 +86,8 @@ def main() -> int:
             "function preparePresentationForCapture()",
             "const TARGET_RENDER_INTERVAL_MS = 1000 / 60;",
             "const MAX_BG_VIDEO_TEXTURE_EDGE = 1280;",
+            "const MAX_PLAYLIST_TRACKS = 20;",
+            "let audioGraphAttempted = false;",
         ),
         "bundled HTML player",
     )
@@ -91,6 +98,11 @@ def main() -> int:
             'MediaFormat.createVideoFormat("video/avc", width, height)',
             "TARGET_FPS = 60",
             "TARGET_VIDEO_BIT_RATE = 12_000_000",
+            "KEY_MAX_B_FRAMES, 0",
+            "AudioTimestamp.TIMEBASE_MONOTONIC",
+            "audioStartOffsetUs",
+            "pendingRead > 0",
+            '"minimal"',
             "VIDEO_WIDTH = 1080",
             "VIDEO_HEIGHT = 1920",
             "KEY_FRAME_RATE, TARGET_FPS",

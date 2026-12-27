@@ -397,13 +397,11 @@ class MainActivity : Activity() {
     }
 
     private fun loadBundledHtml() {
+        htmlLoaded = false
         setStatus("Daxili player hazırlanır…")
         try {
-            val html = assets.open("index.html").bufferedReader(Charsets.UTF_8).use { it.readText() }
-            if (html.toByteArray(Charsets.UTF_8).size > MAX_HTML_BYTES) {
-                throw IllegalStateException("Daxili HTML faylı limitdən böyükdür.")
-            }
-            activeHtmlHost = "html2mp4-${UUID.randomUUID()}.local"
+            val html = assets.open("index.html").use { readBoundedHtml(it) }
+            activeHtmlHost = createIsolatedHtmlHost()
             webView.visibility = View.VISIBLE
             webView.loadDataWithBaseURL(
                 "https://$activeHtmlHost/", html, "text/html", "UTF-8", null
@@ -413,6 +411,39 @@ class MainActivity : Activity() {
             webView.visibility = View.GONE
             setStatus("Daxili player açıla bilmədi: " + (error.localizedMessage ?: "xəta"))
         }
+    }
+
+    private fun readBoundedHtml(input: java.io.InputStream): String {
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(16 * 1024)
+        var total = 0L
+        input.use { stream ->
+            while (true) {
+                val count = stream.read(buffer)
+                if (count < 0) break
+                total += count
+                if (total > MAX_HTML_BYTES) {
+                    throw IllegalStateException("HTML faylı çox böyükdür (maksimum 50 MB).")
+                }
+                output.write(buffer, 0, count)
+            }
+        }
+        if (total == 0L) throw IllegalStateException("HTML faylı boşdur.")
+        return String(output.toByteArray(), Charsets.UTF_8)
+            .removePrefix("\uFEFF")
+    }
+
+    private fun createIsolatedHtmlHost(): String {
+        val previousHost = activeHtmlHost
+        if (previousHost != "html2mp4.local") {
+            try {
+                android.webkit.WebStorage.getInstance()
+                    .deleteOrigin("https://$previousHost")
+            } catch (error: Exception) {
+                android.util.Log.w("HTML2MP4", "Previous WebView origin cleanup failed", error)
+            }
+        }
+        return "html2mp4-${UUID.randomUUID()}.local"
     }
 
     private fun chooseHtml() {
@@ -467,6 +498,7 @@ class MainActivity : Activity() {
     }
 
     private fun loadHtml(uri: Uri) {
+        htmlLoaded = false
         selectOverlay.visibility = View.GONE
         toolbarScroll.visibility = View.VISIBLE
         webView.visibility = View.GONE
@@ -477,27 +509,14 @@ class MainActivity : Activity() {
                     if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else -1L
                 } ?: -1L
                 if (size > MAX_HTML_BYTES) throw IllegalStateException("HTML faylı çox böyükdür (maksimum 50 MB).")
-                val output = ByteArrayOutputStream()
-                contentResolver.openInputStream(uri)?.buffered().use { input ->
-                    if (input == null) throw IllegalStateException("HTML faylı oxunmadı")
-                    val buffer = ByteArray(16 * 1024)
-                    var total = 0L
-                    while (true) {
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        total += count
-                        if (total > MAX_HTML_BYTES) {
-                            throw IllegalStateException("HTML faylı çox böyükdür (maksimum 50 MB).")
-                        }
-                        output.write(buffer, 0, count)
-                    }
-                }
-                val html = String(output.toByteArray(), Charsets.UTF_8)
-                val uniqueHost = "html2mp4-${UUID.randomUUID()}.local"
+                val html = contentResolver.openInputStream(uri)?.let { readBoundedHtml(it) }
+                    ?: throw IllegalStateException("HTML faylı oxunmadı")
                 runOnUiThread {
                     if (!isFinishing && !isDestroyed) {
-                        activeHtmlHost = uniqueHost
-                        webView.loadDataWithBaseURL("https://$uniqueHost/", html, "text/html", "UTF-8", null)
+                        activeHtmlHost = createIsolatedHtmlHost()
+                        webView.loadDataWithBaseURL(
+                            "https://$activeHtmlHost/", html, "text/html", "UTF-8", null
+                        )
                         setStatus("HTML yükləndi. Bütün resurslar HTML faylının daxilində olmalıdır.")
                     }
                 }
@@ -810,6 +829,12 @@ class MainActivity : Activity() {
         htmlLoader.shutdownNow()
         if (!RecordingService.isRecording && !RecordingService.isPreparing) {
             try { setAudioCapturePolicy(false) } catch (_: Exception) {}
+        }
+        if (activeHtmlHost != "html2mp4.local") {
+            try {
+                android.webkit.WebStorage.getInstance()
+                    .deleteOrigin("https://$activeHtmlHost")
+            } catch (_: Exception) {}
         }
         if (::webView.isInitialized) {
             webView.stopLoading()

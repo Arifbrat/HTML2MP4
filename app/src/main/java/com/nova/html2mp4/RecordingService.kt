@@ -118,7 +118,7 @@ class RecordingService : Service() {
                         val fpsText = if (measuredFps >= 59.5) {
                             "orta ${"%.2f".format(Locale.US, measuredFps)} FPS"
                         } else {
-                            "orta ${"%.2f".format(Locale.US, measuredFps)} FPS (60 FPS hədəfi)"
+                            "orta ${"%.2f".format(Locale.US, measuredFps)} FPS — 60 FPS hədəfinə çatmadı"
                         }
                         val frameText = if (longGapCount == 0L && maxFrameGapMs <= 25.0) {
                             "kadr axını sabit"
@@ -255,6 +255,7 @@ private class ScreenAudioRecorder(
     private var captureFrameRate = 0
     private var captureBitRate = 0
     private var captureDensityDpi = 0
+    private var audioStartOffsetUs = 0L
     private val mainHandler = Handler(context.mainLooper)
     private var projection: MediaProjection? = null
     private var display: android.hardware.display.VirtualDisplay? = null
@@ -297,7 +298,20 @@ private class ScreenAudioRecorder(
                 throw SecurityException("RECORD_AUDIO icazəsi artıq aktiv deyil")
             }
             try {
-                playbackCapture?.startRecording()
+                val capture = playbackCapture
+                    ?: throw IllegalStateException("Daxili audio capture yoxdur")
+                capture.startRecording()
+                val timestamp = AudioTimestamp()
+                audioStartOffsetUs = if (
+                    capture.getTimestamp(timestamp, AudioTimestamp.TIMEBASE_MONOTONIC) ==
+                    android.media.AudioRecord.SUCCESS
+                ) {
+                    val captureStartUs = timestamp.nanoTime / 1_000L -
+                        (timestamp.framePosition * 1_000_000L / SAMPLE_RATE)
+                    (captureStartUs - sessionBaseUs).coerceAtLeast(0L)
+                } else {
+                    (System.nanoTime() / 1_000L - sessionBaseUs).coerceAtLeast(0L)
+                }
             } catch (error: SecurityException) {
                 throw IllegalStateException("Daxili audio capture icazəsi rədd edildi", error)
             }
@@ -346,8 +360,10 @@ private class ScreenAudioRecorder(
         @Suppress("DEPRECATION")
         (context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(dm)
         captureDensityDpi = dm.densityDpi
-        val (width, height) = videoSize(requestedFormat)
 
+        // TikTok preset: retain exact Full HD dimensions and 60 FPS. Only bitrate
+        // and optional codec hints are varied; no silent resolution/FPS downgrade.
+        val (width, height) = videoSize(requestedFormat)
         data class EncoderCandidate(
             val info: android.media.MediaCodecInfo,
             val advertisesTarget: Boolean,
@@ -392,37 +408,52 @@ private class ScreenAudioRecorder(
             )
             .toList()
 
-        if (candidates.isEmpty()) throw IllegalStateException("Cihazda H.264 video encoder tapılmadı")
+        if (candidates.isEmpty()) {
+            throw IllegalStateException("Cihazda H.264 video encoder tapılmadı")
+        }
 
-        // Strict TikTok export target: always configure 1080p60. The capability
-        // report is used for ordering only; each real configure/start attempt decides.
-        // We never silently downgrade the frame rate or resolution.
         val bitrateOptions = intArrayOf(
             TARGET_VIDEO_BIT_RATE,
             10_000_000,
             8_000_000,
             6_000_000,
-            4_000_000
+            4_000_000,
+            3_000_000
         )
+        // Vendor codecs differ: try high-profile VBR/CBR, baseline CBR,
+        // default profile, and finally mandatory keys only.
+        val formatVariants = listOf(
+            "high-vbr",
+            "high-cbr",
+            "baseline-cbr",
+            "default-vbr",
+            "default-cbr",
+            "default-auto",
+            "minimal"
+        )
+
         var selectedCodec: MediaCodec? = null
         var selectedSurface: Surface? = null
         var selectedBitRate = 0
         var lastCodecError: Exception? = null
+        var selectedCodecName = ""
 
         for (candidate in candidates) {
             if (selectedCodec != null) break
             val caps = try {
                 candidate.info.getCapabilitiesForType("video/avc").videoCapabilities
             } catch (_: Exception) {
-                continue
+                null
             }
-            val bitrates = bitrateOptions.map { caps.bitrateRange.clamp(it) }.distinct().sortedDescending()
+            val bitrates = if (caps != null) {
+                bitrateOptions.map { caps.bitrateRange.clamp(it) }.distinct().sortedDescending()
+            } else {
+                bitrateOptions.toList()
+            }
 
             for (bitrate in bitrates) {
                 if (selectedCodec != null) break
-                // Prefer High Profile / Level 4.2 and VBR. Try a no-profile
-                // configuration next for encoders with stricter vendor limits.
-                for (profileVariant in 0..2) {
+                for (variant in formatVariants) {
                     var codec: MediaCodec? = null
                     var surface: Surface? = null
                     try {
@@ -435,25 +466,53 @@ private class ScreenAudioRecorder(
                             setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
                             setInteger(MediaFormat.KEY_FRAME_RATE, TARGET_FPS)
                             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
-                            setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 1_000_000L / TARGET_FPS)
-                            setInteger(MediaFormat.KEY_PRIORITY, 0)
-                            if (profileVariant == 0) {
-                                setInteger(
-                                    MediaFormat.KEY_PROFILE,
-                                    android.media.MediaCodecInfo.CodecProfileLevel.AVCProfileHigh
+
+                            if (variant != "minimal") {
+                                setInteger(MediaFormat.KEY_PRIORITY, 0)
+                                setLong(
+                                    MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER,
+                                    1_000_000L / TARGET_FPS
                                 )
-                                setInteger(
-                                    MediaFormat.KEY_LEVEL,
-                                    android.media.MediaCodecInfo.CodecProfileLevel.AVCLevel42
-                                )
+                                if (Build.VERSION.SDK_INT >= 29) {
+                                    setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
+                                }
                             }
-                            if (profileVariant < 2) {
-                                setInteger(
+
+                            when (variant) {
+                                "high-vbr", "high-cbr" -> {
+                                    setInteger(
+                                        MediaFormat.KEY_PROFILE,
+                                        android.media.MediaCodecInfo.CodecProfileLevel.AVCProfileHigh
+                                    )
+                                    setInteger(
+                                        MediaFormat.KEY_LEVEL,
+                                        android.media.MediaCodecInfo.CodecProfileLevel.AVCLevel42
+                                    )
+                                }
+                                "baseline-cbr" -> {
+                                    setInteger(
+                                        MediaFormat.KEY_PROFILE,
+                                        android.media.MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline
+                                    )
+                                    setInteger(
+                                        MediaFormat.KEY_LEVEL,
+                                        android.media.MediaCodecInfo.CodecProfileLevel.AVCLevel42
+                                    )
+                                }
+                            }
+
+                            when (variant) {
+                                "high-vbr", "default-vbr" -> setInteger(
                                     MediaFormat.KEY_BITRATE_MODE,
                                     android.media.MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR
                                 )
+                                "high-cbr", "baseline-cbr", "default-cbr" -> setInteger(
+                                    MediaFormat.KEY_BITRATE_MODE,
+                                    android.media.MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR
+                                )
                             }
                         }
+
                         codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
                         surface = codec.createInputSurface()
                         codec.start()
@@ -461,9 +520,12 @@ private class ScreenAudioRecorder(
                         selectedCodec = codec
                         selectedSurface = surface
                         selectedBitRate = bitrate
+                        selectedCodecName = candidate.info.name
                         Log.i(
                             "HTML2MP4",
-                            "Selected ${candidate.info.name}: ${width}x${height}, ${TARGET_FPS}fps, ${bitrate}bps, variant=${profileVariant}"
+                            "Selected $selectedCodecName: \${width}x\${height}, \${TARGET_FPS}fps, " +
+                                "\${bitrate}bps, variant=$variant, hardware=\${candidate.hardware}, " +
+                                "advertisesTarget=\${candidate.advertisesTarget}"
                         )
                         break
                     } catch (error: Exception) {
@@ -473,7 +535,8 @@ private class ScreenAudioRecorder(
                         try { codec?.release() } catch (_: Exception) {}
                         Log.w(
                             "HTML2MP4",
-                            "H.264 encoder rejected 1080p60 at ${bitrate}bps (variant=${profileVariant}): ${candidate.info.name}",
+                            "H.264 encoder rejected \${width}x\${height}@\${TARGET_FPS} at " +
+                                "\${bitrate}bps (variant=$variant): \${candidate.info.name}",
                             error
                         )
                     }
@@ -486,8 +549,10 @@ private class ScreenAudioRecorder(
                 ?: lastCodecError?.javaClass?.simpleName
                 ?: "Uyğun encoder konfiqurasiyası tapılmadı"
             throw IllegalStateException(
-                "Cihazın heç bir H.264 encoder-i 1080p 60 FPS profilini qəbul etmədi. " +
-                    "12 Mbps-dən başlayaraq aşağı bitrate və uyğun profil variantları da yoxlanıldı. Səbəb: $detail"
+                "Cihazda 1080p 60 FPS H.264 konfiqurasiyası başladılmadı. " +
+                    "Bütün hardware/software encoder-lər, 12–3 Mbps bitrate və uyğun profil " +
+                    "variantları yoxlanıldı; keyfiyyət və FPS səssiz şəkildə aşağı salınmadı. " +
+                    "Səbəb: $detail"
             )
         }
 
@@ -497,6 +562,11 @@ private class ScreenAudioRecorder(
         captureHeight = height
         captureFrameRate = TARGET_FPS
         captureBitRate = selectedBitRate
+        Log.i(
+            "HTML2MP4",
+            "Final capture profile: \${captureWidth}x\${captureHeight}@\${captureFrameRate}, " +
+                "\${captureBitRate}bps, encoder=$selectedCodecName"
+        )
 
         createAudioEncoder()
     }
@@ -660,7 +730,7 @@ private class ScreenAudioRecorder(
         var pendingRead = 0
         var inputEos = false
         var outputEos = false
-        var firstAudioUs = sessionBaseUs
+        val firstAudioUs = sessionBaseUs + audioStartOffsetUs
         var stopStartedAt = 0L
         val pcm = ByteArray(4 * 1024)
         val info = MediaCodec.BufferInfo()
@@ -668,30 +738,43 @@ private class ScreenAudioRecorder(
             val capture = playbackCapture ?: throw IllegalStateException("Daxili audio capture yoxdur")
             val codec = audioCodec ?: throw IllegalStateException("Audio encoder yoxdur")
             while (!outputEos) {
-                if (stopping.get() && stopStartedAt == 0L) stopStartedAt = SystemClock.elapsedRealtime()
+                if (stopping.get() && stopStartedAt == 0L) {
+                    stopStartedAt = SystemClock.elapsedRealtime()
+                }
                 if (stopStartedAt != 0L && SystemClock.elapsedRealtime() - stopStartedAt > 5_000L) {
                     throw IllegalStateException("Audio encoder 5 saniyə ərzində dayandırılmadı")
                 }
 
                 if (!inputEos) {
-                    if (stopping.get()) {
+                    if (pendingRead == 0 && stopping.get()) {
+                        // Flush buffered PCM before EOS, preserving the final audio tail.
                         val inputIndex = codec.dequeueInputBuffer(10_000)
                         if (inputIndex >= 0) {
-                            codec.queueInputBuffer(inputIndex, 0, 0, System.nanoTime() / 1_000L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            val eosPts = firstAudioUs + (frames * 1_000_000L / SAMPLE_RATE)
+                            codec.queueInputBuffer(
+                                inputIndex, 0, 0, eosPts,
+                                MediaCodec.BUFFER_FLAG_END_OF_STREAM
+                            )
                             inputEos = true
-                            pendingRead = 0
                         }
                     } else {
                         if (pendingRead == 0) {
-                            val rawRead = capture.read(pcm, 0, pcm.size, android.media.AudioRecord.READ_NON_BLOCKING)
+                            val rawRead = capture.read(
+                                pcm, 0, pcm.size,
+                                android.media.AudioRecord.READ_NON_BLOCKING
+                            )
                             if (rawRead == 0) {
                                 // Keep a continuous AAC timeline while the player is silent.
-                                // This also ensures the muxer receives a valid audio format/track.
-                                val elapsedUs = (System.nanoTime() / 1_000L - sessionBaseUs).coerceAtLeast(0L)
-                                val targetFrames = elapsedUs * SAMPLE_RATE / 1_000_000L
-                                val queuedFrames = frames + pendingRead / (2 * CHANNELS)
-                                val silenceFrames = (targetFrames - queuedFrames)
-                                    .coerceIn(0L, (pcm.size / (2 * CHANNELS)).toLong()).toInt()
+                                val elapsedUs = (
+                                    System.nanoTime() / 1_000L - sessionBaseUs
+                                ).coerceAtLeast(0L)
+                                val elapsedAfterCaptureStart = (
+                                    elapsedUs - audioStartOffsetUs
+                                ).coerceAtLeast(0L)
+                                val targetFrames = elapsedAfterCaptureStart * SAMPLE_RATE / 1_000_000L
+                                val silenceFrames = (targetFrames - frames)
+                                    .coerceIn(0L, (pcm.size / (2 * CHANNELS)).toLong())
+                                    .toInt()
                                 if (silenceFrames > 0) {
                                     pendingRead = silenceFrames * 2 * CHANNELS
                                     java.util.Arrays.fill(pcm, 0, pendingRead, 0.toByte())
@@ -699,8 +782,9 @@ private class ScreenAudioRecorder(
                                     Thread.sleep(3)
                                 }
                             } else if (rawRead < 0) {
-                                if (!stopping.get()) throw IllegalStateException("AudioRecord oxuma xətası: $rawRead")
+                                throw IllegalStateException("AudioRecord oxuma xətası: $rawRead")
                             } else {
+                                // PCM16 stereo frames are four bytes each.
                                 pendingRead = rawRead - (rawRead % (2 * CHANNELS))
                             }
                         }
@@ -723,7 +807,10 @@ private class ScreenAudioRecorder(
                                         System.arraycopy(pcm, aligned, pcm, 0, pendingRead)
                                     }
                                 } else {
-                                    codec.queueInputBuffer(inputIndex, 0, 0, System.nanoTime() / 1_000L, 0)
+                                    codec.queueInputBuffer(
+                                        inputIndex, 0, 0,
+                                        firstAudioUs + (frames * 1_000_000L / SAMPLE_RATE), 0
+                                    )
                                 }
                             }
                         }
@@ -737,10 +824,14 @@ private class ScreenAudioRecorder(
                     } else {
                         try {
                             val buffer = codec.getOutputBuffer(outputIndex)
-                            if (buffer != null && info.size > 0 && (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
+                            if (buffer != null && info.size > 0 &&
+                                (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0
+                            ) {
                                 coordinator?.write(MuxerCoordinator.AUDIO, buffer, info)
                             }
-                            if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) outputEos = true
+                            if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                                outputEos = true
+                            }
                         } finally {
                             codec.releaseOutputBuffer(outputIndex, false)
                         }
@@ -753,7 +844,9 @@ private class ScreenAudioRecorder(
             workerFailure.compareAndSet(null, error)
             Log.e("HTML2MP4", "Audio encoder error", error)
             requestStop()
-        } finally { workerDone() }
+        } finally {
+            workerDone()
+        }
     }
 
     private fun workerDone() {
@@ -912,6 +1005,7 @@ private class MuxerCoordinator(
         try {
             if (!started) throw IllegalStateException("Video/audio encoder formatı alınmadı")
             if (lastPtsByTrack[VIDEO] == null) throw IllegalStateException("Video kadrı yazılmadı")
+            if (lastPtsByTrack[AUDIO] == null) throw IllegalStateException("Audio nümunəsi yazılmadı")
             muxer.stop()
         } finally { muxer.release() }
     }
