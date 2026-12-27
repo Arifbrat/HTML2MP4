@@ -99,11 +99,12 @@ class RecordingService : Service() {
                 else intent.getParcelableExtra<Intent>(EXTRA_RESULT_DATA)
             if (resultData == null) throw IllegalArgumentException("MediaProjection icazəsi tapılmadı")
 
-            lateinit var engine: ScreenAudioRecorder
-            engine = ScreenAudioRecorder(this, resultCode, resultData,
+            val engineReference = AtomicReference<ScreenAudioRecorder?>(null)
+            val engine = ScreenAudioRecorder(this, resultCode, resultData,
                 intent.getStringExtra(EXTRA_FORMAT) ?: "916",
                 onStarted = onStarted@{ width, height, fps, bitRate ->
-                    if (engine.wasCancelledDuringStart() || recorder !== engine) {
+                    val activeEngine = engineReference.get() ?: return@onStarted
+                    if (activeEngine.wasCancelledDuringStart() || recorder !== activeEngine) {
                         return@onStarted
                     }
                     isPreparing = false
@@ -163,6 +164,7 @@ class RecordingService : Service() {
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
                 })
+            engineReference.set(engine)
             recorder = engine
             Thread({
                 try {
