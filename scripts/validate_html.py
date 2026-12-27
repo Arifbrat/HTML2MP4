@@ -202,7 +202,7 @@ def main() -> int:
             "WebViewCompat.addWebMessageListener",
             "FLAG_KEEP_SCREEN_ON",
             "updateKeepScreenOnState",
-            "BuildConfig.DEBUG",
+            "ApplicationInfo.FLAG_DEBUGGABLE",
             "(uri.port == -1 || uri.port == 443)",
             "origin.host.equals(activeHtmlHost",
             "addDocumentStartJavaScript",

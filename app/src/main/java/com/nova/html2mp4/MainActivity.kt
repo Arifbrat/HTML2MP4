@@ -265,7 +265,7 @@ class MainActivity : Activity() {
                 }
 
                 override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
-                    if (BuildConfig.DEBUG) {
+                    if ((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
                         consoleMessage?.let {
                             android.util.Log.d(
                                 "HTML2MP4-Web",
