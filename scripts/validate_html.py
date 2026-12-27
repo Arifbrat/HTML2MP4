@@ -152,6 +152,8 @@ def main() -> int:
             "maxOf(nowNs, minimumNextNs)",
             "firstFutureIndex",
             "scheduledFrameIndex = maxOf(scheduledFrameIndex, firstFutureIndex)",
+            "fun hasSubmittedFrame(): Boolean = hasSubmittedFrame",
+            "Çəkiliş ilk ekran kadrı encoder-ə ötürülməmiş dayandırıldı",
             "fun stopRendering()",
             "left, top,",
             "sourceFramesReceived",
@@ -168,7 +170,7 @@ def main() -> int:
         ),
         "native recording service",
     )
-    if re.search(r"\\\\\\$\\\\\{", service):
+    if r"\${" in service:
         print("ERROR: Kotlin log interpolation must not be escaped as a literal string", file=sys.stderr)
         return 1
 
