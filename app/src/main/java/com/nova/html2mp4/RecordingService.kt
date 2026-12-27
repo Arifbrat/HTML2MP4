@@ -26,6 +26,7 @@ import android.provider.MediaStore
 import android.util.Log
 import android.view.Surface
 import androidx.core.app.NotificationCompat
+import androidx.media.app.NotificationCompat.MediaStyle
 import java.nio.ByteBuffer
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -187,6 +188,7 @@ class RecordingService : Service() {
             .setContentText(message)
             .setContentIntent(open)
             .addAction(android.R.drawable.ic_media_pause, "Çəkilişi bitir", stopIntent)
+            .setStyle(MediaStyle().setShowActionsInCompactView(0))
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .build()
