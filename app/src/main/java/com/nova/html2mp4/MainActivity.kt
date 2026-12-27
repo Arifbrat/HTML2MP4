@@ -65,6 +65,7 @@ class MainActivity : Activity() {
     private var recorderBridgeAvailable = false
     private var htmlLoaded = false
     private var pendingStart = false
+    private var serviceStartDispatched = false
     private var outputFormat = "916"
     private var preRecordingOrientation: Int? = null
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
@@ -93,12 +94,24 @@ class MainActivity : Activity() {
                 setStatus(message)
                 dispatchRecorderEvent(state, message)
                 when (state) {
-                    "recording" -> resumeHtmlPlaybackAfterReady()
+                    "preparing" -> {
+                        pendingStart = true
+                        serviceStartDispatched = true
+                    }
+                    "recording" -> {
+                        pendingStart = false
+                        serviceStartDispatched = false
+                        resumeHtmlPlaybackAfterReady()
+                    }
                     "stopped" -> {
+                        pendingStart = false
+                        serviceStartDispatched = false
                         restoreOrientationAfterRecording()
                         releaseHtmlPlaybackWait()
                     }
                     "error" -> {
+                        pendingStart = false
+                        serviceStartDispatched = false
                         restoreOrientationAfterRecording()
                         resumeHtmlPlaybackAfterReady()
                     }
@@ -429,6 +442,7 @@ class MainActivity : Activity() {
         return isMainFrame &&
             origin.scheme.equals("https", ignoreCase = true) &&
             origin.host.equals(activeHtmlHost, ignoreCase = true) &&
+            (origin.port == -1 || origin.port == 443) &&
             activeHtmlHost.isNotBlank()
     }
 
@@ -755,6 +769,7 @@ class MainActivity : Activity() {
 
     private fun abortPendingStart(message: String) {
         pendingStart = false
+        serviceStartDispatched = false
         restoreOrientationAfterRecording()
         dispatchRecorderEvent("error", message)
         resumeHtmlPlaybackAfterReady()
@@ -807,7 +822,7 @@ class MainActivity : Activity() {
     }
 
     private fun launchRecordingService(data: Intent) {
-        pendingStart = false
+        serviceStartDispatched = true
         val serviceIntent = Intent(this, RecordingService::class.java).apply {
             action = RecordingService.ACTION_START
             putExtra(RecordingService.EXTRA_RESULT_CODE, Activity.RESULT_OK)
@@ -819,6 +834,7 @@ class MainActivity : Activity() {
             ContextCompat.startForegroundService(this, serviceIntent)
             enterImmersiveHtmlMode()
         } catch (error: Exception) {
+            serviceStartDispatched = false
             restoreOrientationAfterRecording()
             abortPendingStart(
                 "Qeyd başlatmaq olmadı: " +
@@ -828,14 +844,16 @@ class MainActivity : Activity() {
     }
 
     private fun onHtmlStopRequested() {
-        if (pendingStart && !RecordingService.isPreparing && !RecordingService.isRecording) {
+        if (pendingStart && !serviceStartDispatched &&
+            !RecordingService.isPreparing && !RecordingService.isRecording
+        ) {
             pendingStart = false
             restoreOrientationAfterRecording()
             dispatchRecorderEvent("stopped", "Çəkiliş başlamadan ləğv edildi.")
             resumeHtmlPlaybackAfterReady()
             return
         }
-        if (RecordingService.isRecording || RecordingService.isPreparing) {
+        if (serviceStartDispatched || RecordingService.isRecording || RecordingService.isPreparing) {
             try {
                 startService(
                     Intent(this, RecordingService::class.java).setAction(RecordingService.ACTION_STOP)

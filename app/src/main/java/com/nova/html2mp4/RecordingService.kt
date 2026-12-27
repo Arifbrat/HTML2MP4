@@ -35,6 +35,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicInteger
 import android.media.AudioTimestamp
 import android.os.SystemClock
 import android.util.DisplayMetrics
@@ -77,12 +78,13 @@ class RecordingService : Service() {
     }
 
     private fun beginRecording(intent: Intent) {
-        if (recorder != null) {
-            sendStatus("error", "Qeyd artıq aktivdir")
+        if (recorder != null || isPreparing || isRecording) {
+            Log.w("HTML2MP4", "Duplicate START command ignored")
             return
         }
         createNotificationChannel()
         isPreparing = true
+        sendStatus("preparing", "Qeyd sistemi hazırlanır")
         try {
             setPlaybackCapturePolicy(true)
             val notification = buildNotification("HTML səhifəsi qeydə alınır")
@@ -109,23 +111,46 @@ class RecordingService : Service() {
                     (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
                         .notify(NOTIFICATION_ID, buildNotification(status))
                 },
-                onFinished = { uri, error, measuredFps, maxFrameGapMs, longGapCount ->
+                onFinished = { uri, error, measuredFps, maxFrameGapMs, longGapCount,
+                               sourceFps, repeatedOutputFrames, unconsumedSourceFrames,
+                               videoDropped, audioDropped, audioPeakAmplitude ->
                     isRecording = false
                     isPreparing = false
                     recorder = null
                     setPlaybackCapturePolicy(false)
                     if (error == null && uri != null) {
                         val fpsText = if (measuredFps >= 59.5) {
-                            "orta ${"%.2f".format(Locale.US, measuredFps)} FPS"
+                            "MP4 axını orta ${"%.2f".format(Locale.US, measuredFps)} FPS"
                         } else {
-                            "orta ${"%.2f".format(Locale.US, measuredFps)} FPS — 60 FPS hədəfinə çatmadı"
+                            "MP4 axını orta ${"%.2f".format(Locale.US, measuredFps)} FPS — 60 FPS hədəfinə çatmadı"
                         }
-                        val frameText = if (longGapCount == 0L && maxFrameGapMs <= 25.0) {
-                            "kadr axını sabit"
+                        val sourceText = if (sourceFps > 0.0) {
+                            "ekran kadrları orta ${"%.1f".format(Locale.US, sourceFps)} FPS"
                         } else {
-                            "$longGapCount uzun kadr fasiləsi, maksimum ${"%.0f".format(Locale.US, maxFrameGapMs)} ms"
+                            "ekran kadr statistikası ölçülmədi"
                         }
-                        sendStatus("stopped", "MP4 hazırdır — $fpsText; $frameText: Movies/HTML2MP4")
+                        val gapText = if (longGapCount == 0L && maxFrameGapMs <= 25.0) {
+                            "uzun fasilə yoxdur"
+                        } else {
+                            "$longGapCount uzun fasilə, maksimum ${"%.0f".format(Locale.US, maxFrameGapMs)} ms"
+                        }
+                        val audioText = if (audioPeakAmplitude >= 128) {
+                            "audio siqnalı aşkarlandı"
+                        } else {
+                            "audio siqnalı aşkarlanmadı"
+                        }
+                        val dropText = buildList {
+                            if (repeatedOutputFrames > 0L) add("$repeatedOutputFrames təkrarlanan çıxış kadrı")
+                            if (unconsumedSourceFrames > 0L) add("$unconsumedSourceFrames qəbul olunmuş, emal olunmamış ekran kadrı")
+                            if (videoDropped > 0L || audioDropped > 0L) {
+                                add("muxer atdı: video $videoDropped, audio $audioDropped")
+                            }
+                        }.joinToString("; ")
+                        val report = listOfNotNull(
+                            fpsText, sourceText, gapText, audioText,
+                            dropText.takeIf { it.isNotBlank() }
+                        ).joinToString("; ")
+                        sendStatus("stopped", "MP4 hazırdır — $report; Movies/HTML2MP4")
                     } else {
                         sendStatus("error", error ?: "MP4 yaradılmadı")
                     }
@@ -239,7 +264,7 @@ private class ScreenAudioRecorder(
     private val resultData: Intent,
     private val requestedFormat: String,
     private val onStarted: (Int, Int, Int, Int) -> Unit,
-    private val onFinished: (Uri?, String?, Double, Double, Long) -> Unit
+    private val onFinished: (Uri?, String?, Double, Double, Long, Double, Long, Long, Long, Long, Int) -> Unit
 ) {
     private val stopping = AtomicBoolean(false)
     private val finished = AtomicBoolean(false)
@@ -249,6 +274,9 @@ private class ScreenAudioRecorder(
     private val videoLastPtsUs = AtomicLong(-1L)
     private val videoMaxFrameGapUs = AtomicLong(0L)
     private val videoLongGapCount = AtomicLong(0L)
+    private val videoSamplesDropped = AtomicLong(0L)
+    private val audioSamplesDropped = AtomicLong(0L)
+    private val audioPeakAmplitude = AtomicInteger(0)
     private var sessionBaseUs = 0L
     private var captureWidth = 0
     private var captureHeight = 0
@@ -356,20 +384,28 @@ private class ScreenAudioRecorder(
         descriptor = context.contentResolver.openFileDescriptor(outputUri!!, "rw")
             ?: throw IllegalStateException("MP4 faylı açıla bilmədi")
         muxer = MediaMuxer(descriptor!!.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-        coordinator = MuxerCoordinator(muxer!!, sessionBaseUs) { pts ->
-            videoSamplesWritten.incrementAndGet()
-            videoFirstPtsUs.compareAndSet(-1L, pts)
-            val previousPts = videoLastPtsUs.getAndSet(pts)
-            if (previousPts >= 0L && pts > previousPts) {
-                val intervalUs = pts - previousPts
-                if (intervalUs > videoMaxFrameGapUs.get()) {
-                    videoMaxFrameGapUs.set(intervalUs)
+        coordinator = MuxerCoordinator(
+            muxer!!,
+            sessionBaseUs,
+            onVideoSampleWritten = { pts ->
+                videoSamplesWritten.incrementAndGet()
+                videoFirstPtsUs.compareAndSet(-1L, pts)
+                val previousPts = videoLastPtsUs.getAndSet(pts)
+                if (previousPts >= 0L && pts > previousPts) {
+                    val intervalUs = pts - previousPts
+                    if (intervalUs > videoMaxFrameGapUs.get()) {
+                        videoMaxFrameGapUs.set(intervalUs)
+                    }
+                    if (intervalUs > 25_000L) {
+                        videoLongGapCount.incrementAndGet()
+                    }
                 }
-                if (intervalUs > 25_000L) {
-                    videoLongGapCount.incrementAndGet()
-                }
+            },
+            onSampleDropped = { type ->
+                if (type == MuxerCoordinator.VIDEO) videoSamplesDropped.incrementAndGet()
+                else if (type == MuxerCoordinator.AUDIO) audioSamplesDropped.incrementAndGet()
             }
-        }
+        )
     }
 
     private fun createEncoders() {
@@ -421,8 +457,8 @@ private class ScreenAudioRecorder(
                 )
             }
             .sortedWith(
-                compareByDescending<EncoderCandidate> { it.hardware }
-                    .thenByDescending { it.advertisesTarget }
+                compareByDescending<EncoderCandidate> { it.advertisesTarget }
+                    .thenByDescending { it.hardware }
                     .thenByDescending { it.achievableMaxFps }
             )
             .toList()
@@ -458,6 +494,7 @@ private class ScreenAudioRecorder(
         var selectedCodecName = ""
 
         for (candidate in candidates) {
+            ensureNotStopping()
             if (selectedCodec != null) break
             val caps = try {
                 candidate.info.getCapabilitiesForType("video/avc").videoCapabilities
@@ -471,8 +508,10 @@ private class ScreenAudioRecorder(
             }
 
             for (bitrate in bitrates) {
+                ensureNotStopping()
                 if (selectedCodec != null) break
                 for (variant in formatVariants) {
+                    ensureNotStopping()
                     var codec: MediaCodec? = null
                     var surface: Surface? = null
                     try {
@@ -812,6 +851,20 @@ private class ScreenAudioRecorder(
                                 }
                                 // A stop request can interrupt a non-blocking read; send EOS below.
                             } else {
+                                // Track peak PCM16 amplitude to identify an unexpectedly silent capture.
+                                var sampleOffset = 0
+                                var peak = 0
+                                while (sampleOffset + 1 < rawRead) {
+                                    val raw = (pcm[sampleOffset].toInt() and 0xff) or
+                                        (pcm[sampleOffset + 1].toInt() shl 8)
+                                    val amplitude = kotlin.math.abs(raw.toShort().toInt())
+                                    if (amplitude > peak) peak = amplitude
+                                    sampleOffset += 2
+                                }
+                                while (true) {
+                                    val previousPeak = audioPeakAmplitude.get()
+                                    if (peak <= previousPeak || audioPeakAmplitude.compareAndSet(previousPeak, peak)) break
+                                }
                                 // PCM16 stereo frames are four bytes each.
                                 pendingRead = rawRead - (rawRead % (2 * CHANNELS))
                             }
@@ -884,6 +937,7 @@ private class ScreenAudioRecorder(
     }
 
     private fun finishRecording() {
+        val renderStats = projectionRenderer?.snapshot() ?: ProjectionCropRenderer.Stats()
         var failure: String? = workerFailure.get()?.let {
             "Qeyd zamanı encoder xətası: " + (it.localizedMessage ?: it.javaClass.simpleName)
         }
@@ -932,7 +986,12 @@ private class ScreenAudioRecorder(
         val maxFrameGapMs = videoMaxFrameGapUs.get() / 1_000.0
         val longGapCount = videoLongGapCount.get()
         mainHandler.post {
-            onFinished(if (failure == null) uri else null, failure, measuredFps, maxFrameGapMs, longGapCount)
+            onFinished(
+                if (failure == null) uri else null, failure, measuredFps, maxFrameGapMs,
+                longGapCount, renderStats.sourceFps, renderStats.repeatedOutputFrames,
+                renderStats.unconsumedSourceFrames, videoSamplesDropped.get(),
+                audioSamplesDropped.get(), audioPeakAmplitude.get()
+            )
         }
     }
 
@@ -1000,6 +1059,28 @@ private class ProjectionCropRenderer(
     private val glHandler = android.os.Handler(glThread.looper)
     private val released = AtomicBoolean(false)
     private val renderFailed = AtomicBoolean(false)
+    private val sourceFramesReceived = AtomicLong(0L)
+    private val sourceFramesConsumed = AtomicLong(0L)
+    private val repeatedOutputFrames = AtomicLong(0L)
+    private val firstSourceCallbackNs = AtomicLong(0L)
+    private val lastSourceCallbackNs = AtomicLong(0L)
+
+    data class Stats(
+        val sourceFps: Double = 0.0,
+        val repeatedOutputFrames: Long = 0L,
+        val unconsumedSourceFrames: Long = 0L
+    )
+
+    fun snapshot(): Stats {
+        val received = sourceFramesReceived.get()
+        val consumed = sourceFramesConsumed.get()
+        val first = firstSourceCallbackNs.get()
+        val last = lastSourceCallbackNs.get()
+        val fps = if (received > 1L && first > 0L && last > first) {
+            (received - 1L) * 1_000_000_000.0 / (last - first).toDouble()
+        } else 0.0
+        return Stats(fps, repeatedOutputFrames.get(), (received - consumed).coerceAtLeast(0L))
+    }
 
     private var eglDisplay: android.opengl.EGLDisplay = android.opengl.EGL14.EGL_NO_DISPLAY
     private var eglContext: android.opengl.EGLContext = android.opengl.EGL14.EGL_NO_CONTEXT
@@ -1173,6 +1254,10 @@ private class ProjectionCropRenderer(
         texture.setDefaultBufferSize(sourceWidth, sourceHeight)
         texture.setOnFrameAvailableListener({ _ ->
             if (!released.get() && !renderingStopped) {
+                val callbackNs = System.nanoTime()
+                sourceFramesReceived.incrementAndGet()
+                firstSourceCallbackNs.compareAndSet(0L, callbackNs)
+                lastSourceCallbackNs.set(callbackNs)
                 frameAvailable.set(true)
                 if (!frameLoopStarted) {
                     frameLoopStarted = true
@@ -1272,10 +1357,14 @@ private class ProjectionCropRenderer(
         if (released.get() || renderingStopped || renderFailed.get()) return
         try {
             val texture = surfaceTexture ?: return
-            if (frameAvailable.getAndSet(false)) {
+            val hasNewSourceFrame = frameAvailable.getAndSet(false)
+            if (hasNewSourceFrame) {
                 texture.updateTexImage()
                 texture.getTransformMatrix(textureMatrix)
+                sourceFramesConsumed.incrementAndGet()
                 hasRenderedFrame = true
+            } else if (hasRenderedFrame) {
+                repeatedOutputFrames.incrementAndGet()
             }
             if (!hasRenderedFrame) return
 
@@ -1387,7 +1476,8 @@ private class ProjectionCropRenderer(
 private class MuxerCoordinator(
     private val muxer: MediaMuxer,
     @Volatile private var sessionBaseUs: Long,
-    private val onVideoSampleWritten: (Long) -> Unit
+    private val onVideoSampleWritten: (Long) -> Unit,
+    private val onSampleDropped: (Int) -> Unit
 ) {
     private data class Sample(val type: Int, val bytes: ByteArray, val pts: Long, val flags: Int)
     private var videoTrack = -1
@@ -1397,7 +1487,7 @@ private class MuxerCoordinator(
     private val waiting = ArrayList<Sample>()
     private var waitingBytes = 0L
     private val lastPtsByTrack = HashMap<Int, Long>()
-    private val maxWaitingBytes = 24L * 1024L * 1024L
+    private val maxWaitingBytes = 16L * 1024L * 1024L
 
     @Synchronized fun setSessionBaseUs(value: Long) {
         sessionBaseUs = value
@@ -1421,7 +1511,7 @@ private class MuxerCoordinator(
         val relativePts = (info.presentationTimeUs - sessionBaseUs).coerceAtLeast(0L)
         if (!started) {
             if (waitingBytes + info.size > maxWaitingBytes) {
-                throw IllegalStateException("Encoder formatı gecikir: gözləmə buferi 24 MB limitini keçdi")
+                throw IllegalStateException("Encoder formatı gecikir: gözləmə buferi 16 MB limitini keçdi")
             }
             val copy = source.duplicate()
             copy.position(info.offset)
@@ -1439,7 +1529,10 @@ private class MuxerCoordinator(
         val track = if (sample.type == VIDEO) videoTrack else audioTrack
         if (track < 0) return
         val previous = lastPtsByTrack[sample.type]
-        if (previous != null && sample.pts <= previous) return
+        if (previous != null && sample.pts <= previous) {
+            onSampleDropped(sample.type)
+            return
+        }
         val info = MediaCodec.BufferInfo().apply {
             set(0, sample.bytes.size, sample.pts, sample.flags)
         }
@@ -1452,7 +1545,10 @@ private class MuxerCoordinator(
         val track = if (type == VIDEO) videoTrack else audioTrack
         if (track < 0) return
         val previous = lastPtsByTrack[type]
-        if (previous != null && pts <= previous) return
+        if (previous != null && pts <= previous) {
+            onSampleDropped(type)
+            return
+        }
         val buffer = source.duplicate()
         buffer.position(sourceInfo.offset)
         buffer.limit(sourceInfo.offset + sourceInfo.size)

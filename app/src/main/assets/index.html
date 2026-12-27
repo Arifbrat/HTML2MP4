@@ -1127,8 +1127,6 @@
       (() => {
         'use strict';
 
-        const USER_COVER_DATA_URL = "";
-
         const $ = id => document.getElementById(id);
         const root = document.documentElement;
         const body = document.body;
@@ -1214,6 +1212,7 @@
         let audioUrls = [];
         let coverObjectUrl = null;
         let bgObjectUrl = null;
+        let bgLoadToken = 0;
         let customCoverPinned = false;
         let defaultCoverDataUrl = '';
         let loadToken = 0;
@@ -1283,7 +1282,7 @@
         let isPlayingState = false;
         let playingSmooth = 0;
 
-        let marqueeTimers = [];
+        let marqueeTimer = 0;
         let lastMarqueeKey = '';
 
         let pointerTargetX = window.innerWidth * 0.64;
@@ -1637,8 +1636,8 @@
 
         /* ============ MARQUEE & SYNCED METADATA (Both Modes) ============ */
         function stopMarquee() {
-          marqueeTimers.forEach(clearTimeout);
-          marqueeTimers = [];
+          if (marqueeTimer) clearTimeout(marqueeTimer);
+          marqueeTimer = 0;
           [
             [titleWrap, titleTrack, titleClone],
             [lrcTitleWrap, lrcTitleTrack, lrcTitleClone]
@@ -1702,15 +1701,17 @@
             wrap.classList.remove('is-scrolling');
             track.style.transition = 'none';
             track.style.transform = 'translateX(0)';
-            const t1 = setTimeout(() => {
+            marqueeTimer = setTimeout(() => {
               track.style.transition = `transform ${dur.toFixed(3)}s linear`;
               track.style.transform = `translateX(-${dist.toFixed(2)}px)`;
-              const tFade = setTimeout(() => wrap.classList.add('is-scrolling'), 120);
-              const tEnd = setTimeout(() => wrap.classList.remove('is-scrolling'), dur * 1000);
-              const t2 = setTimeout(cycle, dur * 1000 + 3000);
-              marqueeTimers.push(tFade, tEnd, t2);
+              marqueeTimer = setTimeout(() => {
+                wrap.classList.add('is-scrolling');
+                marqueeTimer = setTimeout(() => {
+                  wrap.classList.remove('is-scrolling');
+                  marqueeTimer = setTimeout(cycle, Math.max(0, dur * 1000 + 2880));
+                }, Math.max(0, dur * 1000 - 120));
+              }, 120);
             }, 3000);
-            marqueeTimers.push(t1);
           };
           cycle();
         }
@@ -1808,15 +1809,8 @@
           spaced('ECHOES', size * 0.870, 14);
           ctx.restore();
 
-          const img = ctx.getImageData(0, 0, size, size);
-          const d = img.data;
-          for (let i = 0; i < d.length; i += 4) {
-            const n = (rnd() - 0.5) * 10;
-            d[i] = clamp(d[i] + n, 0, 255);
-            d[i + 1] = clamp(d[i + 1] + n, 0, 255);
-            d[i + 2] = clamp(d[i + 2] + n, 0, 255);
-          }
-          ctx.putImageData(img, 0, 0);
+          // The WebGL shader already adds animated grain at render time.
+          // Avoid a full 1024x1024 CPU pixel loop during application startup.
           return c;
         }
 
@@ -2367,13 +2361,16 @@
           audioGraphAttempted = true;
           const AC = window.AudioContext || window.webkitAudioContext;
           if (!AC) return false;
+
+          let sourceCreated = false;
           try {
             audioContext = new AC();
-            sourceNode = audioContext.createMediaElementSource(audio);
             analyser = audioContext.createAnalyser();
             analyser.fftSize = 256;
             analyser.smoothingTimeConstant = 0.45;
             gainNode = audioContext.createGain();
+            sourceNode = audioContext.createMediaElementSource(audio);
+            sourceCreated = true;
             sourceNode.connect(analyser);
             analyser.connect(gainNode);
             gainNode.connect(audioContext.destination);
@@ -2383,6 +2380,16 @@
           } catch (_) {
             analyser = null;
             gainNode = null;
+            freq = null;
+            if (sourceCreated && sourceNode && audioContext && audioContext.state !== 'closed') {
+              try {
+                sourceNode.disconnect();
+                sourceNode.connect(audioContext.destination);
+                audio.volume = currentVol;
+                audio.muted = isMuted || currentVol <= 0;
+                return false;
+              } catch (_) {}
+            }
             try { if (audioContext && audioContext.state !== 'closed') audioContext.close(); } catch (_) {}
             audioContext = null;
             return false;
@@ -2545,6 +2552,45 @@
 
         function setBgFile(file) {
           if (!file) return;
+          const token = ++bgLoadToken;
+          const isVideoFile = file.type.startsWith('video/') || /\.(mp4|webm)$/i.test(file.name);
+          const maxBytes = isVideoFile ? MAX_BG_VIDEO_BYTES : MAX_BG_IMAGE_BYTES;
+          if (file.size > maxBytes) throw new Error(isVideoFile ? 'Arxa fon videosu maksimum 150 MB ola bilər.' : 'Arxa fon şəkli maksimum 30 MB ola bilər.');
+          const allowedImageType = ['image/jpeg', 'image/png', 'image/webp'].includes(file.type);
+          const allowedImageExtension = /\.(jpe?g|png|webp)$/i.test(file.name);
+          if (!isVideoFile && !allowedImageType && !allowedImageExtension) {
+            throw new Error('Arxa fon üçün JPG, PNG, WebP, MP4 və ya WebM seç.');
+          }
+          if (bgObjectUrl) { URL.revokeObjectURL(bgObjectUrl); bgObjectUrl = null; }
+          bgVideo.pause();
+          bgVideo.removeAttribute('src');
+          bgVideo.load();
+          bgIsVideo = false;
+          hasCustomBg = false;
+          bgReady = false;
+          lastBgVidUpload = 0;
+          bgVideoTextureReady = false;
+          lastBgVideoTime = -1;
+          root.classList.remove('has-bg-video');
+
+          const objectUrl = URL.createObjectURL(file);
+          bgObjectUrl = objectUrl;
+          if (isVideoFile) {
+            bgIsVideo = true;
+            hasCustomBg = true;
+            root.classList.add('has-bg-video');
+            bgVideo.src = objectUrl;
+            bgVideo.load();
+          } else {
+            const img = new Image();
+            img.onload = () => {
+              if (token !== bgLoadToken || objectUrl !== bgObjectUrl) return;
+              if (!uploadBgImageToGL(img)) {
+                setLrcHint('Arxa fon şəkli WebGL-ə yüklənmədi.', true);
+                return;
+              }
+              root.style.setProperty('--cover', `url("${objectUrl.replace(/["\\]/g, '\\        function setBgFile(file) {
+          if (!file) return;
           const isVideoFile = file.type.startsWith('video/') || /\.(mp4|webm)$/i.test(file.name);
           const maxBytes = isVideoFile ? MAX_BG_VIDEO_BYTES : MAX_BG_IMAGE_BYTES;
           if (file.size > maxBytes) throw new Error(isVideoFile ? 'Arxa fon videosu maksimum 150 MB ola bilər.' : 'Arxa fon şəkli maksimum 30 MB ola bilər.');
@@ -2576,6 +2622,16 @@
               root.style.setProperty('--cover', `url("${bgObjectUrl.replace(/["\\]/g, '\\$&')}")`);
             };
             img.src = bgObjectUrl;
+          }
+        }')}")`);
+            };
+            img.onerror = () => {
+              if (token !== bgLoadToken || objectUrl !== bgObjectUrl) return;
+              bgReady = false;
+              hasCustomBg = false;
+              setLrcHint('Arxa fon şəkli açıla bilmədi.', true);
+            };
+            img.src = objectUrl;
           }
         }
 
@@ -3201,16 +3257,10 @@
         syncRects();
         startMarquee(true);
 
-        if (USER_COVER_DATA_URL && USER_COVER_DATA_URL.trim().length > 0) {
-          defaultCoverDataUrl = USER_COVER_DATA_URL.trim();
-          applyCoverSrc(defaultCoverDataUrl, 'Midnight Echoes albom şəkli');
-          if (cover.complete && cover.naturalWidth) onCoverReady(cover);
-        } else {
-          const defCanvas = createDefaultCoverCanvas();
-          defaultCoverDataUrl = defCanvas.toDataURL('image/jpeg', 0.90);
-          if (webglReady) uploadCoverToGL(defCanvas);
-          applyCoverSrc(defaultCoverDataUrl, 'Midnight Echoes albom şəkli');
-        }
+        const defCanvas = createDefaultCoverCanvas();
+        defaultCoverDataUrl = defCanvas.toDataURL('image/jpeg', 0.90);
+        if (webglReady) uploadCoverToGL(defCanvas);
+        applyCoverSrc(defaultCoverDataUrl, 'Midnight Echoes albom şəkli');
 
         setFormatMode(formatMode);
         if (setupModal.classList.contains('hidden')) startLoop();
