@@ -96,7 +96,7 @@ class MainActivity : Activity() {
         buildInterface()
         cleanupInterruptedFiles()
         ContextCompat.registerReceiver(this, statusReceiver, IntentFilter(RecordingService.ACTION_STATUS), ContextCompat.RECEIVER_NOT_EXPORTED)
-        setAudioCapturePolicy(false)
+        setAudioCapturePolicy(RecordingService.isRecording || RecordingService.isPreparing)
         setStatus("HTML faylını seç. Qeyd əmrlərini HTML özü göndərəcək.")
     }
 
@@ -715,7 +715,7 @@ class MainActivity : Activity() {
               }
               b.textContent=(screen.orientation&&screen.orientation.type&&screen.orientation.type.indexOf('landscape')>=0)?'↻ Şaquli':'↻ Yatay';
               refresh();
-              new MutationObserver(refresh).observe(document.documentElement,{subtree:true,childList:true,characterData:true});
+              new MutationObserver(refresh).observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['class','style','hidden']});
               window.addEventListener('resize',refresh);
             })();
         """.trimIndent()
@@ -754,7 +754,7 @@ class MainActivity : Activity() {
         fileChooserCallback?.onReceiveValue(null)
         fileChooserCallback = null
         htmlLoader.shutdownNow()
-        if (!RecordingService.isRecording) {
+        if (!RecordingService.isRecording && !RecordingService.isPreparing) {
             try { setAudioCapturePolicy(false) } catch (_: Exception) {}
         }
         if (::webView.isInitialized) {
