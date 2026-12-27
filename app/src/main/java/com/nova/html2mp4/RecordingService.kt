@@ -238,9 +238,31 @@ private class ScreenAudioRecorder(
         @Suppress("DEPRECATION")
         (context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(dm)
         captureDensityDpi = dm.densityDpi
-        videoCodec = MediaCodec.createEncoderByType("video/avc")
-        val caps = videoCodec!!.codecInfo.getCapabilitiesForType("video/avc").videoCapabilities
-        val (width, height) = videoSize(dm, caps)
+        val (width, height) = videoSize(dm)
+        val codecInfo = android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS)
+            .codecInfos
+            .asSequence()
+            .filter { it.isEncoder && it.supportedTypes.any { type -> type.equals("video/avc", ignoreCase = true) } }
+            .mapNotNull { info ->
+                try {
+                    val caps = info.getCapabilitiesForType("video/avc").videoCapabilities
+                    if (caps.areSizeAndRateSupported(width, height, VIDEO_FRAME_RATE.toDouble()) &&
+                        caps.bitrateRange.contains(VIDEO_BIT_RATE)) info else null
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            .sortedByDescending { info ->
+                if (android.os.Build.VERSION.SDK_INT >= 29 && info.isHardwareAccelerated) 1 else 0
+            }
+            .firstOrNull()
+            ?: throw IllegalStateException(
+                "Telefonun H.264 encoder-ləri arasında ${width}x${height} ölçüdə 60 FPS və 12 Mbps dəstəkləyən uyğun encoder tapılmadı."
+            )
+
+        // createEncoderByType() ilk tapdığı codec-i seçə bilər; həmin codec uyğun
+        // olmadıqda cihazın digər uyğun H.264 encoder-ləri yoxlanılmamış qalır.
+        videoCodec = MediaCodec.createByCodecName(codecInfo.name)
         captureWidth = width
         captureHeight = height
         val vf = MediaFormat.createVideoFormat("video/avc", width, height).apply {
@@ -264,23 +286,10 @@ private class ScreenAudioRecorder(
         audioCodec!!.start()
     }
 
-    private fun videoSize(
-        dm: DisplayMetrics,
-        caps: android.media.MediaCodecInfo.VideoCapabilities
-    ): Pair<Int, Int> {
+    private fun videoSize(dm: DisplayMetrics): Pair<Int, Int> {
         // Full HD canvas follows the device orientation at recording start.
         val landscape = dm.widthPixels > dm.heightPixels
-        val width = if (landscape) VIDEO_HEIGHT else VIDEO_WIDTH
-        val height = if (landscape) VIDEO_WIDTH else VIDEO_HEIGHT
-        if (!caps.areSizeAndRateSupported(width, height, VIDEO_FRAME_RATE.toDouble())) {
-            throw IllegalStateException(
-                "Bu cihaz seçilmiş ekran istiqamətində 1080p 60 FPS H.264 yazısını dəstəkləmir. Qeyd başladılmadı."
-            )
-        }
-        if (!caps.bitrateRange.contains(VIDEO_BIT_RATE)) {
-            throw IllegalStateException("H.264 encoder 12 Mbps bitrate-i dəstəkləmir")
-        }
-        return width to height
+        return if (landscape) VIDEO_HEIGHT to VIDEO_WIDTH else VIDEO_WIDTH to VIDEO_HEIGHT
     }
 
     private fun createAudioCapture() {
