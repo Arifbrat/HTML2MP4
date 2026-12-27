@@ -223,6 +223,10 @@ def main() -> int:
         print("ERROR: both stopped and error reports must be deferred while Activity is backgrounded", file=sys.stderr)
         return 1
 
+    if "        showUnseenRecordingReport()\\n    }\\n\\n    override fun onPause()" not in activity:
+        print("ERROR: missed reports must be checked on every Activity resume", file=sys.stderr)
+        return 1
+
     if 'setOf("*")' in activity or 'setOf("https://" + host)' not in activity:
         print("ERROR: native WebMessageListener must be scoped to the imported HTML origin", file=sys.stderr)
         return 1

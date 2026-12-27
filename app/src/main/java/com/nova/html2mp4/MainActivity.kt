@@ -110,13 +110,10 @@ class MainActivity : Activity() {
                     "stopped" -> {
                         pendingStart = false
                         serviceStartDispatched = false
-                        if (!htmlLoaded) {
-                            if (activityResumed) {
+                        if (activityResumed) {
+                            if (!htmlLoaded) {
                                 Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
-                                getSharedPreferences("html2mp4_status", Context.MODE_PRIVATE)
-                                    .edit().putBoolean("report_pending", false).apply()
                             }
-                        } else {
                             getSharedPreferences("html2mp4_status", Context.MODE_PRIVATE)
                                 .edit().putBoolean("report_pending", false).apply()
                         }
@@ -127,13 +124,10 @@ class MainActivity : Activity() {
                     "error" -> {
                         pendingStart = false
                         serviceStartDispatched = false
-                        if (!htmlLoaded) {
-                            if (activityResumed) {
+                        if (activityResumed) {
+                            if (!htmlLoaded) {
                                 Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
-                                getSharedPreferences("html2mp4_status", Context.MODE_PRIVATE)
-                                    .edit().putBoolean("report_pending", false).apply()
                             }
-                        } else {
                             getSharedPreferences("html2mp4_status", Context.MODE_PRIVATE)
                                 .edit().putBoolean("report_pending", false).apply()
                         }
@@ -1151,8 +1145,8 @@ class MainActivity : Activity() {
             selectButton.visibility = View.VISIBLE
             setPickerSystemBars()
             syncPickerRecordingState()
-            showUnseenRecordingReport()
         }
+        showUnseenRecordingReport()
     }
 
     override fun onPause() {
