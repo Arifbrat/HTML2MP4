@@ -6,10 +6,10 @@ Android app that records a self-contained HTML page as an H.264/AAC MP4. It incl
 
 - Portrait export: **1080 × 1920**, H.264, **60 FPS target**, AAC-LC audio at 48 kHz stereo.
 - Landscape export: **1920 × 1080**, H.264, 60 FPS target, AAC-LC audio at 48 kHz stereo.
-- The video encoder is selected by trying the device's H.264 encoders at the requested 60 FPS profile. The default video bitrate is 12 Mbps; when the encoder rejects that bitrate, the app retries lower bitrates (10, 8, 6, then 4 Mbps) without silently changing the 60 FPS target.
-- The app measures the average FPS of the written video samples and reports it after saving. A successful 60 FPS encoder configuration is not a guarantee that a thermally throttled or heavily loaded phone will sustain 60 unique frames every second; check the measured result shown after each recording.
+- The video encoder is selected by trying the device's H.264 encoders at the requested 60 FPS profile. It first attempts H.264 High Profile / Level 4.2 with VBR, then retries compatible default-profile configurations. The default video bitrate is 12 Mbps; when the encoder rejects that bitrate, the app retries lower bitrates (10, 8, 6, then 4 Mbps) without silently changing the 60 FPS target.
+- The app measures the average FPS and long frame intervals of the written video samples, then reports the result after saving. A successful 60 FPS encoder configuration is not a guarantee that a thermally throttled or heavily loaded phone will sustain 60 frames every second; check both the average FPS and frame-gap report after each recording.
 - If no encoder accepts 1080p60, the app reports a clear error rather than quietly exporting a 50/30 FPS video as though it were 60 FPS.
-- The 9:16 / 16:9 selector controls the actual MP4 canvas, not only the HTML CSS layout.
+- The 9:16 / 16:9 selector controls the actual MP4 canvas and synchronizes the phone orientation with the selected layout. Orientation is locked while recording to prevent a mid-video rotation from breaking the TikTok frame.
 
 ## JavaScript controls
 
@@ -49,7 +49,7 @@ For custom HTML, call `AndroidRecorder.startRecording()` only after the page has
 - Encoder failures are reported as recording errors; an incomplete MP4 is not reported as successful.
 - Videos are written to `Movies/HTML2MP4` using MediaStore pending-file semantics and become visible in the gallery only after successful muxer finalization.
 - Startup cleanup removes only stale, unpublished HTML2MP4 MediaStore rows older than 24 hours. It does not delete app-private files or caches.
-- The HTML player limits large media/LRC imports, pauses its render loop while the setup screen or app is hidden, and updates the background-video WebGL texture without regenerating mipmaps on every frame.
+- The HTML player hides the setup dialog before capture begins, limits large media/LRC imports, pauses while hidden, caps its WebGL render loop at 60 updates per second, and refreshes background-video textures up to 1280 pixels without regenerating mipmaps on every frame.
 
 ## Build and releases
 

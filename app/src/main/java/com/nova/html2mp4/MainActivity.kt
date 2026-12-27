@@ -57,6 +57,7 @@ class MainActivity : Activity() {
     private var htmlLoaded = false
     private val htmlLoader = Executors.newSingleThreadExecutor()
     private var pendingStart = false
+    private var preRecordingOrientation: Int? = null
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     private val projectionManager by lazy { getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager }
 
@@ -76,7 +77,10 @@ class MainActivity : Activity() {
                 setStatus(message)
                 // Keep the user's selected orientation; starting capture must never rotate the Activity.
                 dispatchRecorderEvent(state, message)
-                if (state == "stopped" || state == "error") setAudioCapturePolicy(false)
+                if (state == "stopped" || state == "error") {
+                    setAudioCapturePolicy(false)
+                    restoreOrientationAfterRecording()
+                }
                 if (state == "recording" || state == "error") {
                     resumeHtmlPlaybackAfterReady()
                 } else if (state == "stopped") {
@@ -575,7 +579,8 @@ class MainActivity : Activity() {
     }
 
     private fun onHtmlStartRequested() {
-        if (pendingStart || RecordingService.isRecording) return
+        if (pendingStart || RecordingService.isRecording || RecordingService.isPreparing) return
+        applyOutputOrientation()
         pendingStart = true
         setAudioCapturePolicy(true)
         pauseHtmlUntilRecorderReady()
@@ -609,6 +614,7 @@ class MainActivity : Activity() {
             putExtra(RecordingService.EXTRA_RESULT_DATA, data)
             putExtra(RecordingService.EXTRA_FORMAT, outputFormat)
         }
+        lockOrientationForRecording()
         try {
             // Preserve the current orientation selected in the HTML screen.
             ContextCompat.startForegroundService(this, serviceIntent)
@@ -617,6 +623,7 @@ class MainActivity : Activity() {
             setStatus("Qeyd başladılır…")
         } catch (error: Exception) {
             pendingStart = false
+            restoreOrientationAfterRecording()
             toolbarScroll.visibility = if (htmlLoaded) View.GONE else View.VISIBLE
             setStatus("Qeyd başlatmaq olmadı: " + error.message)
             setAudioCapturePolicy(false)
@@ -661,23 +668,67 @@ class MainActivity : Activity() {
         @JavascriptInterface fun stopRecording() { runOnUiThread { onHtmlStopRequested() } }
         @JavascriptInterface fun isRecording(): Boolean = RecordingService.isRecording
         @JavascriptInterface fun setOutputFormat(format: String) {
-            runOnUiThread { outputFormat = if (format == "169") "169" else "916" }
+            runOnUiThread {
+                if (pendingStart || RecordingService.isPreparing || RecordingService.isRecording) {
+                    return@runOnUiThread
+                }
+                outputFormat = if (format == "169") "169" else "916"
+                applyOutputOrientation()
+            }
         }
         @JavascriptInterface fun toggleOrientation() {
             runOnUiThread {
-                if (!RecordingService.isRecording) toggleOrientationFromHtml()
+                if (!pendingStart && !RecordingService.isRecording && !RecordingService.isPreparing) {
+                    toggleOrientationFromHtml()
+                }
             }
         }
     }
 
+    private fun applyOutputOrientation() {
+        val target = if (outputFormat == "169") {
+            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+        if (requestedOrientation != target) requestedOrientation = target
+    }
+
+    private fun lockOrientationForRecording() {
+        if (preRecordingOrientation == null) {
+            preRecordingOrientation = requestedOrientation
+        }
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LOCKED
+    }
+
+    private fun restoreOrientationAfterRecording() {
+        val previous = preRecordingOrientation ?: return
+        preRecordingOrientation = null
+        if (requestedOrientation != previous) requestedOrientation = previous
+    }
+
+    private fun dispatchOutputFormatToHtml(format: String) {
+        if (!::webView.isInitialized) return
+        val detail = JSONObject().put("format", format).toString()
+        webView.evaluateJavascript(
+            "window.dispatchEvent(new CustomEvent('androidrecorderformatchange',{detail:$detail}));",
+            null
+        )
+    }
+
     private fun toggleOrientationFromHtml() {
+        if (pendingStart || RecordingService.isPreparing || RecordingService.isRecording) return
         val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        outputFormat = if (isLandscape) "916" else "169"
         requestedOrientation = if (isLandscape) {
             ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         } else {
             ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         }
-        webView.postDelayed({ updateHtmlOrientationButton() }, 150)
+        webView.postDelayed({
+            updateHtmlOrientationButton()
+            dispatchOutputFormatToHtml(outputFormat)
+        }, 180)
     }
 
     private fun updateHtmlOrientationButton() {

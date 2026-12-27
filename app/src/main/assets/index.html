@@ -1195,6 +1195,8 @@
         const fsToggleLabel = $('fsToggleLabel');
 
         const reducedMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+        const TARGET_RENDER_INTERVAL_MS = 1000 / 60;
+        const MAX_BG_VIDEO_TEXTURE_EDGE = 1280;
         const MAX_DPR = 1.5;
         const MAX_AUDIO_BYTES = 250 * 1024 * 1024;
         const MAX_COVER_BYTES = 20 * 1024 * 1024;
@@ -1230,6 +1232,7 @@
         let bgVideoCanvas = document.createElement('canvas');
         let bgVideoCtx = bgVideoCanvas.getContext('2d');
         let lastBgVidUpload = 0;
+        let lastBgVideoTime = -1;
         let introSyncUntil = 0;
         let adaptiveAccent = null;
         let lastArtTap = 0;
@@ -1308,6 +1311,8 @@
         };
         const startClock = performance.now();
         let lastFrameClock = startClock;
+        let lastRafClock = startClock;
+        let frameAccumulator = 0;
         let rafId = 0;
 
         audio.volume = 0.72;
@@ -2155,13 +2160,20 @@
 
         function updateBgVideoTexture(now) {
           if (!gl || !bgTex || !bgIsVideo || bgVideo.readyState < 2) return;
-          if (now - lastBgVidUpload < (1000 / 60)) return;
+          if (now - lastBgVidUpload < TARGET_RENDER_INTERVAL_MS) return;
+          const mediaTime = Number(bgVideo.currentTime) || 0;
+          if (bgVideoTextureReady && Math.abs(mediaTime - lastBgVideoTime) < 0.0005) return;
           lastBgVidUpload = now;
+          lastBgVideoTime = mediaTime;
           try {
             const vw = bgVideo.videoWidth || 0;
             const vh = bgVideo.videoHeight || 0;
             if (!vw || !vh) return;
-            const ratio = Math.min(1, 512 / Math.max(vw, vh));
+            const textureLimit = Math.min(
+              MAX_BG_VIDEO_TEXTURE_EDGE,
+              Math.max(1024, Math.max(glassCanvas.width, glassCanvas.height))
+            );
+            const ratio = Math.min(1, textureLimit / Math.max(vw, vh));
             const tw = Math.max(1, Math.round(vw * ratio));
             const th = Math.max(1, Math.round(vh * ratio));
             const resized = bgVideoCanvas.width !== tw || bgVideoCanvas.height !== th;
@@ -2420,6 +2432,11 @@
         function renderFrame(now) {
           if (!loopRunning || document.visibilityState === 'hidden') { rafId = 0; return; }
           rafId = requestAnimationFrame(renderFrame);
+          const rafDelta = clamp(now - lastRafClock, 0, 50);
+          lastRafClock = now;
+          frameAccumulator += rafDelta;
+          if (frameAccumulator < TARGET_RENDER_INTERVAL_MS - 0.5) return;
+          frameAccumulator %= TARGET_RENDER_INTERVAL_MS;
           const dt = clamp((now - lastFrameClock) * 0.001, 0.001, 0.05);
           lastFrameClock = now;
           const elapsed = (now - startClock) * 0.001;
@@ -2485,6 +2502,8 @@
           if (loopRunning || document.visibilityState === 'hidden') return;
           loopRunning = true;
           lastFrameClock = performance.now();
+          lastRafClock = lastFrameClock;
+          frameAccumulator = 0;
           rafId = requestAnimationFrame(renderFrame);
         }
 
@@ -2531,6 +2550,7 @@
           bgReady = false;
           lastBgVidUpload = 0;
           bgVideoTextureReady = false;
+          lastBgVideoTime = -1;
           root.classList.remove('has-bg-video');
 
           const isVid = isVideoFile;
@@ -2734,6 +2754,30 @@
           if (bgIsVideo) bgVideo.pause();
         }
 
+        function preparePresentationForCapture() {
+          setTrackTitle(titleInput.value || 'Midnight Echoes', true);
+          setTrackArtist(artistInput.value || 'Luna Ray', true);
+          applyLrcModeState();
+          try {
+            audio.pause();
+            audio.currentTime = 0;
+          } catch (_) {}
+          setPlaying(false);
+          if (hasLrcMode) {
+            activeLrcIdx = -1;
+            lrcPreviewClock = 0;
+          }
+          // Hide setup before MediaProjection begins, so its first video frames
+          // contain only the player canvas rather than the settings dialog.
+          closeSetupOnly();
+          if (bgIsVideo && bgVideo.src) {
+            bgVideo.pause();
+            try { bgVideo.currentTime = 0; } catch (_) {}
+            lastBgVidUpload = 0;
+            lastBgVideoTime = -1;
+          }
+        }
+
         function beginPresentation() {
           if (nativeStartPending || nativeRecordingActive) return;
           if (window.AndroidRecorder && typeof window.AndroidRecorder.startRecording === 'function') {
@@ -2742,15 +2786,24 @@
               if (typeof window.AndroidRecorder.setOutputFormat === 'function') {
                 window.AndroidRecorder.setOutputFormat(formatMode);
               }
+              preparePresentationForCapture();
               window.AndroidRecorder.startRecording();
             } catch (error) {
               nativeStartPending = false;
               setLrcHint('Çəkilişi başlatmaq olmadı: ' + (error && error.message ? error.message : 'xəta'), true);
+              openSetup();
             }
             return;
           }
           startPresentationPlayback();
         }
+
+        window.addEventListener('androidrecorderformatchange', event => {
+          const format = event && event.detail ? event.detail.format : null;
+          if ((format === '916' || format === '169') && format !== formatMode) {
+            setFormatMode(format);
+          }
+        });
 
         window.addEventListener('androidrecorderstatus', event => {
           const detail = event && event.detail ? event.detail : {};

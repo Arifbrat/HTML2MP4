@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Static validation for the bundled HTML2MP4 player."""
+"""Static validation for the bundled HTML2MP4 player and native TikTok export profile."""
 from __future__ import annotations
 
 from collections import Counter
@@ -13,6 +13,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 HTML = ROOT / "app" / "src" / "main" / "assets" / "index.html"
+SERVICE = ROOT / "app" / "src" / "main" / "java" / "com" / "nova" / "html2mp4" / "RecordingService.kt"
+ACTIVITY = ROOT / "app" / "src" / "main" / "java" / "com" / "nova" / "html2mp4" / "MainActivity.kt"
 
 
 class IdCollector(HTMLParser):
@@ -29,12 +31,27 @@ class IdCollector(HTMLParser):
             self.file_inputs.append(values)
 
 
+def require_tokens(path: Path, source: str, tokens: tuple[str, ...], label: str) -> None:
+    missing = [token for token in tokens if token not in source]
+    if missing:
+        print(
+            f"ERROR: {label} is missing required implementation markers: "
+            + ", ".join(missing),
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
+
+
 def main() -> int:
-    if not HTML.is_file():
-        print(f"ERROR: bundled HTML missing: {HTML}", file=sys.stderr)
-        return 1
+    for path in (HTML, SERVICE, ACTIVITY):
+        if not path.is_file():
+            print(f"ERROR: required source file missing: {path}", file=sys.stderr)
+            return 1
 
     source = HTML.read_text(encoding="utf-8")
+    service = SERVICE.read_text(encoding="utf-8")
+    activity = ACTIVITY.read_text(encoding="utf-8")
+
     parser = IdCollector()
     parser.feed(source)
     parser.close()
@@ -53,15 +70,54 @@ def main() -> int:
         print("ERROR: required player elements missing: " + ", ".join(missing), file=sys.stderr)
         return 1
 
-    required_bridges = (
-        "AndroidRecorder.startRecording()",
-        "AndroidRecorder.setOutputFormat(formatMode)",
-        "window.addEventListener('androidrecorderstatus'",
+    require_tokens(
+        HTML,
+        source,
+        (
+            "AndroidRecorder.startRecording()",
+            "AndroidRecorder.setOutputFormat(formatMode)",
+            "window.addEventListener('androidrecorderstatus'",
+            "androidrecorderformatchange",
+            "function preparePresentationForCapture()",
+            "const TARGET_RENDER_INTERVAL_MS = 1000 / 60;",
+            "const MAX_BG_VIDEO_TEXTURE_EDGE = 1280;",
+        ),
+        "bundled HTML player",
     )
-    for token in required_bridges:
-        if token not in source:
-            print(f"ERROR: native recording integration missing: {token}", file=sys.stderr)
-            return 1
+    require_tokens(
+        SERVICE,
+        service,
+        (
+            'MediaFormat.createVideoFormat("video/avc", width, height)',
+            "TARGET_FPS = 60",
+            "TARGET_VIDEO_BIT_RATE = 12_000_000",
+            "VIDEO_WIDTH = 1080",
+            "VIDEO_HEIGHT = 1920",
+            "KEY_FRAME_RATE, TARGET_FPS",
+            "KEY_REPEAT_PREVIOUS_FRAME_AFTER",
+            "AVCProfileHigh",
+            "AVCLevel42",
+            "audio/mp4a-latm",
+            "SAMPLE_RATE = 48_000",
+            "AUDIO_BIT_RATE = 192_000",
+            "addMatchingUid(context.applicationInfo.uid)",
+            "videoMaxFrameGapUs",
+        ),
+        "native recording service",
+    )
+    require_tokens(
+        ACTIVITY,
+        activity,
+        (
+            "AndroidRecorderBridge",
+            "SCREEN_ORIENTATION_LOCKED",
+            "restoreOrientationAfterRecording",
+            "applyOutputOrientation",
+            "UUID.randomUUID()",
+            "total > MAX_HTML_BYTES",
+        ),
+        "Android activity",
+    )
 
     scripts = re.findall(r"<script\b[^>]*>([\s\S]*?)</script\s*>", source, re.IGNORECASE)
     if not scripts:
@@ -79,7 +135,8 @@ def main() -> int:
 
     print(
         f"OK: HTML parsed; {len(parser.ids)} unique ids; "
-        f"{len(parser.file_inputs)} file inputs; {len(scripts)} JavaScript block(s) syntax-valid."
+        f"{len(parser.file_inputs)} file inputs; {len(scripts)} JavaScript block(s) syntax-valid; "
+        "native 1080p60 H.264/AAC profile markers verified."
     )
     return 0
 

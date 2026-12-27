@@ -109,18 +109,23 @@ class RecordingService : Service() {
                     (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
                         .notify(NOTIFICATION_ID, buildNotification(status))
                 },
-                onFinished = { uri, error, measuredFps ->
+                onFinished = { uri, error, measuredFps, maxFrameGapMs, longGapCount ->
                     isRecording = false
                     isPreparing = false
                     recorder = null
                     setPlaybackCapturePolicy(false)
                     if (error == null && uri != null) {
                         val fpsText = if (measuredFps >= 59.5) {
-                            "60 FPS"
+                            "orta ${"%.2f".format(Locale.US, measuredFps)} FPS"
                         } else {
-                            "Faktiki ${"%.1f".format(Locale.US, measuredFps)} FPS (60 FPS hədəfi)"
+                            "orta ${"%.2f".format(Locale.US, measuredFps)} FPS (60 FPS hədəfi)"
                         }
-                        sendStatus("stopped", "MP4 hazırdır — $fpsText: Movies/HTML2MP4")
+                        val frameText = if (longGapCount == 0L && maxFrameGapMs <= 25.0) {
+                            "kadr axını sabit"
+                        } else {
+                            "$longGapCount uzun kadr fasiləsi, maksimum ${"%.0f".format(Locale.US, maxFrameGapMs)} ms"
+                        }
+                        sendStatus("stopped", "MP4 hazırdır — $fpsText; $frameText: Movies/HTML2MP4")
                     } else {
                         sendStatus("error", error ?: "MP4 yaradılmadı")
                     }
@@ -234,7 +239,7 @@ private class ScreenAudioRecorder(
     private val resultData: Intent,
     private val requestedFormat: String,
     private val onStarted: (Int, Int, Int, Int) -> Unit,
-    private val onFinished: (Uri?, String?, Double) -> Unit
+    private val onFinished: (Uri?, String?, Double, Double, Long) -> Unit
 ) {
     private val stopping = AtomicBoolean(false)
     private val finished = AtomicBoolean(false)
@@ -242,6 +247,8 @@ private class ScreenAudioRecorder(
     private val videoSamplesWritten = AtomicLong(0L)
     private val videoFirstPtsUs = AtomicLong(-1L)
     private val videoLastPtsUs = AtomicLong(-1L)
+    private val videoMaxFrameGapUs = AtomicLong(0L)
+    private val videoLongGapCount = AtomicLong(0L)
     private var sessionBaseUs = 0L
     private var captureWidth = 0
     private var captureHeight = 0
@@ -321,7 +328,16 @@ private class ScreenAudioRecorder(
         coordinator = MuxerCoordinator(muxer!!, sessionBaseUs) { pts ->
             videoSamplesWritten.incrementAndGet()
             videoFirstPtsUs.compareAndSet(-1L, pts)
-            videoLastPtsUs.set(pts)
+            val previousPts = videoLastPtsUs.getAndSet(pts)
+            if (previousPts >= 0L && pts > previousPts) {
+                val intervalUs = pts - previousPts
+                if (intervalUs > videoMaxFrameGapUs.get()) {
+                    videoMaxFrameGapUs.set(intervalUs)
+                }
+                if (intervalUs > 25_000L) {
+                    videoLongGapCount.incrementAndGet()
+                }
+            }
         }
     }
 
@@ -335,6 +351,7 @@ private class ScreenAudioRecorder(
         data class EncoderCandidate(
             val info: android.media.MediaCodecInfo,
             val advertisesTarget: Boolean,
+            val achievableMaxFps: Double,
             val hardware: Boolean
         )
 
@@ -346,26 +363,40 @@ private class ScreenAudioRecorder(
                     info.supportedTypes.any { it.equals("video/avc", ignoreCase = true) }
             }
             .map { info ->
-                val caps = try { info.getCapabilitiesForType("video/avc").videoCapabilities } catch (_: Exception) { null }
+                val caps = try {
+                    info.getCapabilitiesForType("video/avc").videoCapabilities
+                } catch (_: Exception) {
+                    null
+                }
                 val advertisesTarget = try {
                     caps?.areSizeAndRateSupported(width, height, TARGET_FPS.toDouble()) == true
-                } catch (_: Exception) { false }
+                } catch (_: Exception) {
+                    false
+                }
+                val achievableMaxFps = try {
+                    caps?.getAchievableFrameRatesFor(width, height)?.upper ?: 0.0
+                } catch (_: Exception) {
+                    0.0
+                }
                 EncoderCandidate(
                     info = info,
                     advertisesTarget = advertisesTarget,
+                    achievableMaxFps = achievableMaxFps,
                     hardware = Build.VERSION.SDK_INT >= 29 && info.isHardwareAccelerated
                 )
             }
             .sortedWith(
                 compareByDescending<EncoderCandidate> { it.hardware }
                     .thenByDescending { it.advertisesTarget }
+                    .thenByDescending { it.achievableMaxFps }
             )
             .toList()
 
         if (candidates.isEmpty()) throw IllegalStateException("Cihazda H.264 video encoder tapılmadı")
 
-        // TikTok profile: always try 1080p60 first. If the device rejects 12 Mbps,
-        // retry 60 FPS at lower bitrates before considering any other strategy.
+        // Strict TikTok export target: always configure 1080p60. The capability
+        // report is used for ordering only; each real configure/start attempt decides.
+        // We never silently downgrade the frame rate or resolution.
         val bitrateOptions = intArrayOf(
             TARGET_VIDEO_BIT_RATE,
             10_000_000,
@@ -388,51 +419,75 @@ private class ScreenAudioRecorder(
             val bitrates = bitrateOptions.map { caps.bitrateRange.clamp(it) }.distinct().sortedDescending()
 
             for (bitrate in bitrates) {
-                var codec: MediaCodec? = null
-                var surface: Surface? = null
-                try {
-                    codec = MediaCodec.createByCodecName(candidate.info.name)
-                    val format = MediaFormat.createVideoFormat("video/avc", width, height).apply {
-                        setInteger(
-                            MediaFormat.KEY_COLOR_FORMAT,
-                            android.media.MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface
-                        )
-                        setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
-                        setInteger(MediaFormat.KEY_FRAME_RATE, TARGET_FPS)
-                        setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
-                        setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 1_000_000L / TARGET_FPS)
-                        setInteger(MediaFormat.KEY_PRIORITY, 0)
-                    }
-                    // The actual configure/start result is authoritative. Capability
-                    // metadata only prioritizes codecs and never rejects 60 FPS alone.
-                    codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-                    surface = codec.createInputSurface()
-                    codec.start()
+                if (selectedCodec != null) break
+                // Prefer High Profile / Level 4.2 and VBR. Try a no-profile
+                // configuration next for encoders with stricter vendor limits.
+                for (profileVariant in 0..2) {
+                    var codec: MediaCodec? = null
+                    var surface: Surface? = null
+                    try {
+                        codec = MediaCodec.createByCodecName(candidate.info.name)
+                        val format = MediaFormat.createVideoFormat("video/avc", width, height).apply {
+                            setInteger(
+                                MediaFormat.KEY_COLOR_FORMAT,
+                                android.media.MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface
+                            )
+                            setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
+                            setInteger(MediaFormat.KEY_FRAME_RATE, TARGET_FPS)
+                            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+                            setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 1_000_000L / TARGET_FPS)
+                            setInteger(MediaFormat.KEY_PRIORITY, 0)
+                            if (profileVariant == 0) {
+                                setInteger(
+                                    MediaFormat.KEY_PROFILE,
+                                    android.media.MediaCodecInfo.CodecProfileLevel.AVCProfileHigh
+                                )
+                                setInteger(
+                                    MediaFormat.KEY_LEVEL,
+                                    android.media.MediaCodecInfo.CodecProfileLevel.AVCLevel42
+                                )
+                            }
+                            if (profileVariant < 2) {
+                                setInteger(
+                                    MediaFormat.KEY_BITRATE_MODE,
+                                    android.media.MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR
+                                )
+                            }
+                        }
+                        codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                        surface = codec.createInputSurface()
+                        codec.start()
 
-                    selectedCodec = codec
-                    selectedSurface = surface
-                    selectedBitRate = bitrate
-                    Log.i(
-                        "HTML2MP4",
-                        "Selected ${candidate.info.name}: ${width}x${height}, ${TARGET_FPS}fps, ${bitrate}bps"
-                    )
-                    break
-                } catch (error: Exception) {
-                    lastCodecError = error
-                    try { surface?.release() } catch (_: Exception) {}
-                    try { codec?.stop() } catch (_: Exception) {}
-                    try { codec?.release() } catch (_: Exception) {}
-                    Log.w("HTML2MP4", "H.264 encoder rejected 1080p60 at ${bitrate}bps: ${candidate.info.name}", error)
+                        selectedCodec = codec
+                        selectedSurface = surface
+                        selectedBitRate = bitrate
+                        Log.i(
+                            "HTML2MP4",
+                            "Selected ${candidate.info.name}: ${width}x${height}, ${TARGET_FPS}fps, ${bitrate}bps, variant=${profileVariant}"
+                        )
+                        break
+                    } catch (error: Exception) {
+                        lastCodecError = error
+                        try { surface?.release() } catch (_: Exception) {}
+                        try { codec?.stop() } catch (_: Exception) {}
+                        try { codec?.release() } catch (_: Exception) {}
+                        Log.w(
+                            "HTML2MP4",
+                            "H.264 encoder rejected 1080p60 at ${bitrate}bps (variant=${profileVariant}): ${candidate.info.name}",
+                            error
+                        )
+                    }
                 }
             }
         }
 
         if (selectedCodec == null || selectedSurface == null) {
-            val detail = lastCodecError?.localizedMessage ?: lastCodecError?.javaClass?.simpleName
+            val detail = lastCodecError?.localizedMessage
+                ?: lastCodecError?.javaClass?.simpleName
                 ?: "Uyğun encoder konfiqurasiyası tapılmadı"
             throw IllegalStateException(
                 "Cihazın heç bir H.264 encoder-i 1080p 60 FPS profilini qəbul etmədi. " +
-                    "12 Mbps-dən başlayaraq aşağı bitrate variantları da yoxlanıldı. Səbəb: $detail"
+                    "12 Mbps-dən başlayaraq aşağı bitrate və uyğun profil variantları da yoxlanıldı. Səbəb: $detail"
             )
         }
 
@@ -443,14 +498,45 @@ private class ScreenAudioRecorder(
         captureFrameRate = TARGET_FPS
         captureBitRate = selectedBitRate
 
-        val af = MediaFormat.createAudioFormat("audio/mp4a-latm", SAMPLE_RATE, CHANNELS).apply {
+        createAudioEncoder()
+    }
+
+    private fun createAudioEncoder() {
+        val format = MediaFormat.createAudioFormat("audio/mp4a-latm", SAMPLE_RATE, CHANNELS).apply {
             setInteger(MediaFormat.KEY_AAC_PROFILE, android.media.MediaCodecInfo.CodecProfileLevel.AACObjectLC)
             setInteger(MediaFormat.KEY_BIT_RATE, AUDIO_BIT_RATE)
             setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16 * 1024)
         }
-        audioCodec = MediaCodec.createEncoderByType("audio/mp4a-latm")
-        audioCodec!!.configure(af, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-        audioCodec!!.start()
+        val candidates = android.media.MediaCodecList(android.media.MediaCodecList.ALL_CODECS)
+            .codecInfos
+            .filter { info ->
+                info.isEncoder &&
+                    info.supportedTypes.any { it.equals("audio/mp4a-latm", ignoreCase = true) }
+            }
+            .sortedByDescending { Build.VERSION.SDK_INT >= 29 && it.isHardwareAccelerated }
+
+        if (candidates.isEmpty()) throw IllegalStateException("Cihazda AAC-LC audio encoder tapılmadı")
+        var lastError: Exception? = null
+        for (candidate in candidates) {
+            var codec: MediaCodec? = null
+            try {
+                codec = MediaCodec.createByCodecName(candidate.name)
+                codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                codec.start()
+                audioCodec = codec
+                Log.i("HTML2MP4", "Selected AAC encoder: ${candidate.name}")
+                return
+            } catch (error: Exception) {
+                lastError = error
+                try { codec?.stop() } catch (_: Exception) {}
+                try { codec?.release() } catch (_: Exception) {}
+                Log.w("HTML2MP4", "AAC encoder rejected configuration: ${candidate.name}", error)
+            }
+        }
+        throw IllegalStateException(
+            "AAC-LC 48 kHz stereo encoder başladılmadı: " +
+                (lastError?.localizedMessage ?: lastError?.javaClass?.simpleName ?: "naməlum xəta")
+        )
     }
 
     private fun videoSize(format: String): Pair<Int, Int> {
@@ -473,10 +559,14 @@ private class ScreenAudioRecorder(
             .setSampleRate(SAMPLE_RATE)
             .setChannelMask(android.media.AudioFormat.CHANNEL_IN_STEREO)
             .build()
-        val min = android.media.AudioRecord.getMinBufferSize(
+        val requiredBuffer = android.media.AudioRecord.getMinBufferSize(
             SAMPLE_RATE, android.media.AudioFormat.CHANNEL_IN_STEREO,
             android.media.AudioFormat.ENCODING_PCM_16BIT
-        ).coerceAtLeast(8192)
+        )
+        if (requiredBuffer <= 0) {
+            throw IllegalStateException("AudioRecord üçün uyğun bufer ölçüsü tapılmadı: $requiredBuffer")
+        }
+        val min = requiredBuffer.coerceAtLeast(8192)
         playbackCapture = android.media.AudioRecord.Builder()
             .setAudioFormat(format)
             .setBufferSizeInBytes(min * 2)
@@ -705,6 +795,7 @@ private class ScreenAudioRecorder(
                 }
             } catch (error: Exception) {
                 failure = "MP4 faylı qalereyada tamamlana bilmədi: " + error.localizedMessage
+                try { context.contentResolver.delete(uri, null, null) } catch (_: Exception) {}
             }
         } else if (uri != null) {
             try { context.contentResolver.delete(uri, null, null) } catch (_: Exception) {}
@@ -717,7 +808,11 @@ private class ScreenAudioRecorder(
         } else {
             0.0
         }
-        mainHandler.post { onFinished(if (failure == null) uri else null, failure, measuredFps) }
+        val maxFrameGapMs = videoMaxFrameGapUs.get() / 1_000.0
+        val longGapCount = videoLongGapCount.get()
+        mainHandler.post {
+            onFinished(if (failure == null) uri else null, failure, measuredFps, maxFrameGapMs, longGapCount)
+        }
     }
 
     companion object {
