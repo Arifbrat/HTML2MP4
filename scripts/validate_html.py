@@ -234,6 +234,9 @@ def main() -> int:
         manifest,
         (
             'android.permission.INTERNET',
+            'android.permission.FOREGROUND_SERVICE',
+            'android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION',
+            'android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|keyboardHidden"',
             'android:allowAudioPlaybackCapture="true"',
             'android:allowBackup="false"',
             'android:usesCleartextTraffic="false"',
