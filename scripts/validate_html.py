@@ -115,6 +115,11 @@ def main() -> int:
             "AUDIO_BIT_RATE = 192_000",
             "addMatchingUid(context.applicationInfo.uid)",
             "videoMaxFrameGapUs",
+            "ProjectionCropRenderer",
+            "setDefaultBufferSize(sourceWidth, sourceHeight)",
+            "eglPresentationTimeANDROID",
+            "projectionWidth = dm.widthPixels",
+            "outputAspect",
         ),
         "native recording service",
     )

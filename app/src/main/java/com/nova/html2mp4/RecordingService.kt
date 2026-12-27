@@ -255,6 +255,9 @@ private class ScreenAudioRecorder(
     private var captureFrameRate = 0
     private var captureBitRate = 0
     private var captureDensityDpi = 0
+    private var projectionWidth = 0
+    private var projectionHeight = 0
+    private var projectionRenderer: ProjectionCropRenderer? = null
     private var audioStartOffsetUs = 0L
     private val mainHandler = Handler(context.mainLooper)
     private var projection: MediaProjection? = null
@@ -287,10 +290,23 @@ private class ScreenAudioRecorder(
             }, mainHandler)
             sessionBaseUs = System.nanoTime() / 1_000L
             coordinator?.setSessionBaseUs(sessionBaseUs)
+            val cropRenderer = ProjectionCropRenderer(
+                encoderSurface = videoSurface ?: throw IllegalStateException("Video encoder səthi yoxdur"),
+                sourceWidth = projectionWidth,
+                sourceHeight = projectionHeight,
+                outputWidth = captureWidth,
+                outputHeight = captureHeight,
+                onFailure = { error ->
+                    workerFailure.compareAndSet(null, error)
+                    requestStop()
+                }
+            )
+            projectionRenderer = cropRenderer
+            val projectionSurface = cropRenderer.start()
             display = projection?.createVirtualDisplay(
-                "HTML2MP4", captureWidth, captureHeight, captureDensityDpi,
+                "HTML2MP4", projectionWidth, projectionHeight, captureDensityDpi,
                 android.hardware.display.DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                videoSurface, null, mainHandler
+                projectionSurface, null, mainHandler
             ) ?: throw IllegalStateException("VirtualDisplay yaradıla bilmədi")
             ensureNotStopping()
 
@@ -360,6 +376,8 @@ private class ScreenAudioRecorder(
         @Suppress("DEPRECATION")
         (context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(dm)
         captureDensityDpi = dm.densityDpi
+        projectionWidth = dm.widthPixels.coerceAtLeast(1)
+        projectionHeight = dm.heightPixels.coerceAtLeast(1)
 
         // TikTok preset: retain exact Full HD dimensions and 60 FPS. Only bitrate
         // and optional codec hints are varied; no silent resolution/FPS downgrade.
@@ -674,6 +692,8 @@ private class ScreenAudioRecorder(
 
     private fun releaseResources(abortMuxer: Boolean) {
         try { display?.release() } catch (_: Exception) {}
+        try { projectionRenderer?.release() } catch (_: Exception) {}
+        projectionRenderer = null
         try { playbackCapture?.stop() } catch (_: Exception) {}
         try { playbackCapture?.release() } catch (_: Exception) {}
         releaseCodec(videoCodec)
@@ -921,6 +941,378 @@ private class ScreenAudioRecorder(
         private const val CHANNELS = 2
     }
 }
+
+
+/**
+ * Captures the phone's full display into a SurfaceTexture, then center-crops it
+ * on the GPU to the exact TikTok output aspect ratio before feeding the H.264
+ * encoder. The HTML stage is already centered at 9:16 / 16:9 on tall/wide
+ * displays, so this removes the unused outer screen margins instead of
+ * shrinking the whole phone screen into the MP4.
+ */
+private class ProjectionCropRenderer(
+    private val encoderSurface: Surface,
+    private val sourceWidth: Int,
+    private val sourceHeight: Int,
+    private val outputWidth: Int,
+    private val outputHeight: Int,
+    private val onFailure: (Exception) -> Unit
+) {
+    companion object {
+        private const val EGL_RECORDABLE_ANDROID = 0x3142
+        private const val VERTEX_SHADER = """
+            attribute vec4 aPosition;
+            attribute vec2 aTexCoord;
+            uniform mat4 uTextureMatrix;
+            varying vec2 vTexCoord;
+            void main() {
+                gl_Position = aPosition;
+                vTexCoord = (uTextureMatrix * vec4(aTexCoord, 0.0, 1.0)).xy;
+            }
+        """
+        private const val FRAGMENT_SHADER = """
+            #extension GL_OES_EGL_image_external : require
+            precision mediump float;
+            uniform samplerExternalOES uTexture;
+            varying vec2 vTexCoord;
+            void main() {
+                gl_FragColor = texture2D(uTexture, vTexCoord);
+            }
+        """
+        private val VERTICES = floatArrayOf(
+            -1f, -1f,
+             1f, -1f,
+            -1f,  1f,
+             1f,  1f
+        )
+    }
+
+    private val glThread = android.os.HandlerThread("html2mp4-crop-gl").apply { start() }
+    private val glHandler = android.os.Handler(glThread.looper)
+    private val released = AtomicBoolean(false)
+    private val renderFailed = AtomicBoolean(false)
+
+    private var eglDisplay: android.opengl.EGLDisplay = android.opengl.EGL14.EGL_NO_DISPLAY
+    private var eglContext: android.opengl.EGLContext = android.opengl.EGL14.EGL_NO_CONTEXT
+    private var eglWindowSurface: android.opengl.EGLSurface = android.opengl.EGL14.EGL_NO_SURFACE
+    private var surfaceTexture: android.graphics.SurfaceTexture? = null
+    private var projectionSurface: Surface? = null
+    private var textureId = 0
+    private var programId = 0
+    private var positionLocation = -1
+    private var texCoordLocation = -1
+    private var textureLocation = -1
+    private var textureMatrixLocation = -1
+    private var lastPresentationNs = 0L
+    private val textureMatrix = FloatArray(16)
+    private lateinit var vertexBuffer: java.nio.FloatBuffer
+    private lateinit var textureBuffer: java.nio.FloatBuffer
+
+    fun start(): Surface {
+        val ready = CountDownLatch(1)
+        val startupError = AtomicReference<Exception?>(null)
+        if (!glHandler.post {
+                try {
+                    initializeGl()
+                } catch (error: Exception) {
+                    startupError.set(error)
+                } finally {
+                    ready.countDown()
+                }
+            }) {
+            throw IllegalStateException("GPU kadr emalı başladılmadı")
+        }
+        if (!ready.await(8, java.util.concurrent.TimeUnit.SECONDS)) {
+            release()
+            throw IllegalStateException("GPU kadr emalı 8 saniyə ərzində hazırlanmadı")
+        }
+        startupError.get()?.let {
+            release()
+            throw IllegalStateException("Tam ekran kadrı hazırlana bilmədi: " + (it.localizedMessage ?: it.javaClass.simpleName), it)
+        }
+        return projectionSurface ?: run {
+            release()
+            throw IllegalStateException("GPU capture səthi yaradılmadı")
+        }
+    }
+
+    private fun initializeGl() {
+        require(sourceWidth > 0 && sourceHeight > 0 && outputWidth > 0 && outputHeight > 0) {
+            "Ekran ölçüləri düzgün deyil"
+        }
+
+        eglDisplay = android.opengl.EGL14.eglGetDisplay(android.opengl.EGL14.EGL_DEFAULT_DISPLAY)
+        if (eglDisplay == android.opengl.EGL14.EGL_NO_DISPLAY) {
+            throw IllegalStateException("EGL display açıla bilmədi")
+        }
+        val major = IntArray(1)
+        val minor = IntArray(1)
+        if (!android.opengl.EGL14.eglInitialize(eglDisplay, major, 0, minor, 0)) {
+            throw IllegalStateException("EGL başladılmadı: " + eglError())
+        }
+
+        val configAttributes = intArrayOf(
+            android.opengl.EGL14.EGL_RED_SIZE, 8,
+            android.opengl.EGL14.EGL_GREEN_SIZE, 8,
+            android.opengl.EGL14.EGL_BLUE_SIZE, 8,
+            android.opengl.EGL14.EGL_ALPHA_SIZE, 0,
+            android.opengl.EGL14.EGL_RENDERABLE_TYPE, android.opengl.EGL14.EGL_OPENGL_ES2_BIT,
+            android.opengl.EGL14.EGL_SURFACE_TYPE, android.opengl.EGL14.EGL_WINDOW_BIT,
+            EGL_RECORDABLE_ANDROID, 1,
+            android.opengl.EGL14.EGL_NONE
+        )
+        val configs = arrayOfNulls<android.opengl.EGLConfig>(1)
+        val configCount = IntArray(1)
+        if (!android.opengl.EGL14.eglChooseConfig(
+                eglDisplay, configAttributes, 0, configs, 0, configs.size, configCount, 0
+            ) || configCount[0] <= 0
+        ) {
+            throw IllegalStateException("Encoder üçün EGL konfiqurasiyası tapılmadı: " + eglError())
+        }
+        val config = configs[0] ?: throw IllegalStateException("EGL konfiqurasiyası boşdur")
+
+        eglContext = android.opengl.EGL14.eglCreateContext(
+            eglDisplay,
+            config,
+            android.opengl.EGL14.EGL_NO_CONTEXT,
+            intArrayOf(android.opengl.EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, android.opengl.EGL14.EGL_NONE),
+            0
+        )
+        if (eglContext == android.opengl.EGL14.EGL_NO_CONTEXT) {
+            throw IllegalStateException("EGL OpenGL ES 2 konteksti yaradıla bilmədi: " + eglError())
+        }
+
+        eglWindowSurface = android.opengl.EGL14.eglCreateWindowSurface(
+            eglDisplay, config, encoderSurface, intArrayOf(android.opengl.EGL14.EGL_NONE), 0
+        )
+        if (eglWindowSurface == android.opengl.EGL14.EGL_NO_SURFACE) {
+            throw IllegalStateException("Encoder EGL səthi yaradıla bilmədi: " + eglError())
+        }
+        if (!android.opengl.EGL14.eglMakeCurrent(eglDisplay, eglWindowSurface, eglWindowSurface, eglContext)) {
+            throw IllegalStateException("EGL səthi aktivləşdirilmədi: " + eglError())
+        }
+
+        val ids = IntArray(1)
+        android.opengl.GLES20.glGenTextures(1, ids, 0)
+        textureId = ids[0]
+        if (textureId == 0) throw IllegalStateException("Xarici GPU teksturası yaradılmadı")
+        android.opengl.GLES20.glBindTexture(android.opengl.GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId)
+        android.opengl.GLES20.glTexParameteri(
+            android.opengl.GLES11Ext.GL_TEXTURE_EXTERNAL_OES,
+            android.opengl.GLES20.GL_TEXTURE_MIN_FILTER,
+            android.opengl.GLES20.GL_LINEAR
+        )
+        android.opengl.GLES20.glTexParameteri(
+            android.opengl.GLES11Ext.GL_TEXTURE_EXTERNAL_OES,
+            android.opengl.GLES20.GL_TEXTURE_MAG_FILTER,
+            android.opengl.GLES20.GL_LINEAR
+        )
+        android.opengl.GLES20.glTexParameteri(
+            android.opengl.GLES11Ext.GL_TEXTURE_EXTERNAL_OES,
+            android.opengl.GLES20.GL_TEXTURE_WRAP_S,
+            android.opengl.GLES20.GL_CLAMP_TO_EDGE
+        )
+        android.opengl.GLES20.glTexParameteri(
+            android.opengl.GLES11Ext.GL_TEXTURE_EXTERNAL_OES,
+            android.opengl.GLES20.GL_TEXTURE_WRAP_T,
+            android.opengl.GLES20.GL_CLAMP_TO_EDGE
+        )
+
+        programId = createProgram()
+        positionLocation = android.opengl.GLES20.glGetAttribLocation(programId, "aPosition")
+        texCoordLocation = android.opengl.GLES20.glGetAttribLocation(programId, "aTexCoord")
+        textureLocation = android.opengl.GLES20.glGetUniformLocation(programId, "uTexture")
+        textureMatrixLocation = android.opengl.GLES20.glGetUniformLocation(programId, "uTextureMatrix")
+        if (positionLocation < 0 || texCoordLocation < 0 || textureLocation < 0 || textureMatrixLocation < 0) {
+            throw IllegalStateException("GPU shader girişləri tapılmadı")
+        }
+
+        vertexBuffer = floatBuffer(VERTICES)
+        textureBuffer = floatBuffer(createCenterCropTextureCoords())
+        android.opengl.GLES20.glViewport(0, 0, outputWidth, outputHeight)
+        android.opengl.GLES20.glUseProgram(programId)
+        android.opengl.GLES20.glUniform1i(textureLocation, 0)
+
+        val texture = android.graphics.SurfaceTexture(textureId)
+        texture.setDefaultBufferSize(sourceWidth, sourceHeight)
+        texture.setOnFrameAvailableListener({ _ -> renderFrame() }, glHandler)
+        surfaceTexture = texture
+        projectionSurface = Surface(texture)
+    }
+
+    private fun createCenterCropTextureCoords(): FloatArray {
+        val sourceAspect = sourceWidth.toDouble() / sourceHeight.toDouble()
+        val outputAspect = outputWidth.toDouble() / outputHeight.toDouble()
+        var left = 0f
+        var right = 1f
+        var top = 0f
+        var bottom = 1f
+
+        if (sourceAspect < outputAspect) {
+            val visibleHeight = (sourceAspect / outputAspect).toFloat().coerceIn(0f, 1f)
+            val margin = (1f - visibleHeight) * 0.5f
+            top = margin
+            bottom = 1f - margin
+        } else if (sourceAspect > outputAspect) {
+            val visibleWidth = (outputAspect / sourceAspect).toFloat().coerceIn(0f, 1f)
+            val margin = (1f - visibleWidth) * 0.5f
+            left = margin
+            right = 1f - margin
+        }
+        return floatArrayOf(
+            left, bottom,
+            right, bottom,
+            left, top,
+            right, top
+        )
+    }
+
+    private fun floatBuffer(values: FloatArray): java.nio.FloatBuffer {
+        return java.nio.ByteBuffer.allocateDirect(values.size * 4)
+            .order(java.nio.ByteOrder.nativeOrder())
+            .asFloatBuffer()
+            .apply {
+                put(values)
+                position(0)
+            }
+    }
+
+    private fun compileShader(type: Int, source: String): Int {
+        val shader = android.opengl.GLES20.glCreateShader(type)
+        if (shader == 0) throw IllegalStateException("GPU shader yaradılmadı")
+        android.opengl.GLES20.glShaderSource(shader, source)
+        android.opengl.GLES20.glCompileShader(shader)
+        val status = IntArray(1)
+        android.opengl.GLES20.glGetShaderiv(shader, android.opengl.GLES20.GL_COMPILE_STATUS, status, 0)
+        if (status[0] == 0) {
+            val log = android.opengl.GLES20.glGetShaderInfoLog(shader)
+            android.opengl.GLES20.glDeleteShader(shader)
+            throw IllegalStateException("GPU shader xətası: $log")
+        }
+        return shader
+    }
+
+    private fun createProgram(): Int {
+        val vertex = compileShader(android.opengl.GLES20.GL_VERTEX_SHADER, VERTEX_SHADER)
+        val fragment = compileShader(android.opengl.GLES20.GL_FRAGMENT_SHADER, FRAGMENT_SHADER)
+        val program = android.opengl.GLES20.glCreateProgram()
+        if (program == 0) throw IllegalStateException("GPU proqramı yaradılmadı")
+        android.opengl.GLES20.glAttachShader(program, vertex)
+        android.opengl.GLES20.glAttachShader(program, fragment)
+        android.opengl.GLES20.glLinkProgram(program)
+        android.opengl.GLES20.glDeleteShader(vertex)
+        android.opengl.GLES20.glDeleteShader(fragment)
+        val status = IntArray(1)
+        android.opengl.GLES20.glGetProgramiv(program, android.opengl.GLES20.GL_LINK_STATUS, status, 0)
+        if (status[0] == 0) {
+            val log = android.opengl.GLES20.glGetProgramInfoLog(program)
+            android.opengl.GLES20.glDeleteProgram(program)
+            throw IllegalStateException("GPU proqramı birləşdirilmədi: $log")
+        }
+        return program
+    }
+
+    private fun renderFrame() {
+        if (released.get() || renderFailed.get()) return
+        try {
+            val texture = surfaceTexture ?: return
+            texture.updateTexImage()
+            texture.getTransformMatrix(textureMatrix)
+
+            android.opengl.GLES20.glViewport(0, 0, outputWidth, outputHeight)
+            android.opengl.GLES20.glUseProgram(programId)
+            vertexBuffer.position(0)
+            android.opengl.GLES20.glEnableVertexAttribArray(positionLocation)
+            android.opengl.GLES20.glVertexAttribPointer(
+                positionLocation, 2, android.opengl.GLES20.GL_FLOAT, false, 0, vertexBuffer
+            )
+            textureBuffer.position(0)
+            android.opengl.GLES20.glEnableVertexAttribArray(texCoordLocation)
+            android.opengl.GLES20.glVertexAttribPointer(
+                texCoordLocation, 2, android.opengl.GLES20.GL_FLOAT, false, 0, textureBuffer
+            )
+            android.opengl.GLES20.glActiveTexture(android.opengl.GLES20.GL_TEXTURE0)
+            android.opengl.GLES20.glBindTexture(android.opengl.GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId)
+            android.opengl.GLES20.glUniform1i(textureLocation, 0)
+            android.opengl.GLES20.glUniformMatrix4fv(textureMatrixLocation, 1, false, textureMatrix, 0)
+            android.opengl.GLES20.glDrawArrays(android.opengl.GLES20.GL_TRIANGLE_STRIP, 0, 4)
+
+            val sourceTimestamp = texture.timestamp
+            val presentationNs = if (sourceTimestamp > 0L) {
+                maxOf(sourceTimestamp, lastPresentationNs + 1L)
+            } else {
+                maxOf(System.nanoTime(), lastPresentationNs + 1L)
+            }
+            if (!android.opengl.EGLExt.eglPresentationTimeANDROID(eglDisplay, eglWindowSurface, presentationNs)) {
+                throw IllegalStateException("GPU kadr vaxtı encoder-ə ötürülmədi: " + eglError())
+            }
+            if (!android.opengl.EGL14.eglSwapBuffers(eglDisplay, eglWindowSurface)) {
+                throw IllegalStateException("GPU kadrı encoder-ə göndərilmədi: " + eglError())
+            }
+            lastPresentationNs = presentationNs
+        } catch (error: Exception) {
+            if (renderFailed.compareAndSet(false, true)) {
+                Log.e("HTML2MP4", "Projection crop rendering failed", error)
+                onFailure(IllegalStateException("Ekran görüntüsü tam ölçüdə emal edilə bilmədi", error))
+            }
+        }
+    }
+
+    private fun eglError(): String =
+        "0x" + Integer.toHexString(android.opengl.EGL14.eglGetError())
+
+    fun release() {
+        if (!released.compareAndSet(false, true)) return
+        val cleaned = CountDownLatch(1)
+        if (glHandler.post {
+                try {
+                    surfaceTexture?.setOnFrameAvailableListener(null)
+                    try { projectionSurface?.release() } catch (_: Exception) {}
+                    projectionSurface = null
+                    try { surfaceTexture?.release() } catch (_: Exception) {}
+                    surfaceTexture = null
+
+                    if (textureId != 0) {
+                        try { android.opengl.GLES20.glDeleteTextures(1, intArrayOf(textureId), 0) } catch (_: Exception) {}
+                        textureId = 0
+                    }
+                    if (programId != 0) {
+                        try { android.opengl.GLES20.glDeleteProgram(programId) } catch (_: Exception) {}
+                        programId = 0
+                    }
+                    if (eglDisplay != android.opengl.EGL14.EGL_NO_DISPLAY) {
+                        try {
+                            android.opengl.EGL14.eglMakeCurrent(
+                                eglDisplay,
+                                android.opengl.EGL14.EGL_NO_SURFACE,
+                                android.opengl.EGL14.EGL_NO_SURFACE,
+                                android.opengl.EGL14.EGL_NO_CONTEXT
+                            )
+                        } catch (_: Exception) {}
+                        if (eglWindowSurface != android.opengl.EGL14.EGL_NO_SURFACE) {
+                            try { android.opengl.EGL14.eglDestroySurface(eglDisplay, eglWindowSurface) } catch (_: Exception) {}
+                            eglWindowSurface = android.opengl.EGL14.EGL_NO_SURFACE
+                        }
+                        if (eglContext != android.opengl.EGL14.EGL_NO_CONTEXT) {
+                            try { android.opengl.EGL14.eglDestroyContext(eglDisplay, eglContext) } catch (_: Exception) {}
+                            eglContext = android.opengl.EGL14.EGL_NO_CONTEXT
+                        }
+                        try { android.opengl.EGL14.eglTerminate(eglDisplay) } catch (_: Exception) {}
+                        eglDisplay = android.opengl.EGL14.EGL_NO_DISPLAY
+                    }
+                } finally {
+                    cleaned.countDown()
+                }
+            }) {
+            cleaned.await(3, java.util.concurrent.TimeUnit.SECONDS)
+        }
+        glThread.quitSafely()
+        if (Thread.currentThread() !== glThread) {
+            try { glThread.join(1_000L) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
+        }
+    }
+}
+
 
 private class MuxerCoordinator(
     private val muxer: MediaMuxer,
