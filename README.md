@@ -1,37 +1,69 @@
 # HTML2MP4
 
-Android app that renders a self-contained HTML page and records the screen plus eligible internal playback audio into one MP4.
+Android app that records a self-contained HTML page as an H.264/AAC MP4. It includes the Liquid Glass TikTok player and also supports importing a custom, self-contained HTML file.
+
+## TikTok export profile
+
+- Portrait export: **1080 × 1920**, H.264, **60 FPS target**, AAC-LC audio at 48 kHz stereo.
+- Landscape export: **1920 × 1080**, H.264, 60 FPS target, AAC-LC audio at 48 kHz stereo.
+- The video encoder is selected by trying the device's H.264 encoders at the requested 60 FPS profile. The default video bitrate is 12 Mbps; when the encoder rejects that bitrate, the app retries lower bitrates (10, 8, 6, then 4 Mbps) without silently changing the 60 FPS target.
+- The app measures the average FPS of the written video samples and reports it after saving. A successful 60 FPS encoder configuration is not a guarantee that a thermally throttled or heavily loaded phone will sustain 60 unique frames every second; check the measured result shown after each recording.
+- If no encoder accepts 1080p60, the app reports a clear error rather than quietly exporting a 50/30 FPS video as though it were 60 FPS.
+- The 9:16 / 16:9 selector controls the actual MP4 canvas, not only the HTML CSS layout.
 
 ## JavaScript controls
 
+The bundled player calls the Android bridge automatically when **Videonu Başlat** is pressed:
+
 ```javascript
+AndroidRecorder.setOutputFormat("916"); // "916" or "169"
 AndroidRecorder.startRecording();
-// Start or continue the HTML animation/audio timeline after the "recording" status event.
 AndroidRecorder.stopRecording();
 ```
 
-The page receives `androidrecorderstatus` events with `detail.state` values such as `recording`, `stopped`, and `error`.
+The page receives `androidrecorderstatus` events with `detail.state` values such as `preparing`, `recording`, `stopped`, and `error`.
 
-## Get the APK
+For custom HTML, call `AndroidRecorder.startRecording()` only after the page has completed its setup, and start the animation/audio timeline when the `recording` status event arrives. The app pauses existing HTML audio/video while Android permission dialogs are shown.
 
-Every successful push to `main` and every manual workflow run builds an APK and publishes it directly in the repository's **Releases** section. No Actions artifacts are uploaded or used.
+## Audio capture and privacy
 
-[Open GitHub Releases](https://github.com/Arifbrat/HTML2MP4/releases)
+- Audio is captured with Android `AudioPlaybackCaptureConfiguration`; the microphone is never selected.
+- The capture configuration filters playback to HTML2MP4's own app UID so unrelated apps' audio is not mixed into the exported video.
+- Android requires the `RECORD_AUDIO` runtime permission as a platform prerequisite and a fresh MediaProjection confirmation for each recording.
+- The app temporarily changes its playback-capture policy while recording so Android can capture the player's audio, then restores the restrictive system-only policy when recording ends. While this temporary policy is active, other apps that have their own playback-capture permission may also be able to capture HTML2MP4's audio.
+- Playback capture is subject to Android and WebView audio policies. A media source that blocks capture may produce silence; the app keeps an AAC track in the MP4 and reports the recording result.
+- Android requires an ongoing foreground-service notification while recording. The notification has a **Çəkilişi bitir** action. On Android 13+, notification permission must be granted for the notification to appear in the notification drawer.
 
-## Recording details
+## HTML import
 
-- Video is encoded as H.264 and audio as AAC in an MP4 container.
-- Video and audio timestamps use a shared monotonic session clock to preserve their relative start times.
+- The bundled Liquid Glass player is packaged at `app/src/main/assets/index.html`.
+- The native start screen offers both the bundled player and a custom HTML file picker.
+- Custom HTML is limited to 50 MB, and the limit is enforced while streaming the file into memory even when the file provider does not report its size.
+- Each imported HTML page receives a unique local WebView origin. This prevents one imported page from reading another page's DOM storage.
+- External WebView navigation and remote subresource requests are blocked. Custom projects must be self-contained (inline CSS/JavaScript and embedded media); companion asset folders and remote CDN libraries are not imported.
+
+## Recording and file safety
+
+- Video and audio timestamps use a shared monotonic session clock.
 - The muxer buffers samples only until both encoder formats are available and enforces a memory limit.
 - Encoder failures are reported as recording errors; an incomplete MP4 is not reported as successful.
-- Audio uses Android `AudioPlaybackCaptureConfiguration`; the microphone input source is not selected and ambient microphone audio is not recorded.
-- Android requires the `RECORD_AUDIO` runtime permission as a platform prerequisite for playback capture. The app requests it automatically when recording first needs audio; Android displays its own permission prompt.
-- Android requires user approval for each MediaProjection session and an ongoing foreground-service notification while recording. The notification includes a Stop action.
-- Internal playback audio is subject to Android playback-capture policies. Some apps may block audio capture.
-- The orientation switch changes between portrait and landscape while idle; it is hidden while recording.
-- The current version supports a self-contained HTML file (inline CSS/JS and embedded media). Importing folders of companion assets is a later enhancement.
-- The app blocks external WebView navigation and remote subresource loads because the current import flow is designed for self-contained HTML.
+- Videos are written to `Movies/HTML2MP4` using MediaStore pending-file semantics and become visible in the gallery only after successful muxer finalization.
+- Startup cleanup removes only stale, unpublished HTML2MP4 MediaStore rows older than 24 hours. It does not delete app-private files or caches.
+- The HTML player limits large media/LRC imports, pauses its render loop while the setup screen or app is hidden, and updates the background-video WebGL texture without regenerating mipmaps on every frame.
 
-## Build
+## Build and releases
 
-The workflow currently publishes the debug variant. A properly signed release build requires a persistent signing key; do not generate a new key for each build because that would prevent seamless app updates.
+The workflow runs the HTML/JavaScript validator, Android Lint, and an APK build on every push to `main`.
+
+To publish an installable, updatable signed Release APK, configure these GitHub Actions repository secrets:
+
+- `ANDROID_KEYSTORE_BASE64`
+- `ANDROID_KEYSTORE_PASSWORD`
+- `ANDROID_KEY_ALIAS`
+- `ANDROID_KEY_PASSWORD`
+
+Use one persistent keystore for every version. Do not generate a new key for each build, or Android will reject in-place updates.
+
+When the signing secrets are present, the workflow builds and publishes a signed Release APK under the repository's **Releases** section. When they are not present, the workflow publishes a debug-signed APK as a 30-day Actions artifact instead of creating an unstable, non-updatable Release. The app's `versionCode` and `versionName` are generated from the GitHub Actions run number.
+
+[Open GitHub Releases](https://github.com/Arifbrat/HTML2MP4/releases)
