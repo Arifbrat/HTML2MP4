@@ -1292,11 +1292,18 @@ private class ProjectionCropRenderer(
             // Absolute 60 Hz cadence with no backlog catch-up. If rendering is
             // late, the next frame starts from now rather than emitting bursts.
             scheduledFrameIndex += 1L
-            val idealNextUptimeMs = scheduleStartUptimeMs +
+            var idealNextUptimeMs = scheduleStartUptimeMs +
                 ((scheduledFrameIndex * FRAME_INTERVAL_MS_NUMERATOR + OUTPUT_FPS / 2L) / OUTPUT_FPS)
             val nowUptimeMs = SystemClock.uptimeMillis()
-            val nextUptimeMs = maxOf(idealNextUptimeMs, nowUptimeMs + 1L)
-            glHandler.postAtTime({ renderScheduledFrame() }, nextUptimeMs)
+            if (idealNextUptimeMs <= nowUptimeMs) {
+                // Drop the overdue schedule rather than trying to catch up with
+                // several near-back-to-back frames after a slow GPU render.
+                scheduleStartUptimeMs = nowUptimeMs
+                scheduledFrameIndex = 1L
+                idealNextUptimeMs = scheduleStartUptimeMs +
+                    ((FRAME_INTERVAL_MS_NUMERATOR + OUTPUT_FPS / 2L) / OUTPUT_FPS)
+            }
+            glHandler.postAtTime({ renderScheduledFrame() }, idealNextUptimeMs)
         } catch (error: Exception) {
             if (renderFailed.compareAndSet(false, true)) {
                 Log.e("HTML2MP4", "Projection crop rendering failed", error)
