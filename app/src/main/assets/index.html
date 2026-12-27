@@ -2769,7 +2769,7 @@
             try { audio.pause(); } catch (_) {}
             setPlaying(false);
             if (bgIsVideo) bgVideo.pause();
-            setLrcHint('MP4 hazırdır. Yenidən çəkmək üçün Başlat düyməsinə bas.', false);
+            setLrcHint(detail.message || 'MP4 hazırdır. Yenidən çəkmək üçün Başlat düyməsinə bas.', false);
             openSetup();
           }
         });
