@@ -21,10 +21,12 @@ HTML2MP4 opens a selected HTML file in Android System WebView and records the re
 - AAC-LC audio: 48 kHz stereo, 192 kbps.
 - Default video bitrate: 12 Mbps. Compatible lower bitrate configurations are tried if an encoder rejects the preferred bitrate.
 - Encoder selection prioritizes advertised support for the requested size and frame rate before hardware acceleration.
+- SurfaceTexture callbacks are dispatched on a lightweight handler thread separate from the EGL rendering thread, so GPU frame rendering does not block incoming screen-frame notifications.
 - The report separates encoded MP4 sample FPS from incoming SurfaceTexture callback rate, repeated output frames, callbacks not consumed by the renderer, and non-monotonic samples dropped by the muxer. A configured 60 FPS encoder is not proof that the display produced 60 unique frames per second.
 - The audio report samples captured PCM peak amplitude and warns when no meaningful signal was observed. A non-silent peak is a signal check, not a full audio quality or synchronization test.
 - Encoder search checks for cancellation between candidates and configurations.
-- Audio is captured using Android AudioPlaybackCapture, filtered to HTML2MP4's own UID. The microphone is not selected.
+- Device playback audio is captured through Android AudioPlaybackCapture from eligible media, game and unknown-usage streams across apps; the microphone is not selected. Other apps can still block capture through their own playback-capture policy, and call/notification/system sounds are not guaranteed to be capturable.
+- The app enables its own playback-capture policy before creating the WebView so the HTML page's audio can be included as well.
 - The app pauses HTML audio/video while permission dialogs are open and restores playback if recording is cancelled or fails.
 
 ## Recording and file safety

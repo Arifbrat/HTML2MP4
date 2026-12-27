@@ -86,7 +86,6 @@ class RecordingService : Service() {
         isPreparing = true
         sendStatus("preparing", "Qeyd sistemi hazırlanır")
         try {
-            setPlaybackCapturePolicy(true)
             val notification = buildNotification("HTML səhifəsi qeydə alınır")
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
 
@@ -117,7 +116,6 @@ class RecordingService : Service() {
                     isRecording = false
                     isPreparing = false
                     recorder = null
-                    setPlaybackCapturePolicy(false)
                     if (error == null && uri != null) {
                         val fpsText = if (measuredFps >= 59.5) {
                             "MP4 axını orta ${"%.2f".format(Locale.US, measuredFps)} FPS"
@@ -168,7 +166,6 @@ class RecordingService : Service() {
                         if (recorder === engine) recorder = null
                         isRecording = false
                         isPreparing = false
-                        setPlaybackCapturePolicy(false)
                         val cancelled = engine.wasCancelledDuringStart()
                         val message = if (cancelled) {
                             "Çəkiliş hazırlanarkən dayandırıldı"
@@ -188,7 +185,6 @@ class RecordingService : Service() {
             recorder = null
             isRecording = false
             isPreparing = false
-            setPlaybackCapturePolicy(false)
             sendStatus("error", "Qeyd başlatmaq olmadı: " + (error.localizedMessage ?: error.javaClass.simpleName))
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
@@ -235,15 +231,6 @@ class RecordingService : Service() {
         })
     }
 
-    private fun setPlaybackCapturePolicy(enabled: Boolean) {
-        val manager = getSystemService(AUDIO_SERVICE) as android.media.AudioManager
-        manager.allowedCapturePolicy = if (enabled) {
-            android.media.AudioAttributes.ALLOW_CAPTURE_BY_ALL
-        } else {
-            android.media.AudioAttributes.ALLOW_CAPTURE_BY_SYSTEM
-        }
-    }
-
     override fun onDestroy() {
         val activeRecorder = recorder
         if (activeRecorder != null) {
@@ -253,7 +240,6 @@ class RecordingService : Service() {
         }
         isPreparing = false
         isRecording = false
-        try { setPlaybackCapturePolicy(false) } catch (_: Exception) {}
         super.onDestroy()
     }
 }
@@ -683,8 +669,11 @@ private class ScreenAudioRecorder(
         }
         val p = projection ?: throw IllegalStateException("MediaProjection yoxdur")
         val config = android.media.AudioPlaybackCaptureConfiguration.Builder(p)
-            // Only the player's own media output is recorded, not other apps.
-            .addMatchingUid(context.applicationInfo.uid)
+            // Capture eligible media/game playback from any app on the recorded display.
+            // Android still enforces each source app's playback-capture policy.
+            .addMatchingUsage(android.media.AudioAttributes.USAGE_UNKNOWN)
+            .addMatchingUsage(android.media.AudioAttributes.USAGE_MEDIA)
+            .addMatchingUsage(android.media.AudioAttributes.USAGE_GAME)
             .build()
         val format = android.media.AudioFormat.Builder()
             .setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT)
@@ -1058,6 +1047,9 @@ private class ProjectionCropRenderer(
 
     private val glThread = android.os.HandlerThread("html2mp4-crop-gl").apply { start() }
     private val glHandler = android.os.Handler(glThread.looper)
+    // Keep SurfaceTexture callbacks flowing while the GL thread renders/swaps 1080p frames.
+    private val frameCallbackThread = android.os.HandlerThread("html2mp4-frame-callback").apply { start() }
+    private val frameCallbackHandler = android.os.Handler(frameCallbackThread.looper)
     private val released = AtomicBoolean(false)
     private val renderFailed = AtomicBoolean(false)
     private val sourceFramesReceived = AtomicLong(0L)
@@ -1264,10 +1256,11 @@ private class ProjectionCropRenderer(
                     frameLoopStarted = true
                     scheduleStartUptimeMs = SystemClock.uptimeMillis()
                     scheduledFrameIndex = 0L
-                    renderScheduledFrame()
+                    // EGL calls remain on the GL thread; this callback only signals new input.
+                    glHandler.post { renderScheduledFrame() }
                 }
             }
-        }, glHandler)
+        }, frameCallbackHandler)
         surfaceTexture = texture
         projectionSurface = Surface(texture)
     }
@@ -1469,6 +1462,10 @@ private class ProjectionCropRenderer(
         glThread.quitSafely()
         if (Thread.currentThread() !== glThread) {
             try { glThread.join(1_000L) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
+        }
+        frameCallbackThread.quitSafely()
+        if (Thread.currentThread() !== frameCallbackThread) {
+            try { frameCallbackThread.join(1_000L) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
         }
     }
 }

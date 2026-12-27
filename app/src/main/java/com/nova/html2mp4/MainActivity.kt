@@ -122,6 +122,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableAppAudioPlaybackCapture()
         WindowCompat.setDecorFitsSystemWindows(window, false)
         setPickerSystemBars()
         buildInterface()
@@ -134,6 +135,16 @@ class MainActivity : Activity() {
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
         setStatus("HTML2MP4 hazırdır.")
+    }
+
+    private fun enableAppAudioPlaybackCapture() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        try {
+            val audioManager = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+            audioManager.allowedCapturePolicy = android.media.AudioAttributes.ALLOW_CAPTURE_BY_ALL
+        } catch (error: Exception) {
+            android.util.Log.w("HTML2MP4", "App audio playback capture could not be enabled", error)
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
