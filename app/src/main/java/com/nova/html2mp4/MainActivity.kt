@@ -64,6 +64,7 @@ class MainActivity : Activity() {
     private var recorderScriptHandler: ScriptHandler? = null
     private var recorderBridgeAvailable = false
     private var htmlLoaded = false
+    private var activityResumed = false
     private var pendingStart = false
     private var serviceStartDispatched = false
     private var outputFormat = "916"
@@ -110,10 +111,15 @@ class MainActivity : Activity() {
                         pendingStart = false
                         serviceStartDispatched = false
                         if (!htmlLoaded) {
-                            Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
+                            if (activityResumed) {
+                                Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
+                                getSharedPreferences("html2mp4_status", Context.MODE_PRIVATE)
+                                    .edit().putBoolean("report_pending", false).apply()
+                            }
+                        } else {
+                            getSharedPreferences("html2mp4_status", Context.MODE_PRIVATE)
+                                .edit().putBoolean("report_pending", false).apply()
                         }
-                        getSharedPreferences("html2mp4_status", Context.MODE_PRIVATE)
-                            .edit().putBoolean("report_pending", false).apply()
                         restoreOrientationAfterRecording()
                         syncPickerRecordingState()
                         releaseHtmlPlaybackWait()
@@ -1133,6 +1139,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        activityResumed = true
         if (htmlLoaded) {
             enterImmersiveHtmlMode()
         } else if (::selectButton.isInitialized) {
@@ -1141,6 +1148,11 @@ class MainActivity : Activity() {
             syncPickerRecordingState()
             showUnseenRecordingReport()
         }
+    }
+
+    override fun onPause() {
+        activityResumed = false
+        super.onPause()
     }
 
     private fun syncPickerRecordingState() {

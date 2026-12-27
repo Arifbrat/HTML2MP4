@@ -2,7 +2,7 @@
 <html lang="az">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Liquid Glass Music Player — TikTok</title>
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -2811,9 +2811,9 @@
           setTimeout(() => startMarquee(true), 250);
         }
 
-        function closeSetupOnly() {
+        function closeSetupOnly(autoPlayBg = true) {
           setupModal.classList.add('hidden');
-          if (bgIsVideo && bgVideo.src) bgVideo.play().catch(() => {});
+          if (autoPlayBg && bgIsVideo && bgVideo.src) bgVideo.play().catch(() => {});
           startLoop();
           dirtyRects = true;
           requestAnimationFrame(() => {
@@ -2842,15 +2842,15 @@
             activeLrcIdx = -1;
             lrcPreviewClock = 0;
           }
-          // Hide setup before MediaProjection begins, so its first video frames
-          // contain only the player canvas rather than the settings dialog.
-          closeSetupOnly();
+          // Freeze and rewind the background before hiding setup. Do not briefly
+          // restart it: MediaProjection should begin from a stable first frame.
           if (bgIsVideo && bgVideo.src) {
             bgVideo.pause();
             try { bgVideo.currentTime = 0; } catch (_) {}
             lastBgVidUpload = 0;
             lastBgVideoTime = -1;
           }
+          closeSetupOnly(false);
         }
 
         function beginPresentation() {
