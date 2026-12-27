@@ -99,11 +99,19 @@ class RecordingService : Service() {
                     (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
                         .notify(NOTIFICATION_ID, buildNotification(status))
                 },
-                onFinished = { uri, error ->
+                onFinished = { uri, error, measuredFps ->
                     isRecording = false
                     recorder = null
-                    if (error == null && uri != null) sendStatus("stopped", "MP4 hazırdır: Movies/HTML2MP4")
-                    else sendStatus("error", error ?: "MP4 yaradılmadı")
+                    if (error == null && uri != null) {
+                        val fpsText = if (measuredFps >= 59.5) {
+                            "60 FPS"
+                        } else {
+                            "Faktiki ${"%.1f".format(Locale.US, measuredFps)} FPS (60 FPS hədəfi)"
+                        }
+                        sendStatus("stopped", "MP4 hazırdır — $fpsText: Movies/HTML2MP4")
+                    } else {
+                        sendStatus("error", error ?: "MP4 yaradılmadı")
+                    }
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
                 })
@@ -172,12 +180,14 @@ private class ScreenAudioRecorder(
     private val resultData: Intent,
     private val requestedFormat: String,
     private val onStarted: (Int, Int, Int, Int) -> Unit,
-    private val onFinished: (Uri?, String?) -> Unit
+    private val onFinished: (Uri?, String?, Double) -> Unit
 ) {
     private val stopping = AtomicBoolean(false)
     private val finished = AtomicBoolean(false)
     private val workerFailure = AtomicReference<Throwable?>(null)
     private val videoSamplesWritten = AtomicLong(0L)
+    private val videoFirstPtsUs = AtomicLong(-1L)
+    private val videoLastPtsUs = AtomicLong(-1L)
     private var sessionBaseUs = 0L
     private var captureWidth = 0
     private var captureHeight = 0
@@ -241,7 +251,11 @@ private class ScreenAudioRecorder(
         descriptor = context.contentResolver.openFileDescriptor(outputUri!!, "rw")
             ?: throw IllegalStateException("MP4 faylı açıla bilmədi")
         muxer = MediaMuxer(descriptor!!.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-        coordinator = MuxerCoordinator(muxer!!, sessionBaseUs) { videoSamplesWritten.incrementAndGet() }
+        coordinator = MuxerCoordinator(muxer!!, sessionBaseUs) { pts ->
+            videoSamplesWritten.incrementAndGet()
+            videoFirstPtsUs.compareAndSet(-1L, pts)
+            videoLastPtsUs.set(pts)
+        }
     }
 
     private fun createEncoders() {
@@ -620,7 +634,15 @@ private class ScreenAudioRecorder(
         } else if (uri != null) {
             try { context.contentResolver.delete(uri, null, null) } catch (_: Exception) {}
         }
-        mainHandler.post { onFinished(if (failure == null) uri else null, failure) }
+        val firstPts = videoFirstPtsUs.get()
+        val lastPts = videoLastPtsUs.get()
+        val sampleCount = videoSamplesWritten.get()
+        val measuredFps = if (sampleCount > 1L && firstPts >= 0L && lastPts > firstPts) {
+            (sampleCount - 1L) * 1_000_000.0 / (lastPts - firstPts).toDouble()
+        } else {
+            0.0
+        }
+        mainHandler.post { onFinished(if (failure == null) uri else null, failure, measuredFps) }
     }
 
     companion object {
@@ -637,7 +659,7 @@ private class ScreenAudioRecorder(
 private class MuxerCoordinator(
     private val muxer: MediaMuxer,
     @Volatile private var sessionBaseUs: Long,
-    private val onVideoSampleWritten: () -> Unit
+    private val onVideoSampleWritten: (Long) -> Unit
 ) {
     private data class Sample(val type: Int, val bytes: ByteArray, val pts: Long, val flags: Int)
     private var videoTrack = -1
@@ -695,7 +717,7 @@ private class MuxerCoordinator(
         }
         muxer.writeSampleData(track, ByteBuffer.wrap(sample.bytes), info)
         lastPtsByTrack[sample.type] = sample.pts
-        if (sample.type == VIDEO) onVideoSampleWritten()
+        if (sample.type == VIDEO) onVideoSampleWritten(sample.pts)
     }
 
     private fun writeDirect(type: Int, source: ByteBuffer, sourceInfo: MediaCodec.BufferInfo, pts: Long) {
@@ -711,7 +733,7 @@ private class MuxerCoordinator(
         }
         muxer.writeSampleData(track, buffer, info)
         lastPtsByTrack[type] = pts
-        if (type == VIDEO) onVideoSampleWritten()
+        if (type == VIDEO) onVideoSampleWritten(pts)
     }
 
     @Synchronized fun finish() {
