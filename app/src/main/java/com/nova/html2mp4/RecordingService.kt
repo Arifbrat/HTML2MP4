@@ -554,8 +554,6 @@ private class ScreenAudioRecorder(
                                 setInteger(MediaFormat.KEY_PRIORITY, 0)
                                 if (Build.VERSION.SDK_INT >= 29) {
                                     setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
-                                    // Surface input is already paced by the GL renderer.
-                                    setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, TARGET_FPS.toFloat())
                                 }
                             }
 
@@ -1151,6 +1149,7 @@ private class ProjectionCropRenderer(
 
     private val glThread = android.os.HandlerThread("html2mp4-crop-gl").apply { start() }
     private val glHandler = android.os.Handler(glThread.looper)
+    private val renderFrameRunnable = Runnable { renderScheduledFrame() }
     // Keep SurfaceTexture callbacks flowing while the GL thread renders/swaps 1080p frames.
     private val frameCallbackThread = android.os.HandlerThread("html2mp4-frame-callback").apply { start() }
     private val frameCallbackHandler = android.os.Handler(frameCallbackThread.looper)
@@ -1522,7 +1521,7 @@ private class ProjectionCropRenderer(
                 idealNextUptimeMs = scheduleStartUptimeMs +
                     ((scheduledFrameIndex * FRAME_INTERVAL_MS_NUMERATOR + OUTPUT_FPS / 2L) / OUTPUT_FPS)
             }
-            glHandler.postAtTime({ renderScheduledFrame() }, idealNextUptimeMs)
+            glHandler.postAtTime(renderFrameRunnable, idealNextUptimeMs)
         } catch (error: Exception) {
             if (renderFailed.compareAndSet(false, true)) {
                 Log.e("HTML2MP4", "Projection crop rendering failed", error)

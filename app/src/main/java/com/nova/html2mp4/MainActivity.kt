@@ -176,7 +176,6 @@ class MainActivity : Activity() {
 
         webView = WebView(this).apply {
             setBackgroundColor(android.graphics.Color.rgb(8, 11, 18))
-            setLayerType(View.LAYER_TYPE_HARDWARE, null)
 
             settings.apply {
                 javaScriptEnabled = true

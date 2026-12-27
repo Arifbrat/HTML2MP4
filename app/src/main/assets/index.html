@@ -277,12 +277,14 @@
         .player.is-vertical .eq-pill-inner{gap:clamp(2.4px,.65cqw,3.5px)}
         .eq-pill-bar{
           width:clamp(2.1px,.22cqw,2.8px);
-          height:24%;
-          min-height:2px;
+          height:100%;
+          min-height:0;
+          transform:scaleY(.24);
+          transform-origin:bottom center;
           border-radius:999px;
           background:linear-gradient(180deg,var(--accent-b) 0%,var(--accent-a) 100%);
           box-shadow:0 0 7px rgba(var(--accent-rgb),.52);
-          will-change:height;
+          will-change:transform;
         }
         .player.is-vertical .eq-pill-bar{width:clamp(2.2px,.62cqw,2.9px)}
 
@@ -493,6 +495,13 @@
         }
         .player.is-vertical .volume-pill{height:11.8cqw;padding:0 4.6cqw;gap:3.2cqw}
         html.has-webgl .volume-pill{background:transparent;border-color:transparent;-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:none}
+        html.has-webgl .eq-pill,
+        html.has-webgl .control.skip,
+        html.has-webgl .control.primary,
+        html.has-webgl .lrc-glass{
+          -webkit-backdrop-filter:none;
+          backdrop-filter:none;
+        }
         .pill-btn{
           appearance:none;-webkit-appearance:none;border:0;background:transparent;padding:0;margin:0;
           display:grid;place-items:center;width:1.75cqw;height:1.75cqw;color:rgba(240,245,250,.90);
@@ -1201,6 +1210,7 @@
         const reducedMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
         const TARGET_RENDER_INTERVAL_MS = 1000 / 60;
         const MAX_BG_VIDEO_TEXTURE_EDGE = 512;
+        const MAX_BG_VIDEO_UPLOAD_INTERVAL_MS = 1000 / 30;
         const MAX_DPR = 1.5;
         const MAX_AUDIO_BYTES = 250 * 1024 * 1024;
         const MAX_PLAYLIST_TRACKS = 20;
@@ -1285,6 +1295,8 @@
         const bandAvg = [0.25, 0.28, 0.35, 0.30, 0.18];
         const bandPeak = [0.55, 0.60, 0.72, 0.62, 0.45];
         let bassEnergy = 0;
+        let lastBeatUpdate = -1;
+        let lastAppliedBeat = -1;
         let isPlayingState = false;
         let playingSmooth = 0;
 
@@ -1922,16 +1934,8 @@
           if (steps > 1.5) s = s * s;
           return s;
         }
-        vec3 ambientField(vec2 px, float lodShift, float bright) {
+        float ambientMoteGlow(vec2 px) {
           vec2 uv = px / max(uRes, vec2(1.0));
-          vec2 drift = vec2(sin(uTime * 0.09), cos(uTime * 0.07)) * 0.011;
-          float zoom = 1.08 + uBass * 0.036 * uPlaying;
-          vec2 cuv = coverUV(uv + drift, uRes, uBgSize, zoom);
-          float lod = clamp(3.35 + lodShift, 1.8, 5.6);
-          float radUv = clamp(0.016 * (lod / 3.35), 0.006, 0.032);
-          float beatBright = bright * (1.0 + uBass * 0.14 * uPlaying);
-          vec3 col = boostSat(blurBg(cuv, radUv, lod), 1.24) * beatBright;
-
           vec2 bAspect = vec2(uRes.x / max(uRes.y, 1.0), 1.0);
           vec2 bp = (uv - 0.5) * bAspect;
           float moteGlow = 0.0;
@@ -1945,6 +1949,17 @@
             float dist = length(bp - center);
             moteGlow += smoothstep(rad, rad * 0.12, dist) * (0.045 + 0.032 * sin(uTime * 0.8 + fi * 1.7));
           }
+          return moteGlow;
+        }
+        vec3 ambientField(vec2 px, float lodShift, float bright, float moteGlow) {
+          vec2 uv = px / max(uRes, vec2(1.0));
+          vec2 drift = vec2(sin(uTime * 0.09), cos(uTime * 0.07)) * 0.011;
+          float zoom = 1.08 + uBass * 0.036 * uPlaying;
+          vec2 cuv = coverUV(uv + drift, uRes, uBgSize, zoom);
+          float lod = clamp(3.35 + lodShift, 1.8, 5.6);
+          float radUv = clamp(0.016 * (lod / 3.35), 0.006, 0.032);
+          float beatBright = bright * (1.0 + uBass * 0.14 * uPlaying);
+          vec3 col = boostSat(blurBg(cuv, radUv, lod), 1.24) * beatBright;
           col += mix(uAccent, vec3(0.95, 0.98, 1.0), 0.35) * moteGlow * (0.62 + uBass * 0.58 * uPlaying);
 
           vec2 pN = (px - 0.5 * uRes) / max(uRes.y, 1.0);
@@ -1953,8 +1968,8 @@
           col *= mix(1.0, 0.34, vig);
           return max(col, 0.0);
         }
-        vec3 smokedCardAt(vec2 px, float lodShift, float bright) {
-          vec3 bg = ambientField(px, lodShift, bright);
+        vec3 smokedCardAt(vec2 px, float lodShift, float bright, float moteGlow) {
+          vec3 bg = ambientField(px, lodShift, bright, moteGlow);
           float luma = dot(bg, vec3(0.299, 0.587, 0.114));
           float smokeAmt = mix(0.38, 0.64, smoothstep(0.20, 0.76, luma));
           return mix(bg, vec3(0.032, 0.036, 0.048), smokeAmt);
@@ -1968,7 +1983,8 @@
 
         void main() {
           vec2 px = gl_FragCoord.xy;
-          vec3 col = ambientField(px, 0.0, mix(0.56, 0.50, uLrcMode));
+          float moteGlow = ambientMoteGlow(px);
+          vec3 col = ambientField(px, 0.0, mix(0.56, 0.50, uLrcMode), moteGlow);
 
           if (uLrcMode < 0.5) {
             float s = max(uScale, 0.4);
@@ -2016,12 +2032,12 @@
                 vec3 rb = refract(-viewDir, nCard, 1.0 / 1.55);
                 float bend = mix(36.0 * s, 0.0, cEdgeU * cEdgeU) + rActive * 19.0 * s;
                 panelCol = vec3(
-                  ambientField(px + rr.xy * bend, bgLodShift, bgBright).r,
-                  ambientField(px + rg.xy * bend, bgLodShift, bgBright).g,
-                  ambientField(px + rb.xy * bend, bgLodShift, bgBright).b
+                  ambientField(px + rr.xy * bend, bgLodShift, bgBright, moteGlow).r,
+                  ambientField(px + rg.xy * bend, bgLodShift, bgBright, moteGlow).g,
+                  ambientField(px + rb.xy * bend, bgLodShift, bgBright, moteGlow).b
                 );
               } else {
-                panelCol = ambientField(px, bgLodShift, bgBright);
+                panelCol = ambientField(px, bgLodShift, bgBright, moteGlow);
               }
 
               float pLuma = dot(panelCol, vec3(0.299, 0.587, 0.114));
@@ -2050,11 +2066,11 @@
                 vec3 nV = squircleNormal(gV, dVol, vBezel, 1.48);
                 vec3 vBg = vU < 0.95
                   ? vec3(
-                      smokedCardAt(px + refract(-viewDir, nV, 1.0 / 1.46).xy * mix(20.0 * s, 0.0, vU * vU), -0.55, 0.92).r,
-                      smokedCardAt(px + refract(-viewDir, nV, 1.0 / 1.50).xy * mix(20.0 * s, 0.0, vU * vU), -0.55, 0.92).g,
-                      smokedCardAt(px + refract(-viewDir, nV, 1.0 / 1.55).xy * mix(20.0 * s, 0.0, vU * vU), -0.55, 0.92).b
+                      smokedCardAt(px + refract(-viewDir, nV, 1.0 / 1.46).xy * mix(20.0 * s, 0.0, vU * vU), -0.55, 0.92, moteGlow).r,
+                      smokedCardAt(px + refract(-viewDir, nV, 1.0 / 1.50).xy * mix(20.0 * s, 0.0, vU * vU), -0.55, 0.92, moteGlow).g,
+                      smokedCardAt(px + refract(-viewDir, nV, 1.0 / 1.55).xy * mix(20.0 * s, 0.0, vU * vU), -0.55, 0.92, moteGlow).b
                     )
-                  : smokedCardAt(px, -0.25, 0.86);
+                  : smokedCardAt(px, -0.25, 0.86, moteGlow);
                 vec3 vCol = mix(vBg * 1.12, vec3(0.05, 0.06, 0.08), 0.24) + vec3(0.96, 0.98, 1.0) * 0.044;
                 float vFr = fresnelSchlick(clamp(dot(nV, viewDir), 0.0, 1.0), 0.055);
                 float vSp = specSharp(nV, keyDir, viewDir, 2.0) * 0.44;
@@ -2164,6 +2180,7 @@
 
         function updateBgVideoTexture(now) {
           if (!gl || !bgTex || !bgIsVideo || bgVideo.readyState < 2) return;
+          if (lastBgVidUpload > 0 && now - lastBgVidUpload < MAX_BG_VIDEO_UPLOAD_INTERVAL_MS) return;
           const mediaTime = Number(bgVideo.currentTime) || 0;
           if (bgVideoTextureReady && Math.abs(mediaTime - lastBgVideoTime) < 0.0005) return;
           try {
@@ -2461,9 +2478,18 @@
             bassEnergy = lerp(bassEnergy, 0, clamp(dt * 6, 0, 1));
           }
 
-          eqBars.forEach((b, i) => { b.style.height = `${(barLevels[i] * 100).toFixed(1)}%`; });
-          lrcEqBars.forEach((b, i) => { b.style.height = `${(barLevels[i] * 100).toFixed(1)}%`; });
-          playBtn.style.setProperty('--beat', reducedMotion ? '0' : bassEnergy.toFixed(3));
+          const visibleEqBars = hasLrcMode ? lrcEqBars : eqBars;
+          visibleEqBars.forEach((b, i) => {
+            b.style.transform = `scaleY(${barLevels[i].toFixed(3)})`;
+          });
+          if (elapsed - lastBeatUpdate >= 1 / 30) {
+            const beat = reducedMotion ? 0 : bassEnergy;
+            if (lastAppliedBeat < 0 || Math.abs(beat - lastAppliedBeat) >= 0.012) {
+              playBtn.style.setProperty('--beat', beat.toFixed(3));
+              lastAppliedBeat = beat;
+            }
+            lastBeatUpdate = elapsed;
+          }
         }
 
         /* ============ MAIN RENDER LOOP ============ */
@@ -2473,11 +2499,8 @@
           const rafDelta = clamp(now - lastRafClock, 0, 50);
           lastRafClock = now;
           frameAccumulator += rafDelta;
-          if (frameAccumulator < TARGET_RENDER_INTERVAL_MS - 1.25) return;
-          frameAccumulator = Math.min(
-            Math.max(0, frameAccumulator - TARGET_RENDER_INTERVAL_MS),
-            TARGET_RENDER_INTERVAL_MS * 0.24
-          );
+          if (frameAccumulator < TARGET_RENDER_INTERVAL_MS - 0.5) return;
+          frameAccumulator %= TARGET_RENDER_INTERVAL_MS;
           const dt = clamp((now - lastFrameClock) * 0.001, 0.001, 0.05);
           lastFrameClock = now;
           const elapsed = (now - startClock) * 0.001;
@@ -2486,6 +2509,7 @@
               (glassCanvas.clientHeight && glassCanvas.clientHeight !== lastVH)) {
             resizeCanvas();
           }
+          if (!hasLrcMode && (dirtyRects || now < introSyncUntil)) syncRects();
           updateEq(dt, elapsed);
 
           /* Frame-accurate LRC sync (audio when loaded, preview clock otherwise) */
@@ -2506,7 +2530,6 @@
           pointerActive = lerp(pointerActive, pointerActiveTarget, clamp(dt * 4, 0, 1));
 
           if (!webglReady || !gl || !program) return;
-          if (!hasLrcMode && (dirtyRects || now < introSyncUntil)) syncRects();
           if (hasCustomBg && bgIsVideo) updateBgVideoTexture(now);
 
           const useBgUnit = hasCustomBg && bgReady;

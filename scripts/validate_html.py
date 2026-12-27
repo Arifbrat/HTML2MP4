@@ -100,7 +100,11 @@ def main() -> int:
             "let audioGraphAttempted = false;",
             "setCaptureStatus",
             "AudioContext",
-            "frameAccumulator = Math.min(",
+            "frameAccumulator %= TARGET_RENDER_INTERVAL_MS",
+            "MAX_BG_VIDEO_UPLOAD_INTERVAL_MS = 1000 / 30",
+            "ambientMoteGlow(px)",
+            "will-change:transform",
+            "html.has-webgl .lrc-glass",
             "deUnsynchronise",
             "formatFlags & 0x01",
             "textureSource = bgVideo",
@@ -128,9 +132,8 @@ def main() -> int:
             "VIDEO_WIDTH = 1080",
             "VIDEO_HEIGHT = 1920",
             "KEY_FRAME_RATE, TARGET_FPS",
-            "KEY_MAX_FPS_TO_ENCODER",
-            "setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, TARGET_FPS.toFloat())",
             "MediaFormat.KEY_OPERATING_RATE, TARGET_FPS",
+            "private val renderFrameRunnable = Runnable { renderScheduledFrame() }",
             "info.isHardwareAccelerated",
             '"minimal-operating"',
             "READ_BLOCKING",
@@ -193,6 +196,9 @@ def main() -> int:
     if "KEY_REPEAT_PREVIOUS_FRAME_AFTER" in service:
         print("ERROR: encoder must not auto-repeat frames; the capture renderer owns the 60 FPS timeline", file=sys.stderr)
         return 1
+    if "KEY_MAX_FPS_TO_ENCODER" in service:
+        print("ERROR: avoid the optional encoder max-FPS hint; the renderer timestamps the fixed 60 FPS cadence", file=sys.stderr)
+        return 1
 
     require_tokens(
         ACTIVITY,
@@ -252,11 +258,17 @@ def main() -> int:
     if "addJavascriptInterface(" in activity:
         print("ERROR: insecure addJavascriptInterface bridge must not be present", file=sys.stderr)
         return 1
+    if "setLayerType(View.LAYER_TYPE_HARDWARE" in activity:
+        print("ERROR: WebView must not be forced into an additional hardware layer", file=sys.stderr)
+        return 1
     if "installHtmlControls()" in activity:
         print("ERROR: imported HTML must not receive injected visible controls", file=sys.stderr)
         return 1
     if "marqueeTimers" in source:
         print("ERROR: marquee timer IDs must not accumulate in an unbounded list", file=sys.stderr)
+        return 1
+    if "will-change:height" in source or "style.height = " in source:
+        print("ERROR: EQ animation must not force layout through height changes", file=sys.stderr)
         return 1
     if "marqueeTimer = 0" not in source or "bgLoadToken" not in source:
         print("ERROR: bounded marquee timer and race-safe background loader are required", file=sys.stderr)
