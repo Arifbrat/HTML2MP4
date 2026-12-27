@@ -193,6 +193,8 @@ def main() -> int:
             "isInMultiWindowMode",
             "syncPickerRecordingState",
             "showUnseenRecordingReport",
+            "Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG)",
+            "ViewCompat.requestApplyInsets(root)",
             "useWideViewPort = true",
             "loadWithOverviewMode = false",
             "total > MAX_HTML_BYTES",
