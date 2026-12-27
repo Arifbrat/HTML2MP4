@@ -649,6 +649,7 @@ private class ScreenAudioRecorder(
         if (candidates.isEmpty()) throw IllegalStateException("Cihazda AAC-LC audio encoder tapılmadı")
         var lastError: Exception? = null
         for (candidate in candidates) {
+            ensureNotStopping()
             var codec: MediaCodec? = null
             try {
                 codec = MediaCodec.createByCodecName(candidate.name)
