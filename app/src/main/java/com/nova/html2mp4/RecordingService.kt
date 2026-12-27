@@ -782,7 +782,10 @@ private class ScreenAudioRecorder(
                                     Thread.sleep(3)
                                 }
                             } else if (rawRead < 0) {
-                                throw IllegalStateException("AudioRecord oxuma xətası: $rawRead")
+                                if (!stopping.get()) {
+                                    throw IllegalStateException("AudioRecord oxuma xətası: $rawRead")
+                                }
+                                // A stop request can interrupt a non-blocking read; send EOS below.
                             } else {
                                 // PCM16 stereo frames are four bytes each.
                                 pendingRead = rawRead - (rawRead % (2 * CHANNELS))

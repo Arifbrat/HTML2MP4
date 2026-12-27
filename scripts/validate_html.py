@@ -102,6 +102,7 @@ def main() -> int:
             "AudioTimestamp.TIMEBASE_MONOTONIC",
             "audioStartOffsetUs",
             "pendingRead > 0",
+            "if (!stopping.get())",
             '"minimal"',
             "VIDEO_WIDTH = 1080",
             "VIDEO_HEIGHT = 1920",
