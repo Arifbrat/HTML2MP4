@@ -53,7 +53,7 @@ class RecordingService : Service() {
         const val EXTRA_FORMAT = "output_format"
         const val EXTRA_STATE = "state"
         const val EXTRA_MESSAGE = "message"
-        private const val CHANNEL_ID = "html2mp4_recording_v3"
+        private const val CHANNEL_ID = "html2mp4_recording_v4"
         private const val LEGACY_CHANNEL_ID = "html2mp4_recording"
         private const val NOTIFICATION_ID = 2207
         @Volatile var isRecording = false
