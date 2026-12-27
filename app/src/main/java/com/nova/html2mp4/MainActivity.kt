@@ -212,7 +212,7 @@ class MainActivity : Activity() {
             isFillViewport = false
             clipToPadding = false
             overScrollMode = View.OVER_SCROLL_NEVER
-            addView(toolbar, ScrollView.LayoutParams(
+            addView(toolbar, FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ))
@@ -702,7 +702,7 @@ class MainActivity : Activity() {
               function visible(e){return !!(e&&e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden'&&getComputedStyle(e).display!=='none');}
               function refresh(){
                 var controls=[].slice.call(document.querySelectorAll('button,[role=button],input[type=button],input[type=submit]'));
-                var setup=controls.some(function(e){return e!==b&&visible(e)&&((e.innerText||e.value||'').trim().toLocaleLowerCase().indexOf('başlat')===0);});
+                var setup=controls.some(function(e){return e!==b&&visible(e)&&((e.innerText||e.value||'').trim().toLocaleLowerCase().indexOf('başlat')>=0);});
                 var nextDisplay=setup?'block':'none';
                 if(b.style.display!==nextDisplay)b.style.display=nextDisplay;
                 controls.forEach(function(e){
