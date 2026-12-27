@@ -76,6 +76,7 @@ class MainActivity : Activity() {
                 setStatus(message)
                 // Keep the user's selected orientation; starting capture must never rotate the Activity.
                 dispatchRecorderEvent(state, message)
+                if (state == "stopped" || state == "error") setAudioCapturePolicy(false)
                 if (state == "recording" || state == "error") {
                     resumeHtmlPlaybackAfterReady()
                 } else if (state == "stopped") {
@@ -95,7 +96,7 @@ class MainActivity : Activity() {
         buildInterface()
         cleanupInterruptedFiles()
         ContextCompat.registerReceiver(this, statusReceiver, IntentFilter(RecordingService.ACTION_STATUS), ContextCompat.RECEIVER_NOT_EXPORTED)
-        configureAudioCapturePolicy()
+        setAudioCapturePolicy(false)
         setStatus("HTML faylını seç. Qeyd əmrlərini HTML özü göndərəcək.")
     }
 
@@ -453,6 +454,7 @@ class MainActivity : Activity() {
                         "MediaProjection icazə məlumatı alınmadı."
                     }
                     setStatus(message)
+                    setAudioCapturePolicy(false)
                     dispatchRecorderEvent("error", message)
                     resumeHtmlPlaybackAfterReady()
                 }
@@ -543,6 +545,7 @@ class MainActivity : Activity() {
                 pendingStart = false
                 setStatus("Daxili audio icazəsi verilmədi. Mikrofon istifadə edilmir.")
                 Toast.makeText(this, "Daxili audio icazəsi verilməlidir.", Toast.LENGTH_LONG).show()
+                setAudioCapturePolicy(false)
                 dispatchRecorderEvent("error", "Audio icazəsi verilmədi")
                 resumeHtmlPlaybackAfterReady()
                 return
@@ -556,6 +559,7 @@ class MainActivity : Activity() {
                     "HTML2MP4 bildirişlərini aktiv et: Parametrlər → Tətbiqlər → HTML2MP4 → Bildirişlər.",
                     Toast.LENGTH_LONG
                 ).show()
+                setAudioCapturePolicy(false)
                 dispatchRecorderEvent("error", "Bildiriş icazəsi verilmədi")
                 resumeHtmlPlaybackAfterReady()
                 return
@@ -573,6 +577,7 @@ class MainActivity : Activity() {
     private fun onHtmlStartRequested() {
         if (pendingStart || RecordingService.isRecording) return
         pendingStart = true
+        setAudioCapturePolicy(true)
         pauseHtmlUntilRecorderReady()
         dispatchRecorderEvent("preparing", "İcazələr və qeyd sistemi hazırlanır")
         requestRecordingPermissions()
@@ -614,6 +619,7 @@ class MainActivity : Activity() {
             pendingStart = false
             toolbarScroll.visibility = if (htmlLoaded) View.GONE else View.VISIBLE
             setStatus("Qeyd başlatmaq olmadı: " + error.message)
+            setAudioCapturePolicy(false)
             dispatchRecorderEvent("error", error.message ?: "Qeyd xətası")
             resumeHtmlPlaybackAfterReady()
         }
@@ -625,9 +631,13 @@ class MainActivity : Activity() {
         setStatus("Qeyd dayandırılır, MP4 hazırlanır…")
     }
 
-    private fun configureAudioCapturePolicy() {
+    private fun setAudioCapturePolicy(enabled: Boolean) {
         val manager = getSystemService(AUDIO_SERVICE) as AudioManager
-        manager.allowedCapturePolicy = android.media.AudioAttributes.ALLOW_CAPTURE_BY_ALL
+        manager.allowedCapturePolicy = if (enabled) {
+            android.media.AudioAttributes.ALLOW_CAPTURE_BY_ALL
+        } else {
+            android.media.AudioAttributes.ALLOW_CAPTURE_BY_SYSTEM
+        }
     }
 
     private fun setStatus(message: String) {
@@ -744,6 +754,9 @@ class MainActivity : Activity() {
         fileChooserCallback?.onReceiveValue(null)
         fileChooserCallback = null
         htmlLoader.shutdownNow()
+        if (!RecordingService.isRecording) {
+            try { setAudioCapturePolicy(false) } catch (_: Exception) {}
+        }
         if (::webView.isInitialized) {
             webView.stopLoading()
             webView.removeJavascriptInterface("AndroidRecorder")
