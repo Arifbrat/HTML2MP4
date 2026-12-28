@@ -1020,12 +1020,12 @@ class MainActivity : Activity() {
                     if (total == 0L) throw IllegalStateException("HTML faylı boşdur.")
 
                     val readyDir = importDir
+                    persistSelectedHtml(File(readyDir, "index.html"), displayName)
                     runOnUiThread {
                         if (isFinishing || isDestroyed) {
                             readyDir.deleteRecursively()
                             return@runOnUiThread
                         }
-                        persistSelectedHtml(File(readyDir, "index.html"), displayName)
                         openImportedDirectory(readyDir)
                     }
                 } catch (error: Exception) {
@@ -1036,7 +1036,10 @@ class MainActivity : Activity() {
                             selectButton.text = "HTML faylını seç"
                             selectButton.visibility = View.VISIBLE
                             webView.visibility = View.GONE
+                            filesPage.visibility = View.GONE
+                            currentTab = "home"
                             setPickerSystemBars()
+                            updateNavigationState()
                             Toast.makeText(
                                 this,
                                 "HTML açılmadı: " +
@@ -1596,8 +1599,9 @@ class MainActivity : Activity() {
         } else {
             setPickerSystemBars()
             if (!htmlLoaded) {
-                selectButton.visibility = View.VISIBLE
+                selectButton.visibility = if (currentTab == "files") View.GONE else View.VISIBLE
                 syncPickerRecordingState()
+                if (currentTab == "files") filesPage.visibility = View.VISIBLE
             } else if (currentTab == "files") {
                 webView.visibility = View.GONE
                 filesPage.visibility = View.VISIBLE
