@@ -463,7 +463,7 @@ class MainActivity : Activity() {
             setBackgroundColor(0xFF080E1B.toInt())
         }
         return ScrollView(this).apply {
-            fillViewport = true
+            setFillViewport(true)
             isVerticalScrollBarEnabled = false
             addView(filesContent, ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
