@@ -539,6 +539,7 @@ class MainActivity : Activity() {
             }
         }
         updateNavigationState()
+        updateWebViewBottomInset()
     }
 
     private fun updateNavigationState() {
@@ -1447,6 +1448,7 @@ class MainActivity : Activity() {
             !RecordingService.isRecording && !RecordingService.isPreparing
         ) bottomNavigation.visibility = View.VISIBLE
         if (::filesPage.isInitialized && currentTab != "files") filesPage.visibility = View.GONE
+        updateWebViewBottomInset()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             window.attributes = window.attributes.apply {
                 layoutInDisplayCutoutMode =
@@ -1461,8 +1463,19 @@ class MainActivity : Activity() {
         if (::root.isInitialized) ViewCompat.requestApplyInsets(root)
     }
 
+    private fun updateWebViewBottomInset() {
+        if (!::webView.isInitialized) return
+        val params = webView.layoutParams as? FrameLayout.LayoutParams ?: return
+        val desired = if (chromeVisible && htmlLoaded && currentTab == "home") dp(88) else 0
+        if (params.bottomMargin != desired) {
+            params.bottomMargin = desired
+            webView.layoutParams = params
+        }
+    }
+
     private fun enterImmersiveHtmlMode() {
         chromeVisible = false
+        updateWebViewBottomInset()
         if (::bottomNavigation.isInitialized) bottomNavigation.visibility = View.GONE
         if (::filesPage.isInitialized) filesPage.visibility = View.GONE
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
