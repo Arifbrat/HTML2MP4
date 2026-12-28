@@ -19,6 +19,7 @@ import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.provider.MediaStore
 import android.view.Gravity
+import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -66,6 +67,7 @@ class MainActivity : Activity() {
     private lateinit var filesContent: LinearLayout
     private lateinit var homeNavItem: LinearLayout
     private lateinit var filesNavItem: LinearLayout
+    private lateinit var playerGestureDetector: GestureDetector
     private var currentTab = "home"
     private var chromeVisible = true
 
@@ -357,9 +359,14 @@ class MainActivity : Activity() {
                     selectButton.visibility = View.GONE
                     filesPage.visibility = View.GONE
                     webView.visibility = View.VISIBLE
-                    setPickerSystemBars()
+                    enterImmersiveHtmlMode()
                     updateNavigationState()
                     webView.requestFocus()
+                    Toast.makeText(
+                        this@MainActivity,
+                        "İdarəetmə üçün ekranın yuxarı-sol küncünə 2 dəfə toxun.",
+                        Toast.LENGTH_LONG
+                    ).show()
                     oldImportDirToDelete?.let { old ->
                         if (old != activeImportDir) old.deleteRecursively()
                         oldImportDirToDelete = null
@@ -391,6 +398,28 @@ class MainActivity : Activity() {
                     }
                 }
             }
+        }
+
+        playerGestureDetector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(event: MotionEvent): Boolean = true
+
+            override fun onDoubleTap(event: MotionEvent): Boolean {
+                if (!htmlLoaded || RecordingService.isRecording ||
+                    RecordingService.isPreparing || pendingStart || currentTab != "home"
+                ) return false
+
+                // A small top-left hot corner keeps the gesture away from the player's
+                // normal album, transport and lyric controls.
+                if (event.x <= dp(76) && event.y <= dp(76)) {
+                    revealAppControls()
+                    return true
+                }
+                return false
+            }
+        })
+        webView.setOnTouchListener { _, event ->
+            playerGestureDetector.onTouchEvent(event)
+            false
         }
 
         root.addView(
@@ -527,19 +556,38 @@ class MainActivity : Activity() {
             webView.visibility = View.GONE
             selectButton.visibility = View.GONE
             filesPage.visibility = View.VISIBLE
+            setPickerSystemBars()
             refreshFilesPage()
         } else {
             filesPage.visibility = View.GONE
             if (htmlLoaded) {
                 webView.visibility = View.VISIBLE
                 selectButton.visibility = View.GONE
+                enterImmersiveHtmlMode()
             } else {
                 webView.visibility = View.GONE
                 selectButton.visibility = View.VISIBLE
+                setPickerSystemBars()
             }
         }
         updateNavigationState()
         updateWebViewBottomInset()
+    }
+
+    private fun revealAppControls() {
+        if (!htmlLoaded || RecordingService.isRecording ||
+            RecordingService.isPreparing || pendingStart
+        ) return
+        currentTab = "home"
+        setPickerSystemBars()
+        bottomNavigation.alpha = 0f
+        bottomNavigation.animate().alpha(1f).setDuration(180L).start()
+        updateNavigationState()
+        Toast.makeText(
+            this,
+            "Faylları idarə etmək üçün «Fayllar» bölməsinə keç.",
+            Toast.LENGTH_SHORT
+        ).show()
     }
 
     private fun updateNavigationState() {
@@ -1120,7 +1168,7 @@ class MainActivity : Activity() {
         selectButton.visibility = View.GONE
         webView.visibility = View.VISIBLE
         webView.loadUrl("https://" + activeHtmlHost + "/assets/index.html")
-        setPickerSystemBars()
+        enterImmersiveHtmlMode()
         updateNavigationState()
         refreshFilesPage()
     }
@@ -1592,8 +1640,9 @@ class MainActivity : Activity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         if (htmlLoaded) {
-            if (RecordingService.isRecording || RecordingService.isPreparing) enterImmersiveHtmlMode()
-            else setPickerSystemBars()
+            if (RecordingService.isRecording || RecordingService.isPreparing ||
+                currentTab == "home"
+            ) enterImmersiveHtmlMode() else setPickerSystemBars()
             webView.evaluateJavascript(
                 "window.dispatchEvent(new CustomEvent('androidrecorderorientationchange'));",
                 null
@@ -1614,12 +1663,15 @@ class MainActivity : Activity() {
             if (!htmlLoaded) {
                 selectButton.visibility = if (currentTab == "files") View.GONE else View.VISIBLE
                 syncPickerRecordingState()
-                if (currentTab == "files") filesPage.visibility = View.VISIBLE
+                if (currentTab == "files") {
+                    filesPage.visibility = View.VISIBLE
+                }
             } else if (currentTab == "files") {
                 webView.visibility = View.GONE
                 filesPage.visibility = View.VISIBLE
             } else {
                 webView.visibility = View.VISIBLE
+                enterImmersiveHtmlMode()
             }
         }
         showUnseenRecordingReport()
