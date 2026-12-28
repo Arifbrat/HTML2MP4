@@ -516,7 +516,7 @@ private class ScreenAudioRecorder(
         captureDensityDpi = dm.densityDpi
 
         // Keep the virtual display's aspect ratio but avoid rendering pixels that
-        // the 1080p output will discard. Never upscale the source display.
+        // the 720p output will discard. Never upscale the source display.
         val (width, height) = videoSize(requestedFormat)
         val displayWidth = dm.widthPixels.coerceAtLeast(2)
         val displayHeight = dm.heightPixels.coerceAtLeast(2)
@@ -582,11 +582,11 @@ private class ScreenAudioRecorder(
 
         val bitrateOptions = intArrayOf(
             TARGET_VIDEO_BIT_RATE,
-            10_000_000,
-            8_000_000,
-            6_000_000,
+            5_000_000,
             4_000_000,
-            3_000_000
+            3_000_000,
+            2_500_000,
+            2_000_000
         )
         // Vendor codecs differ: try high-profile VBR/CBR, baseline CBR,
         // default profile, and finally mandatory keys only.
@@ -722,8 +722,8 @@ private class ScreenAudioRecorder(
                 ?: lastCodecError?.javaClass?.simpleName
                 ?: "Uyğun encoder konfiqurasiyası tapılmadı"
             throw IllegalStateException(
-                "Cihazda 1080p 60 FPS H.264 konfiqurasiyası başladılmadı. " +
-                    "Aparat H.264 encoder-ləri, 12–3 Mbps bitrate və uyğun profil " +
+                "Cihazda 720p60 H.264 konfiqurasiyası başladılmadı. " +
+                    "Aparat H.264 encoder-ləri, 6–2 Mbps bitrate və uyğun profil " +
                     "variantları yoxlanıldı; keyfiyyət və FPS səssiz şəkildə aşağı salınmadı. " +
                     "Səbəb: $detail"
             )
@@ -1187,10 +1187,10 @@ private class ScreenAudioRecorder(
     }
 
     companion object {
-        private const val VIDEO_WIDTH = 1080
-        private const val VIDEO_HEIGHT = 1920
+        private const val VIDEO_WIDTH = 720
+        private const val VIDEO_HEIGHT = 1280
         private const val TARGET_FPS = 60
-        private const val TARGET_VIDEO_BIT_RATE = 12_000_000
+        private const val TARGET_VIDEO_BIT_RATE = 6_000_000
         private const val SAMPLE_RATE = 48_000
         private const val AUDIO_BIT_RATE = 192_000
         private const val CHANNELS = 2
@@ -1249,7 +1249,7 @@ private class ProjectionCropRenderer(
     private val glThread = android.os.HandlerThread("html2mp4-crop-gl").apply { start() }
     private val glHandler = android.os.Handler(glThread.looper)
     private val renderFrameRunnable = Runnable { renderScheduledFrame() }
-    // Keep SurfaceTexture callbacks flowing while the GL thread renders/swaps 1080p frames.
+    // Keep SurfaceTexture callbacks flowing while the GL thread renders/swaps 720p frames.
     private val frameCallbackThread = android.os.HandlerThread(
         "html2mp4-frame-callback",
         android.os.Process.THREAD_PRIORITY_DISPLAY
