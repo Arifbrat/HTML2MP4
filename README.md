@@ -16,11 +16,11 @@ HTML2MP4 opens a selected HTML file in Android System WebView and records the re
 
 ## Recording profile
 
-- Portrait: **1080 × 1920**, H.264, 60 FPS target.
-- Landscape: **1920 × 1080**, H.264, 60 FPS target.
+- Portrait: **720 × 1280**, H.264, 60 FPS target (TikTok 9:16).
+- Landscape: **1280 × 720**, H.264, 60 FPS target.
 - AAC-LC audio: 48 kHz stereo, 192 kbps.
-- Default video bitrate: 12 Mbps. Compatible lower bitrate configurations are tried if an encoder rejects the preferred bitrate.
-- Encoder selection is hardware-only: software H.264 encoders are deliberately excluded to avoid CPU overload while compositing a full-screen 1080p60 stream. Hardware candidates are ranked by advertised support for the exact dimensions and frame rate.
+- Default video bitrate: 6 Mbps. Compatible lower bitrate configurations (5–2 Mbps) are tried if an encoder rejects the preferred bitrate.
+- Encoder selection is hardware-only: software H.264 encoders are deliberately excluded to avoid CPU overload while compositing a full-screen 720p60 stream. Hardware candidates are ranked by advertised support for the exact dimensions and frame rate.
 - SurfaceTexture callbacks are dispatched on a lightweight handler thread separate from the EGL rendering thread, so GPU frame rendering does not block incoming screen-frame notifications.
 - The display is kept awake while the recording Activity is visible. Android 14+ captured-app resize callbacks update the VirtualDisplay and crop surface when the selected window changes dimensions.
 - Oversized virtual displays are reduced, without upscaling, to even dimensions that retain at least the requested output dimensions when the physical display is large enough. The source aspect ratio is preserved, avoiding needless 1440p/4K compositor work.
