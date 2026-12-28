@@ -332,39 +332,6 @@ class RecordingService : Service() {
     }
 
     private fun sendStatus(state: String, message: String) {
-        val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-        manager.deleteNotificationChannel(LEGACY_CHANNEL_ID)
-        val channel = NotificationChannel(CHANNEL_ID, "HTML2MP4 qeydi", NotificationManager.IMPORTANCE_DEFAULT)
-        manager.createNotificationChannel(channel)
-    }
-
-    private fun buildNotification(message: String): Notification {
-        val openIntent = Intent(this, MainActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        }
-        val open = PendingIntent.getActivity(this, 0, openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val stopIntent = PendingIntent.getService(
-            this, 1, Intent(this, RecordingService::class.java).setAction(ACTION_STOP),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.html2mp4_notification)
-            .setContentTitle("HTML2MP4")
-            .setContentText(message)
-            .setContentIntent(open)
-            .addAction(android.R.drawable.ic_media_pause, "Çəkilişi bitir", stopIntent)
-            // Keep the stop action in the compact notification controls.
-            .setStyle(MediaStyle().setShowActionsInCompactView(0))
-            .setCategory(NotificationCompat.CATEGORY_SERVICE)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setOnlyAlertOnce(true)
-            .setOngoing(true)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .build()
-    }
-
-    private fun sendStatus(state: String, message: String) {
         getSharedPreferences("html2mp4_status", Context.MODE_PRIVATE).edit()
             .putString("last_state", state)
             .putString("last_message", message)
