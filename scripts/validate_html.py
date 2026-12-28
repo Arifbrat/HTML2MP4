@@ -122,15 +122,15 @@ def main() -> int:
         (
             'MediaFormat.createVideoFormat("video/avc", width, height)',
             "TARGET_FPS = 60",
-            "TARGET_VIDEO_BIT_RATE = 12_000_000",
+            "TARGET_VIDEO_BIT_RATE = 6_000_000",
             "KEY_MAX_B_FRAMES, 0",
             "AudioTimestamp.TIMEBASE_MONOTONIC",
             "audioStartOffsetUs",
             "pendingRead > 0",
             "if (!stopping.get())",
             '"minimal"',
-            "VIDEO_WIDTH = 1080",
-            "VIDEO_HEIGHT = 1920",
+            "VIDEO_WIDTH = 720",
+            "VIDEO_HEIGHT = 1280",
             "KEY_FRAME_RATE, TARGET_FPS",
             "MediaFormat.KEY_OPERATING_RATE, TARGET_FPS",
             "private val renderFrameRunnable = Runnable { renderScheduledFrame() }",
@@ -312,7 +312,7 @@ def main() -> int:
     print(
         f"OK: HTML parsed; {len(parser.ids)} unique ids; "
         f"{len(parser.file_inputs)} file inputs; {len(scripts)} JavaScript block(s) syntax-valid; "
-        "native 1080p60 H.264/AAC profile markers verified."
+        "native 720p60 H.264/AAC profile markers verified."
     )
     return 0
 
