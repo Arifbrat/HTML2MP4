@@ -32,6 +32,8 @@ import java.nio.ByteBuffer
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -55,7 +57,7 @@ class RecordingService : Service() {
         const val EXTRA_FORMAT = "output_format"
         const val EXTRA_STATE = "state"
         const val EXTRA_MESSAGE = "message"
-        private const val CHANNEL_ID = "html2mp4_recording_v4"
+        private const val CHANNEL_ID = "html2mp4_recording_v5"
         private const val LEGACY_CHANNEL_ID = "html2mp4_recording"
         private const val NOTIFICATION_ID = 2207
         @Volatile var isRecording = false
@@ -99,9 +101,11 @@ class RecordingService : Service() {
                 else intent.getParcelableExtra<Intent>(EXTRA_RESULT_DATA)
             if (resultData == null) throw IllegalArgumentException("MediaProjection icazəsi tapılmadı")
 
+            val requestedFormat = intent.getStringExtra(EXTRA_FORMAT) ?: "916"
+            var recordingStartedAt = 0L
             val engineReference = AtomicReference<ScreenAudioRecorder?>(null)
             val engine = ScreenAudioRecorder(this, resultCode, resultData,
-                intent.getStringExtra(EXTRA_FORMAT) ?: "916",
+                requestedFormat,
                 onStarted = onStarted@{ width, height, fps, bitRate ->
                     val activeEngine = engineReference.get() ?: return@onStarted
                     if (activeEngine.wasCancelledDuringStart() || recorder !== activeEngine) {
@@ -109,6 +113,7 @@ class RecordingService : Service() {
                     }
                     isPreparing = false
                     isRecording = true
+                    recordingStartedAt = System.currentTimeMillis()
                     val rateText = if (bitRate % 1_000_000 == 0) {
                         "${bitRate / 1_000_000} Mbps"
                     } else {
@@ -117,7 +122,7 @@ class RecordingService : Service() {
                     val status = "Qeyd gedir — ${width}×${height}, ${fps} FPS, $rateText"
                     sendStatus("recording", status)
                     (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
-                        .notify(NOTIFICATION_ID, buildNotification(status))
+                        .notify(NOTIFICATION_ID, buildNotification(status, recordingStartedAt))
                 },
                 onFinished = { uri, error, measuredFps, maxFrameGapMs, longGapCount,
                                sourceFps, repeatedOutputFrames, unconsumedSourceFrames,
@@ -169,9 +174,12 @@ class RecordingService : Service() {
                             fpsText, sourceText, sourceGapText, pipelineText, gapText, audioText,
                             dropText.takeIf { it.isNotBlank() }
                         ).joinToString("; ")
+                        appendRecordingHistory("success", report, uri, recordingStartedAt, requestedFormat)
                         sendStatus("stopped", "MP4 hazırdır — $report; Movies/HTML2MP4")
                     } else {
-                        sendStatus("error", error ?: "MP4 yaradılmadı")
+                        val failure = error ?: "MP4 yaradılmadı"
+                        appendRecordingHistory("error", failure, null, recordingStartedAt, requestedFormat)
+                        sendStatus("error", failure)
                     }
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
@@ -195,6 +203,9 @@ class RecordingService : Service() {
                             "Qeyd başlatmaq olmadı: " +
                                 (error.localizedMessage ?: error.javaClass.simpleName)
                         }
+                        if (!cancelled) {
+                            appendRecordingHistory("error", message, null, 0L, requestedFormat)
+                        }
                         sendStatus(if (cancelled) "stopped" else "error", message)
                         stopForeground(STOP_FOREGROUND_REMOVE)
                         stopSelf()
@@ -207,13 +218,120 @@ class RecordingService : Service() {
             recorder = null
             isRecording = false
             isPreparing = false
-            sendStatus("error", "Qeyd başlatmaq olmadı: " + (error.localizedMessage ?: error.javaClass.simpleName))
+            val message = "Qeyd başlatmaq olmadı: " + (error.localizedMessage ?: error.javaClass.simpleName)
+            appendRecordingHistory("error", message, null, 0L, intent.getStringExtra(EXTRA_FORMAT) ?: "916")
+            sendStatus("error", message)
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
     }
 
     private fun createNotificationChannel() {
+        val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        manager.deleteNotificationChannel(LEGACY_CHANNEL_ID)
+        manager.deleteNotificationChannel("html2mp4_recording_v4")
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            "HTML2MP4 · Creator Studio",
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = "Ekran çəkilişinin vəziyyəti və idarəetməsi"
+            enableVibration(false)
+            setShowBadge(false)
+        }
+        manager.createNotificationChannel(channel)
+    }
+
+    private fun buildNotification(message: String, startedAtMillis: Long = 0L): Notification {
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        }
+        val open = PendingIntent.getActivity(
+            this, 0, openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val stopIntent = PendingIntent.getService(
+            this, 1, Intent(this, RecordingService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val style = NotificationCompat.BigTextStyle()
+            .bigText(message)
+            .setBigContentTitle("HTML2MP4  ·  CREATOR STUDIO")
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.html2mp4_notification)
+            .setContentTitle("HTML2MP4  ·  Ekran qeydi")
+            .setContentText(message)
+            .setSubText("CREATOR STUDIO")
+            .setStyle(style)
+            .setContentIntent(open)
+            .setColor(0xFF7187F6.toInt())
+            .setColorized(true)
+            .setWhen(if (startedAtMillis > 0L) startedAtMillis else System.currentTimeMillis())
+            .setShowWhen(true)
+            .setUsesChronometer(startedAtMillis > 0L)
+            .addAction(android.R.drawable.ic_media_pause, "Çəkilişi bitir", stopIntent)
+            .setStyle(style)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOnlyAlertOnce(true)
+            .setOngoing(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
+    }
+
+    private fun appendRecordingHistory(
+        state: String,
+        message: String,
+        uri: Uri?,
+        startedAtMillis: Long,
+        format: String
+    ) {
+        try {
+            val now = System.currentTimeMillis()
+            val started = if (startedAtMillis > 0L) startedAtMillis else now
+            val fileName = uri?.let { outputName(it) } ?: "HTML2MP4 qeyd"
+            val preferences = getSharedPreferences("html2mp4_history", Context.MODE_PRIVATE)
+            val old = try {
+                JSONArray(preferences.getString("items", "[]") ?: "[]")
+            } catch (_: Exception) {
+                JSONArray()
+            }
+            val updated = JSONArray()
+            updated.put(JSONObject()
+                .put("timestamp", now)
+                .put("startedAt", started)
+                .put("durationMs", (now - started).coerceAtLeast(0L))
+                .put("state", state)
+                .put("message", message)
+                .put("uri", uri?.toString() ?: "")
+                .put("fileName", fileName)
+                .put("format", if (format == "169") "169" else "916"))
+            for (index in 0 until minOf(old.length(), 99)) {
+                old.optJSONObject(index)?.let { updated.put(it) }
+            }
+            preferences.edit().putString("items", updated.toString()).apply()
+        } catch (error: Exception) {
+            Log.w("HTML2MP4", "Recording history could not be saved", error)
+        }
+    }
+
+    private fun outputName(uri: Uri): String {
+        return try {
+            contentResolver.query(
+                uri,
+                arrayOf(MediaStore.Video.Media.DISPLAY_NAME),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            } ?: "HTML2MP4 video"
+        } catch (_: Exception) {
+            "HTML2MP4 video"
+        }
+    }
+
+    private fun sendStatus(state: String, message: String) {
         val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         manager.deleteNotificationChannel(LEGACY_CHANNEL_ID)
         val channel = NotificationChannel(CHANNEL_ID, "HTML2MP4 qeydi", NotificationManager.IMPORTANCE_DEFAULT)
