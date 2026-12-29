@@ -81,6 +81,7 @@ class MainActivity : Activity() {
     private var resolution = ExportResolution.HD_720
     private var previewTimeSec = 0.0
     private var previewPlaying = false
+    private var previewAudioComplete = false
     private var activeTab = TAB_HOME
     private var mediaPlayer: MediaPlayer? = null
     private var previewStartRealtime = 0L
@@ -100,7 +101,11 @@ class MainActivity : Activity() {
                 seekPreview.progress = (previewTimeSec * 100).toInt()
                 currentPosition.text = formatTime(previewTimeSec)
                 previewRenderer.updateTime(previewTimeSec, true)
-                val previewDuration = readDurationSec()
+                val clipDuration = readDurationSec()
+                val trackDuration = mediaPlayer?.let {
+                    runCatching { it.duration / 1000.0 }.getOrDefault(0.0)
+                } ?: 0.0
+                val previewDuration = if (clipDuration > 0.0) clipDuration else max(0.0, trackDuration - readClipStart())
                 if (previewDuration > 0.0 && previewTimeSec >= previewDuration) stopPreview()
                 else handler.postDelayed(this, 33L)
             }
@@ -697,6 +702,7 @@ class MainActivity : Activity() {
         stopPreview()
         mediaPlayer?.release()
         mediaPlayer = null
+        previewAudioComplete = false
         val uri = audioUri ?: return
         mediaPlayer = MediaPlayer().apply {
             setDataSource(this@MainActivity, uri)
@@ -707,11 +713,9 @@ class MainActivity : Activity() {
                 this@MainActivity.currentPosition.text = formatTime(readClipStart())
             }
             setOnCompletionListener {
-                previewPlaying = false
-                handler.removeCallbacks(previewTick)
-                previewTimeSec = 0.0
-                this@MainActivity.currentPosition.text = formatTime(0.0)
-                previewRenderer.updateTime(0.0, false)
+                // The chosen video may deliberately outlast this track. Keep the
+                // preview clock running through the silent visual tail.
+                previewAudioComplete = true
             }
             setOnErrorListener { _, _, _ ->
                 toast("Musiqi önizləməsi açıla bilmədi.")
@@ -733,6 +737,10 @@ class MainActivity : Activity() {
         }
         if (!player.isPlaying) {
             runCatching {
+                if (previewAudioComplete) {
+                    previewTimeSec = 0.0
+                    previewAudioComplete = false
+                }
                 player.seekTo(((readClipStart() + previewTimeSec) * 1000).toInt())
                 player.setVolume(readVolume(), readVolume())
                 player.start()
