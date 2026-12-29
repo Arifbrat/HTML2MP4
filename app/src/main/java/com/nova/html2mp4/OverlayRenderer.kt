@@ -526,6 +526,11 @@ class OverlayRenderer(context: Context) {
     private val fxBitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val fxRenderer = FxOverlayRenderer(fonts)
     private var fxBitmap: Bitmap? = null
+    private var overlayBitmap: Bitmap? = null
+    private var overlayCanvas: Canvas? = null
+    private var accentCacheCover: Bitmap? = null
+    private var accentCacheGeneration = 0
+    private var accentCachePalette: AccentPalette? = null
 
     fun renderFrame(
         width: Int,
@@ -539,12 +544,19 @@ class OverlayRenderer(context: Context) {
         lyricRowCount: Int = 1,
         showLiveIdle: Boolean = false
     ): Bitmap {
-        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
+        val bitmap = obtainOverlayBitmap(width, height)
+        val canvas = overlayCanvas ?: Canvas(bitmap).also { overlayCanvas = it }
+        canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
         val palette = if (config.themeMode == ThemeMode.ARCTIC) {
             AccentPalette.ARCTIC
         } else {
-            MediaParsers.extractAccent(cover) ?: AccentPalette.ARCTIC
+            val generation = cover.generationId
+            if (accentCacheCover !== cover || accentCacheGeneration != generation) {
+                accentCacheCover = cover
+                accentCacheGeneration = generation
+                accentCachePalette = MediaParsers.extractAccent(cover)
+            }
+            accentCachePalette ?: AccentPalette.ARCTIC
         }
         val accent = Color.rgb(palette.ar[0], palette.ar[1], palette.ar[2])
         val accentBright = Color.rgb(palette.br[0], palette.br[1], palette.br[2])
@@ -629,6 +641,23 @@ class OverlayRenderer(context: Context) {
     fun release() {
         fxBitmap?.recycle()
         fxBitmap = null
+        overlayBitmap?.recycle()
+        overlayBitmap = null
+        overlayCanvas = null
+        accentCacheCover = null
+        accentCachePalette = null
+    }
+
+    private fun obtainOverlayBitmap(width: Int, height: Int): Bitmap {
+        val current = overlayBitmap
+        if (current != null && !current.isRecycled && current.width == width && current.height == height) {
+            return current
+        }
+        current?.recycle()
+        return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
+            overlayBitmap = it
+            overlayCanvas = Canvas(it)
+        }
     }
 
     private fun obtainFxBitmap(width: Int, height: Int): Bitmap {
