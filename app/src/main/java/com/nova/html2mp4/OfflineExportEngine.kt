@@ -137,20 +137,25 @@ class OfflineExportEngine(
         var published: Uri? = null
         try {
             if (config.bgIsVideo && config.bgUri != null) bgReader = BgVideoFrameReader(context, config.bgUri, 384)
-            val audioResult = if (config.audioUri != null) {
-                onProgress(0, timeline.totalFrames, "Audio 48 kHz PCM və AAC-LC hazırlanır")
-                AudioTrackProcessor(context, timeline, cancelled) { done, total ->
-                    val completed = if (total > 0L) {
-                        (done * timeline.totalFrames / total).toInt().coerceIn(0, timeline.totalFrames)
-                    } else 0
+            val audioUri = config.audioUri ?: throw IllegalArgumentException("Musiqi faylı seçilməyib.")
+            onProgress(0, timeline.totalFrames, "Audio 48 kHz PCM və AAC-LC hazırlanır")
+            var lastAudioProgressAt = 0L
+            var lastAudioProgressPercent = -1
+            val audioResult = AudioTrackProcessor(context, timeline, cancelled) { done, total ->
+                val completed = if (total > 0L) {
+                    (done * timeline.totalFrames / total).toInt().coerceIn(0, timeline.totalFrames)
+                } else 0
+                val percent = if (total > 0L) (done * 100L / total).toInt() else 0
+                val now = SystemClock.elapsedRealtime()
+                if (percent != lastAudioProgressPercent || now - lastAudioProgressAt >= 200L || done >= total) {
                     onProgress(completed, timeline.totalFrames, "Audio emalı: " +
-                        if (total > 0L) (done * 100L / total).toString() + "%" else "hazırlanır")
-                }.encodeToAac(config.audioUri, audioFile)
-            } else null
+                        if (total > 0L) "$percent%" else "hazırlanır")
+                    lastAudioProgressAt = now
+                    lastAudioProgressPercent = percent
+                }
+            }.encodeToAac(audioUri, audioFile)
             checkNotCancelled()
-            val eq = audioResult?.frameFeatures ?: List(timeline.totalFrames) {
-                EqFrame(floatArrayOf(0.24f, 0.44f, 0.64f, 0.44f, 0.24f), 0f)
-            }
+            val eq = audioResult.frameFeatures
             onProgress(0, timeline.totalFrames, "H.264 encoder və OpenGL hazırlanır")
             val stats = encodeVideo(videoFile, config, timeline, cover, background, bgReader, lyrics, eq)
             check(stats.encodedFrames == timeline.totalFrames && stats.ptsUs.size == timeline.totalFrames) {
@@ -159,11 +164,9 @@ class OfflineExportEngine(
             check(validateFrameTimestamps(stats.ptsUs, timeline)) {
                 "Encoder-in MP4 PTS aralığı 60 FPS deyil; natamam fayl saxlanmadı."
             }
-            val finalFile = if (audioResult != null) {
-                onProgress(timeline.totalFrames, timeline.totalFrames, "Audio və video MP4-də birləşdirilir")
-                muxStreams(videoFile, audioFile, joinedFile)
-                joinedFile
-            } else videoFile
+            onProgress(timeline.totalFrames, timeline.totalFrames, "Audio və video MP4-də birləşdirilir")
+            muxStreams(videoFile, audioFile, joinedFile)
+            val finalFile = joinedFile
             checkNotCancelled()
             published = publish(finalFile)
             val elapsed = SystemClock.elapsedRealtime() - startMs
