@@ -83,6 +83,7 @@ class MainActivity : Activity() {
     private var serviceStartDispatched = false
     private var outputFormat = "916"
     private var preRecordingOrientation: Int? = null
+    private var preRecordingDisplayModeId: Int? = null
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     private var lastUserGestureAt = 0L
     private var orientationWaitAttempts = 0
@@ -1460,7 +1461,29 @@ class MainActivity : Activity() {
         if (requestedOrientation != target) requestedOrientation = target
     }
 
+    private fun lockDisplayRateForRecording() {
+        val activeDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display else windowManager.defaultDisplay
+        val currentMode = activeDisplay?.mode ?: return
+        val mode60 = activeDisplay.supportedModes
+            .filter { it.physicalWidth == currentMode.physicalWidth && it.physicalHeight == currentMode.physicalHeight }
+            .minByOrNull { kotlin.math.abs(it.refreshRate - 60f) }
+            ?.takeIf { kotlin.math.abs(it.refreshRate - 60f) <= 2f } ?: return
+        if (preRecordingDisplayModeId == null) {
+            preRecordingDisplayModeId = window.attributes.preferredDisplayModeId
+        }
+        if (window.attributes.preferredDisplayModeId != mode60.modeId) {
+            window.attributes = window.attributes.apply { preferredDisplayModeId = mode60.modeId }
+        }
+    }
+
+    private fun restoreDisplayRateAfterRecording() {
+        val previous = preRecordingDisplayModeId ?: return
+        preRecordingDisplayModeId = null
+        window.attributes = window.attributes.apply { preferredDisplayModeId = previous }
+    }
+
     private fun lockOrientationForRecording() {
+        lockDisplayRateForRecording()
         if (isInMultiWindowMode || resources.configuration.smallestScreenWidthDp >= 600) {
             preRecordingOrientation = null
             return
@@ -1472,9 +1495,10 @@ class MainActivity : Activity() {
     }
 
     private fun restoreOrientationAfterRecording() {
-        val previous = preRecordingOrientation ?: return
+        val previous = preRecordingOrientation
         preRecordingOrientation = null
-        if (requestedOrientation != previous) requestedOrientation = previous
+        if (previous != null && requestedOrientation != previous) requestedOrientation = previous
+        restoreDisplayRateAfterRecording()
     }
 
     private fun dispatchOutputFormatToHtml(format: String) {
@@ -1752,7 +1776,8 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        try { unregisterReceiver(statusReceiver) } catch (_: Exception) {}
+        if (!RecordingService.isRecording && !RecordingService.isPreparing) restoreOrientationAfterRecording()
+        try { unregisterReceiver(statusReceiver) catch (_: Exception) {}
         fileChooserCallback?.onReceiveValue(null)
         fileChooserCallback = null
         htmlLoader.shutdownNow()
