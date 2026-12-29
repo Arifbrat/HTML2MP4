@@ -146,7 +146,7 @@ vec3 sampleLrcArt(vec2 px, float zoom, float lod) {
   return boostSat(textureLod(uCoverTex, cuv, lod).rgb, 1.06);
 }
 
-void drawLrcIslands(inout vec3 col, vec2 px) {
+void drawLrcIslands(inout vec3 col, vec2 px, vec2 scenePx) {
   vec3 viewDir = vec3(0.0, 0.0, 1.0);
   vec3 keyDir = normalize(vec3(-0.34, 0.68, 0.72));
   vec3 rimDir = normalize(vec3(0.52, -0.50, 0.60));
