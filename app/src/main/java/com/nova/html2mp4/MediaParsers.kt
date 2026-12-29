@@ -419,7 +419,7 @@ object MediaParsers {
         lightTypeface: Typeface = Typeface.create("sans-serif-light", Typeface.NORMAL),
         regularTypeface: Typeface = Typeface.create("sans-serif", Typeface.NORMAL)
     ): Bitmap {
-        val edge = 1024
+        val edge = size.coerceIn(256, 1024)
         val bitmap = Bitmap.createBitmap(edge, edge, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
@@ -558,7 +558,7 @@ object MediaParsers {
         paint.textAlign = Paint.Align.LEFT
         paint.textSize = 44f
         paint.typeface = lightTypeface
-        paint.setShadowLayer(18f, 0f, 0f, Color.argb(115, 0, 0, 0))
+        paint.setShadowLayer(cssBlurToSkiaRadius(18f), 0f, 0f, Color.argb(115, 0, 0, 0))
         drawSpacedText(canvas, paint, "MIDNIGHT", edge * .815f, 19f, edge * .5f)
         paint.color = Color.argb(214, 232, 240, 248)
         paint.textSize = 24f
@@ -578,10 +578,7 @@ object MediaParsers {
             )
         }
         bitmap.setPixels(pixels, 0, edge, 0, 0, edge, edge)
-        if (size == edge) return bitmap
-        val scaled = Bitmap.createScaledBitmap(bitmap, size, size, true)
-        if (scaled !== bitmap) bitmap.recycle()
-        return scaled
+        return bitmap
     }
 
     private fun paintColor(rgb: IntArray): Int = Color.rgb(rgb[0], rgb[1], rgb[2])
