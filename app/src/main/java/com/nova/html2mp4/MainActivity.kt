@@ -953,7 +953,8 @@ class MainActivity : Activity() {
 
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
-            type = if (request == PICK_AUDIO) "audio/*" else "*/*"
+            type = "*/*"
+            if (request == PICK_AUDIO) type = "audio/*"
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
         }
         startActivityForResult(intent, request)
