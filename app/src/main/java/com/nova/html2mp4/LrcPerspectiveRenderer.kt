@@ -106,10 +106,11 @@ class LrcPerspectiveRenderer(private val context: Context) {
         stageScale: Float = 1f,
         stageOffsetYCss: Float = 0f,
         cardAlpha: Float = 1f,
-        instantMode: Boolean = false
+        instantMode: Boolean = false,
+        freezeTransitions: Boolean = false
     ) {
         if (!initialized || !visible || lines.isEmpty() || cardAlpha <= 0.001f) return
-        val lyricTime = clipStartSec + sequenceTimeSec
+        val lyricTime = clipStartSec + if (freezeTransitions) 0.0 else sequenceTimeSec
         val active = lines.indexOfLast { it.timeSec <= lyricTime }
         if (active < 0) return
 
@@ -152,7 +153,7 @@ class LrcPerspectiveRenderer(private val context: Context) {
         val enterElapsed = currentElapsed - enterDelay
         if (enterElapsed < 0.0) return
 
-        if (isInitialAtStart || instantMode) {
+        if (isInitialAtStart || instantMode || freezeTransitions) {
             drawLine(
                 text = activeLine.text,
                 width = width,
@@ -221,7 +222,7 @@ class LrcPerspectiveRenderer(private val context: Context) {
         paint.letterSpacing = LETTER_SPACING_EM
         paint.color = Color.WHITE
 
-        val padPx = max(6, ceil(26f * scale).toInt())
+        val padPx = max(6, ceil(38f * scale).toInt())
         val space = paint.measureText(" ")
         val chLimit = if (layout.portrait) 16f else 17f
         val wrapMaxW = max(
@@ -369,13 +370,8 @@ class LrcPerspectiveRenderer(private val context: Context) {
         val drawX = (bitmapW - rawWidth) * 0.5f
         val drawBaseline = bitmapH * 0.5f - (metrics.ascent + metrics.descent) * 0.5f
 
-        // HTML text-shadow: 0 6px 34px rgba(0,0,0,.48), 0 0 26px rgba(accent,.20)
-        paint.setShadowLayer(17f * scale, 0f, 6f * scale, Color.argb(122, 0, 0, 0))
-        canvas.drawText(word, drawX, drawBaseline, paint)
-        paint.setShadowLayer(
-            13f * scale, 0f, 0f,
-            Color.argb(51, Color.red(accent), Color.green(accent), Color.blue(accent))
-        )
+        // Render one crisp glyph pass; use the calibrated black CSS shadow.
+        paint.setShadowLayer(cssBlurToSkiaRadius(34f, scale), 0f, 6f * scale, Color.argb(122, 0, 0, 0))
         canvas.drawText(word, drawX, drawBaseline, paint)
         paint.clearShadowLayer()
 
@@ -464,7 +460,10 @@ class LrcPerspectiveRenderer(private val context: Context) {
             val lyricTime = clipStartSec + sequenceTimeSec
             val active = lines.indexOfLast { it.timeSec <= lyricTime }
             if (active < 0) return 1
-            val words = lines[active].text.trim().split(WHITESPACE).filter { it.isNotEmpty() }
+            val selectedLine = if (active > 0 && lyricTime - lines[active].timeSec < EXIT_DUR_SEC) {
+                lines[active - 1]
+            } else lines[active]
+            val words = selectedLine.text.trim().split(WHITESPACE).filter { it.isNotEmpty() }
             if (words.isEmpty()) return 1
 
             val baseLayout = PlayerLayout.computeLrc(width, height, formatMode, 1)
