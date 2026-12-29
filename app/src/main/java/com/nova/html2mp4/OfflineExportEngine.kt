@@ -67,7 +67,7 @@ class OfflineExportEngine(
     private val onProgress: (Int, Int, String) -> Unit
 ) {
     private data class EncoderChoice(val codec: MediaCodec, val profile: String, val bitrate: Int)
-    private data class VideoStats(val codecName: String, val profile: String, val bitrate: Int, val ptsUs: LongArray)
+    private data class VideoStats(val codecName: String, val profile: String, val bitrate: Int, val encodedFrames: Int, val ptsUs: LongArray)
 
     private class EglOutput(inputSurface: Surface) : AutoCloseable {
         private val display: EGLDisplay = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
@@ -118,6 +118,7 @@ class OfflineExportEngine(
         cleanupStalePending()
         val trackDuration = config.audioUri?.let { durationOf(it) } ?: 0.0
         val timeline = ExactTimeline(config, trackDuration)
+        require(timeline.sequenceDurationSec > 0.0) { "Musiqi müddəti müəyyən edilmədi. Video müddətini saniyə ilə daxil edin." }
         val cover = loadCover(config)
         val background = if (!config.bgIsVideo && config.bgUri != null) decodeImage(config.bgUri, 768) else cover
         val lyrics = config.lrcUri?.let { MediaParsers.readLrc(context.contentResolver, it) } ?: emptyList()
@@ -138,7 +139,9 @@ class OfflineExportEngine(
             }
             onProgress(0, timeline.totalFrames, "H.264 encoder və OpenGL hazırlanır")
             val stats = encodeVideo(videoFile, config, timeline, cover, background, bgReader, lyrics, eq)
-            check(stats.ptsUs.size == timeline.totalFrames) { "Encoder kadr sayı düzgün deyil." }
+            check(stats.encodedFrames == timeline.totalFrames && stats.ptsUs.size == timeline.totalFrames) {
+                "Encoder " + stats.encodedFrames + " kadr yazdı, gözlənilən " + timeline.totalFrames + "."
+            }
             check(validateFrameTimestamps(stats.ptsUs, timeline)) { "Encoder-in MP4 PTS aralığı 60 FPS deyil; natamam fayl saxlanmadı." }
             val finalFile = if (audioResult != null) {
                 onProgress(timeline.totalFrames, timeline.totalFrames, "Audio və video MP4-də birləşdirilir")
@@ -152,7 +155,7 @@ class OfflineExportEngine(
                 (stats.ptsUs.size - 1) * 1_000_000.0 / (stats.ptsUs.last() - stats.ptsUs.first())
             } else 60.0
             return ExportReport(
-                published, stats.ptsUs.size, timeline.totalFrames, fps,
+                published, stats.encodedFrames, timeline.totalFrames, fps,
                 config.outputWidth, config.outputHeight, timeline.sequenceDurationSec,
                 stats.codecName, stats.profile, stats.bitrate, finalFile.length(),
                 elapsed, true
@@ -218,7 +221,11 @@ class OfflineExportEngine(
         lyrics: List<LyricLine>,
         eqFrames: List<EqFrame>
     ): VideoStats {
-        val choice = selectEncoder(config.outputWidth, config.outputHeight)
+        val choice = selectEncoder(
+            config.outputWidth,
+            config.outputHeight,
+            config.resolution == ExportResolution.FHD_1080
+        )
         val codec = choice.codec
         val inputSurface = codec.createInputSurface()
         val egl = EglOutput(inputSurface)
@@ -298,7 +305,7 @@ class OfflineExportEngine(
             check(muxerStarted) { "Video encoder output format vermədi." }
             muxer.stop()
             muxerStarted = false
-            return VideoStats(codec.name, choice.profile, choice.bitrate, pts.copyOf(min(written, pts.size)))
+            return VideoStats(codec.name, choice.profile, choice.bitrate, written, pts.copyOf(min(written, pts.size)))
         } finally {
             runCatching { shader.release() }
             egl.close()
@@ -310,11 +317,11 @@ class OfflineExportEngine(
         }
     }
 
-    private fun selectEncoder(width: Int, height: Int): EncoderChoice {
+    private fun selectEncoder(width: Int, height: Int, fullHd: Boolean): EncoderChoice {
         val infos = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
             .filter { it.isEncoder && it.supportedTypes.any { t -> t.equals(MediaFormat.MIMETYPE_VIDEO_AVC, true) } }
             .sortedByDescending { runCatching { it.isHardwareAccelerated }.getOrDefault(false) }
-        val bitrates = if (width >= 1000) intArrayOf(16, 12, 10, 8, 6, 4) else intArrayOf(8, 6, 5, 4, 3, 2)
+        val bitrates = if (fullHd) intArrayOf(16, 12, 10, 8, 6, 4) else intArrayOf(8, 6, 5, 4, 3, 2)
         val profiles = listOf(
             Triple("high-vbr", MediaCodecInfo.CodecProfileLevel.AVCProfileHigh, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR),
             Triple("high-cbr", MediaCodecInfo.CodecProfileLevel.AVCProfileHigh, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR),
@@ -433,8 +440,17 @@ class OfflineExportEngine(
             ?: throw IllegalStateException("MediaStore MP4 sətri yarada bilmədi.")
         try {
             context.contentResolver.openOutputStream(uri, "w")?.use { out ->
-                FileInputStream(file).use { it.copyTo(out, 1024 * 1024) }
+                FileInputStream(file).use { input ->
+                    val buffer = ByteArray(1024 * 1024)
+                    while (true) {
+                        checkNotCancelled()
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        out.write(buffer, 0, count)
+                    }
+                }
             } ?: throw IllegalStateException("MP4 faylı yaddaşa yazılmadı.")
+            checkNotCancelled()
             val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
             check(context.contentResolver.update(uri, done, null, null) == 1) { "MP4 faylı yayımlanmadı." }
             return uri
