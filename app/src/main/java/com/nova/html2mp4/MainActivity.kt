@@ -986,7 +986,7 @@ class MainActivity : Activity() {
                     toast(it.message ?: "LRC faylı oxunmadı.")
                     emptyList()
                 }
-                lrcStatus?.setText(if (lyrics.isEmpty()) "LRC oxunmadı və ya boşdur." else "✓ " + lyrics.size + " sətir oxundu — sözlü görünüş (#16) aktivdir)
+                lrcStatus?.setText(if (lyrics.isEmpty()) "LRC oxunmadı və ya boşdur." else "✓ " + lyrics.size + " sətir oxundu — sözlü görünüş (#16) aktivdir")
                 updatePreviewConfig()
             }
         }
