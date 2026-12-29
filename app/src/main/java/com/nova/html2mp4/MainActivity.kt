@@ -1461,6 +1461,7 @@ class MainActivity : Activity() {
         if (requestedOrientation != target) requestedOrientation = target
     }
 
+    @android.annotation.SuppressLint("NewApi")
     private fun lockDisplayRateForRecording() {
         val activeDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display else windowManager.defaultDisplay
         val currentMode = activeDisplay?.mode ?: return
