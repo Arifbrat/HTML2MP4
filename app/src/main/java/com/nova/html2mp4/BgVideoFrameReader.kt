@@ -2,30 +2,71 @@ package com.nova.html2mp4
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.graphics.Matrix
+import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaCodecList
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
+import android.graphics.SurfaceTexture
 import android.net.Uri
+import android.opengl.GLES11Ext
+import android.opengl.GLES30
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.Surface
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Deterministic, bounded-size frame sampler for optional video backgrounds.
- * The sampler seeks by the export timeline rather than following wall-clock playback.
- * MediaMetadataRetriever is used as the device-compatibility fallback for codecs that
- * refuse parallel decode/encode sessions (notably some MediaTek codec combinations).
+ * Deterministic background-video source:
+ * MediaExtractor -> MediaCodec -> SurfaceTexture/OES -> 384px GLES3 FBO.
+ *
+ * A bounded MediaMetadataRetriever path remains as the compatibility fallback.
+ * Call initializeGl() only after the export EGL context is current, and releaseGl()
+ * before that context is destroyed.
  */
 class BgVideoFrameReader(
     context: Context,
-    uri: Uri,
+    private val uri: Uri,
     private val maxEdge: Int = 384
 ) : AutoCloseable {
-    private val retriever = MediaMetadataRetriever()
     private val appContext = context.applicationContext
+    private val retriever = MediaMetadataRetriever()
     val durationSec: Double
     private val rotation: Int
+
+    private var extractor: MediaExtractor? = null
+    private var decoder: MediaCodec? = null
+    private var decoderSurface: Surface? = null
+    private var surfaceTexture: SurfaceTexture? = null
+    private var externalTexture = 0
+    private var fboTexture = 0
+    private var framebuffer = 0
+    private var program = 0
+    private var vao = 0
+    private var fboWidth = 1
+    private var fboHeight = 1
+    private val transform = FloatArray(16)
+    private val frameLock = Object()
+    @Volatile private var frameAvailable = false
+    private var pendingOutputIndex = -1
+    private var pendingOutputPtsUs = -1L
+    private var inputEos = false
+    private var outputEos = false
+    private var glReady = false
+    private var glFailed = false
+    private var selectedVideoTrack = -1
+    private var decodedUntilUs = -1L
+    private var cachedSlot = Long.MIN_VALUE
     private var cachedFrame: Bitmap? = null
-    private var cachedTimeSec = Double.NaN
+    private var cachedFallbackFrame: Bitmap? = null
 
     init {
         retriever.setDataSource(appContext, uri)
@@ -35,38 +76,346 @@ class BgVideoFrameReader(
             ?.toIntOrNull()?.let { ((it % 360) + 360) % 360 } ?: 0
     }
 
+    fun initializeGl() {
+        if (glReady || glFailed) return
+        try {
+            val metadataExtractor = MediaExtractor()
+            metadataExtractor.setDataSource(appContext, uri, null)
+            for (i in 0 until metadataExtractor.trackCount) {
+                val format = metadataExtractor.getTrackFormat(i)
+                if (format.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true) {
+                    selectedVideoTrack = i
+                    break
+                }
+            }
+            check(selectedVideoTrack >= 0) { "Arxa fon videosunda video axını tapılmadı." }
+            val extractorFormat = metadataExtractor.getTrackFormat(selectedVideoTrack)
+            val mime = extractorFormat.getString(MediaFormat.KEY_MIME)
+                ?: throw IllegalArgumentException("Video MIME tipi müəyyən edilmədi.")
+            metadataExtractor.selectTrack(selectedVideoTrack)
+            extractor = metadataExtractor
+
+            val decoderInfo = findDecoder(mime)
+            val codec = if (decoderInfo != null) {
+                MediaCodec.createByCodecName(decoderInfo.name)
+            } else {
+                MediaCodec.createDecoderByType(mime)
+            }
+
+            externalTexture = IntArray(1).also { GLES30.glGenTextures(1, it, 0) }[0]
+            GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, externalTexture)
+            GLES30.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
+            GLES30.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+            GLES30.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+            GLES30.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+
+            val videoWidth = extractorFormat.getIntegerOrNull(MediaFormat.KEY_WIDTH) ?: 384
+            val videoHeight = extractorFormat.getIntegerOrNull(MediaFormat.KEY_HEIGHT) ?: 384
+            val rotated = rotation == 90 || rotation == 270
+            val sourceW = if (rotated) videoHeight else videoWidth
+            val sourceH = if (rotated) videoWidth else videoHeight
+            val ratio = min(1.0, maxEdge.toDouble() / max(sourceW, sourceH).coerceAtLeast(1))
+            fboWidth = max(1, (sourceW * ratio).roundToInt())
+            fboHeight = max(1, (sourceH * ratio).roundToInt())
+
+            surfaceTexture = SurfaceTexture(externalTexture).apply {
+                setDefaultBufferSize(fboWidth, fboHeight)
+                setOnFrameAvailableListener({
+                    synchronized(frameLock) {
+                        frameAvailable = true
+                        frameLock.notifyAll()
+                    }
+                }, Handler(Looper.getMainLooper()))
+            }
+            decoderSurface = Surface(surfaceTexture)
+            codec.configure(extractorFormat, decoderSurface, null, 0)
+            codec.start()
+            decoder = codec
+
+            fboTexture = IntArray(1).also { GLES30.glGenTextures(1, it, 0) }[0]
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, fboTexture)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR_MIPMAP_LINEAR)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_MIRRORED_REPEAT)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_MIRRORED_REPEAT)
+            GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA, fboWidth, fboHeight, 0, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, null)
+
+            framebuffer = IntArray(1).also { GLES30.glGenFramebuffers(1, it, 0) }[0]
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, framebuffer)
+            GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_TEXTURE_2D, fboTexture, 0)
+            check(GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER) == GLES30.GL_FRAMEBUFFER_COMPLETE) {
+                "Fon videosu üçün GLES FBO yaradıla bilmədi."
+            }
+            program = link(VERTEX_SHADER, FRAGMENT_SHADER)
+            val vaoIds = IntArray(1)
+            GLES30.glGenVertexArrays(1, vaoIds, 0)
+            vao = vaoIds[0]
+            GLES30.glUseProgram(program)
+            GLES30.glUniform1i(GLES30.glGetUniformLocation(program, "uVideo"), 0)
+            glReady = true
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        } catch (_: Throwable) {
+            glFailed = true
+            releaseGl()
+            releaseDecoder()
+        }
+    }
+
     @Synchronized
     fun frameAt(sequenceTimeSec: Double): Bitmap? {
         if (durationSec <= 0.0) return null
         val loopTime = ((sequenceTimeSec % durationSec) + durationSec) % durationSec
-        val frameSlot = kotlin.math.floor(loopTime * 30.0) / 30.0
-        if (cachedFrame != null && cachedTimeSec == frameSlot) return cachedFrame
-        val extracted = retriever.getFrameAtTime(
-            (frameSlot * 1_000_000.0).toLong(),
-            MediaMetadataRetriever.OPTION_CLOSEST
-        ) ?: return cachedFrame
+        val slot = (kotlin.math.floor(loopTime * 30.0) / 30.0 * 1_000_000.0).toLong()
+        if (cachedSlot == slot) return cachedFrame ?: cachedFallbackFrame
+
+        val glBitmap = if (glReady && !glFailed) {
+            runCatching { decodeToFbo(slot) }.getOrElse {
+                glFailed = true
+                releaseGl()
+                releaseDecoder()
+                null
+            }
+        } else null
+
+        val result = glBitmap ?: fallbackFrameAt(slot)
+        if (result != null) {
+            cachedFrame?.takeIf { it !== result }?.recycle()
+            cachedFallbackFrame?.takeIf { it !== result }?.recycle()
+            if (glBitmap != null) {
+                cachedFrame = result
+                cachedFallbackFrame = null
+            } else {
+                cachedFallbackFrame = result
+                cachedFrame = null
+            }
+            cachedSlot = slot
+        }
+        return result
+    }
+
+    private fun decodeToFbo(targetUs: Long): Bitmap? {
+        val codec = decoder ?: return null
+        val source = extractor ?: return null
+        if (targetUs < decodedUntilUs - 500_000L) resetDecoder()
+        if (targetUs > decodedUntilUs) pumpTo(targetUs)
+        if (cachedFrame != null && cachedSlot == targetUs) return cachedFrame
+
+        val texture = surfaceTexture ?: return null
+        texture.getTransformMatrix(transform)
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, framebuffer)
+        GLES30.glViewport(0, 0, fboWidth, fboHeight)
+        GLES30.glUseProgram(program)
+        GLES30.glBindVertexArray(vao)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, externalTexture)
+        GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(program, "uTransform"), 1, false, transform, 0)
+        GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
+        GLES30.glFinish()
+        GLES30.glPixelStorei(GLES30.GL_PACK_ALIGNMENT, 1)
+        val pixels = ByteBuffer.allocateDirect(fboWidth * fboHeight * 4).order(ByteOrder.nativeOrder())
+        GLES30.glReadPixels(0, 0, fboWidth, fboHeight, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, pixels)
+        val argb = IntArray(fboWidth * fboHeight)
+        pixels.rewind()
+        for (y in 0 until fboHeight) {
+            val targetY = fboHeight - 1 - y
+            for (x in 0 until fboWidth) {
+                val r = pixels.get().toInt() and 0xff
+                val g = pixels.get().toInt() and 0xff
+                val b = pixels.get().toInt() and 0xff
+                val a = pixels.get().toInt() and 0xff
+                argb[targetY * fboWidth + x] = Color.argb(a, r, g, b)
+            }
+        }
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        return Bitmap.createBitmap(argb, fboWidth, fboHeight, Bitmap.Config.ARGB_8888)
+    }
+
+    private fun pumpTo(targetUs: Long) {
+        val codec = decoder ?: return
+        val source = extractor ?: return
+        val info = MediaCodec.BufferInfo()
+        var idle = 0
+        var steps = 0
+        while (decodedUntilUs < targetUs && !outputEos && steps++ < 600) {
+            var worked = false
+            if (!inputEos) {
+                val inputIndex = codec.dequeueInputBuffer(0)
+                if (inputIndex >= 0) {
+                    val input = codec.getInputBuffer(inputIndex)
+                        ?: throw IllegalStateException("Fon video decoder input buffer yoxdur.")
+                    input.clear()
+                    val size = source.readSampleData(input, 0)
+                    if (size < 0) {
+                        codec.queueInputBuffer(inputIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                        inputEos = true
+                    } else {
+                        codec.queueInputBuffer(inputIndex, 0, size, source.sampleTime, 0)
+                        source.advance()
+                    }
+                    worked = true
+                }
+            }
+            val out = codec.dequeueOutputBuffer(info, 0)
+            when {
+                out == MediaCodec.INFO_TRY_AGAIN_LATER -> {}
+                out == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> worked = true
+                out >= 0 -> {
+                    val pts = info.presentationTimeUs
+                    val eos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                    if (info.size > 0 && pts <= targetUs) {
+                        codec.releaseOutputBuffer(out, true)
+                        awaitFrame()
+                        surfaceTexture?.updateTexImage()
+                        decodedUntilUs = max(decodedUntilUs, pts)
+                    } else {
+                        pendingOutputIndex = out
+                        pendingOutputPtsUs = pts
+                        if (eos) outputEos = true
+                        break
+                    }
+                    if (eos) outputEos = true
+                    worked = true
+                }
+                else -> {}
+            }
+            if (!worked) {
+                if (++idle > 30) break
+                Thread.sleep(2L)
+            } else idle = 0
+        }
+    }
+
+    private fun awaitFrame() {
+        synchronized(frameLock) {
+            val end = SystemClock.uptimeMillis() + 300L
+            while (!frameAvailable && SystemClock.uptimeMillis() < end) {
+                frameLock.wait(10L)
+            }
+            check(frameAvailable) { "SurfaceTexture fon video kadrını vaxtında vermədi." }
+            frameAvailable = false
+        }
+    }
+
+    private fun resetDecoder() {
+        val codec = decoder ?: return
+        val source = extractor ?: return
+        pendingOutputIndex = -1
+        pendingOutputPtsUs = -1L
+        inputEos = false
+        outputEos = false
+        decodedUntilUs = -1L
+        source.seekTo(0L, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+        codec.flush()
+    }
+
+    private fun fallbackFrameAt(slotUs: Long): Bitmap? {
+        val frame = retriever.getFrameAtTime(slotUs, MediaMetadataRetriever.OPTION_CLOSEST) ?: return cachedFallbackFrame
         val rotated = if (rotation != 0) {
             val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
-            Bitmap.createBitmap(extracted, 0, 0, extracted.width, extracted.height, matrix, true)
-                .also { if (it !== extracted) extracted.recycle() }
-        } else extracted
-        val ratio = minOf(1.0, maxEdge.toDouble() / max(rotated.width, rotated.height).toDouble())
+            Bitmap.createBitmap(frame, 0, 0, frame.width, frame.height, matrix, true)
+                .also { if (it !== frame) frame.recycle() }
+        } else frame
+        val ratio = min(1.0, maxEdge.toDouble() / max(rotated.width, rotated.height).toDouble())
         val targetW = max(1, (rotated.width * ratio).roundToInt())
         val targetH = max(1, (rotated.height * ratio).roundToInt())
-        val scaled = if (targetW != rotated.width || targetH != rotated.height) {
+        return if (targetW != rotated.width || targetH != rotated.height) {
             Bitmap.createScaledBitmap(rotated, targetW, targetH, true).also { if (it !== rotated) rotated.recycle() }
         } else rotated
-        cachedFrame?.recycle()
-        cachedFrame = scaled
-        cachedTimeSec = frameSlot
-        return cachedFrame
+    }
+
+    private fun findDecoder(mime: String): MediaCodecInfo? {
+        val infos = MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos
+            .filter { !it.isEncoder && it.supportedTypes.any { type -> type.equals(mime, true) } }
+            .sortedByDescending { runCatching { it.isSoftwareOnly }.getOrDefault(false) }
+        return infos.firstOrNull()
+    }
+
+    private fun releaseDecoder() {
+        runCatching { decoder?.stop() }
+        runCatching { decoder?.release() }
+        decoder = null
+        runCatching { decoderSurface?.release() }
+        decoderSurface = null
+        runCatching { surfaceTexture?.release() }
+        surfaceTexture = null
+        runCatching { extractor?.release() }
+        extractor = null
+    }
+
+    fun releaseGl() {
+        if (glReady || program != 0 || framebuffer != 0 || fboTexture != 0 || externalTexture != 0) {
+            runCatching { if (program != 0) GLES30.glDeleteProgram(program) }
+            runCatching { if (vao != 0) GLES30.glDeleteVertexArrays(1, intArrayOf(vao), 0) }
+            runCatching { if (framebuffer != 0) GLES30.glDeleteFramebuffers(1, intArrayOf(framebuffer), 0) }
+            runCatching { if (fboTexture != 0) GLES30.glDeleteTextures(1, intArrayOf(fboTexture), 0) }
+            runCatching { if (externalTexture != 0) GLES30.glDeleteTextures(1, intArrayOf(externalTexture), 0) }
+        }
+        program = 0
+        vao = 0
+        framebuffer = 0
+        fboTexture = 0
+        externalTexture = 0
+        glReady = false
     }
 
     override fun close() {
-        synchronized(this) {
-            cachedFrame?.recycle()
-            cachedFrame = null
-            runCatching { retriever.release() }
-        }
+        cachedFrame?.recycle()
+        cachedFallbackFrame?.recycle()
+        cachedFrame = null
+        cachedFallbackFrame = null
+        releaseDecoder()
+        runCatching { retriever.release() }
+    }
+
+    private fun link(vertex: String, fragment: String): Int {
+        val vs = compile(GLES30.GL_VERTEX_SHADER, vertex)
+        val fs = compile(GLES30.GL_FRAGMENT_SHADER, fragment)
+        val id = GLES30.glCreateProgram()
+        GLES30.glAttachShader(id, vs)
+        GLES30.glAttachShader(id, fs)
+        GLES30.glLinkProgram(id)
+        val status = IntArray(1)
+        GLES30.glGetProgramiv(id, GLES30.GL_LINK_STATUS, status, 0)
+        val log = GLES30.glGetProgramInfoLog(id)
+        GLES30.glDeleteShader(vs)
+        GLES30.glDeleteShader(fs)
+        check(status[0] == GLES30.GL_TRUE) { "Background OES shader link xətası: $log" }
+        return id
+    }
+
+    private fun compile(type: Int, source: String): Int {
+        val id = GLES30.glCreateShader(type)
+        GLES30.glShaderSource(id, source)
+        GLES30.glCompileShader(id)
+        val status = IntArray(1)
+        GLES30.glGetShaderiv(id, GLES30.GL_COMPILE_STATUS, status, 0)
+        val log = GLES30.glGetShaderInfoLog(id)
+        check(status[0] == GLES30.GL_TRUE) { "Background OES shader compile xətası: $log" }
+        return id
+    }
+
+    private fun MediaFormat.getIntegerOrNull(key: String): Int? =
+        if (containsKey(key)) runCatching { getInteger(key) }.getOrNull() else null
+
+    companion object {
+        private const val VERTEX_SHADER = """#version 300 es
+            precision highp float;
+            out vec2 vUv;
+            void main() {
+                vec2 p[3] = vec2[3](vec2(-1.0,-1.0), vec2(3.0,-1.0), vec2(-1.0,3.0));
+                gl_Position = vec4(p[gl_VertexID], 0.0, 1.0);
+                vUv = p[gl_VertexID] * 0.5 + 0.5;
+            }"""
+        private const val FRAGMENT_SHADER = """#version 300 es
+            #extension GL_OES_EGL_image_external_essl3 : require
+            precision highp float;
+            uniform samplerExternalOES uVideo;
+            uniform mat4 uTransform;
+            in vec2 vUv;
+            out vec4 outColor;
+            void main() {
+                vec2 uv = (uTransform * vec4(vUv, 0.0, 1.0)).xy;
+                outColor = texture(uVideo, uv);
+            }"""
     }
 }
