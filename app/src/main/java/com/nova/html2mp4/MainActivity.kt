@@ -61,7 +61,6 @@ import java.util.UUID
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.max
-import kotlin.math.roundToInt
 import kotlin.math.sin
 
 class MainActivity : androidx.activity.ComponentActivity() {
@@ -1793,30 +1792,11 @@ remove persistable grant        toast("Fayl tətbiqin yaddaşına köçürülür
         return parseTime(field.text.toString())
     }
 
-    private fun parseTime(value: String): Double {
-        val parts = value.trim().split(":")
-        return when (parts.size) {
-            3 -> {
-                val hours = parts[0].toDoubleOrNull() ?: 0.0
-                val minutes = parts[1].toDoubleOrNull() ?: 0.0
-                val seconds = parts[2].replace(',', '.').toDoubleOrNull() ?: 0.0
-                (hours * 3600.0 + minutes * 60.0 + seconds).coerceAtLeast(0.0)
-            }
-            2 -> {
-                val minutes = parts[0].toDoubleOrNull() ?: 0.0
-                val seconds = parts[1].replace(',', '.').toDoubleOrNull() ?: 0.0
-                (minutes * 60.0 + seconds).coerceAtLeast(0.0)
-            }
-            else -> value.trim().replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
-        }
-    }
+    private fun parseTime(value: String): Double = TimeFormat.parse(value)
 
-    private fun formatTime(seconds: Double): String {
-        val total = (seconds * 100.0).roundToInt().coerceAtLeast(0)
-        return (total / 6000).toString() + ":" + String.format(Locale.US, "%02d.%02d", (total / 100) % 60, total % 100)
-    }
+    private fun formatTime(seconds: Double): String = TimeFormat.formatCentiseconds(seconds)
 
-    private fun formatTimeCentiseconds(seconds: Double): String = formatTime(seconds)
+    private fun formatTimeCentiseconds(seconds: Double): String = TimeFormat.formatCentiseconds(seconds)
     private fun readVolume(): Float = volumeBar?.let { it.progress / 100f } ?: preferences.getFloat("volume", 0.72f)
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
