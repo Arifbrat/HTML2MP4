@@ -101,6 +101,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
     private var previewTimeSec = 0.0
     private var previewPlaying = false
     private var previewAudioComplete = false
+    private var previewAudioPrepared = false
     private var previewSurfaceActive = false
     private var isResumedState = false
     private var activeTab = TAB_HOME
@@ -1095,11 +1096,11 @@ class MainActivity : androidx.activity.ComponentActivity() {
 
     private fun decodePreviewBitmap(uri: Uri, maxEdge: Int): Bitmap {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        openMediaInputStream(contentResolver, uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
         require(bounds.outWidth > 0 && bounds.outHeight > 0) { "Şəkil faylı açıla bilmədi." }
         var sample = 1
         while (max(bounds.outWidth / sample, bounds.outHeight / sample) > maxEdge * 2) sample *= 2
-        return contentResolver.openInputStream(uri)?.use {
+        return openMediaInputStream(contentResolver, uri)?.use {
             BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply {
                 inSampleSize = sample
                 inPreferredConfig = Bitmap.Config.ARGB_8888
@@ -1128,6 +1129,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
         mediaPlayer?.release()
         mediaPlayer = null
         previewAudioComplete = false
+        previewAudioPrepared = false
         val uri = audioUri ?: return
         val player = MediaPlayer()
         mediaPlayer = player
@@ -1138,6 +1140,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 player.setDataSource(this@MainActivity, uri)
             }
             player.setOnPreparedListener { prepared ->
+                previewAudioPrepared = true
                 prepared.setVolume(readVolume(), readVolume())
                 previewTimeSec = 0.0
                 prepared.seekTo((readClipStart() * 1000.0).toInt())
@@ -1151,6 +1154,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
             player.setOnErrorListener { _, what, extra ->
                 Log.e("HTML2MP4", "Audio preview failed: what=$what extra=$extra")
                 previewPlaying = false
+                previewAudioPrepared = false
                 handler.removeCallbacks(previewTick)
                 if (mediaPlayer === player) mediaPlayer = null
                 runCatching { player.release() }
@@ -1208,6 +1212,10 @@ class MainActivity : androidx.activity.ComponentActivity() {
         val player = mediaPlayer
         if (player == null) {
             toast("Əvvəlcə musiqi seçin.")
+            return
+        }
+        if (!previewAudioPrepared) {
+            toast("Musiqi hazırlanır. Bir az gözləyin və yenidən başladın.")
             return
         }
         if (!player.isPlaying) {
