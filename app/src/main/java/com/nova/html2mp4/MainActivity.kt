@@ -946,7 +946,7 @@ class MainActivity : Activity() {
         val sourceUri = data?.data ?: return
         val sourceName = runCatching { displayName(sourceUri) }
             .getOrDefault(sourceUri.lastPathSegment ?: "media")
-        val sourceMime = runCatching { contentResolver.getType(sourceUri) }.getOrDefault("")
+        val sourceMime = runCatching { contentResolver.getType(sourceUri) }.getOrNull().orEmpty()
         val readGrant = data.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION
         val persistableGrant = data.flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
         if (readGrant != 0 && persistableGrant != 0) {
