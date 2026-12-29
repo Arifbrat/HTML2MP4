@@ -121,7 +121,7 @@ class MainActivity : Activity() {
             if (seek != null) {
                 seek.progress = (previewTimeSec * 100.0).toInt().coerceIn(0, seek.max)
             }
-            currentPosition?.text = formatTime(previewTimeSec)
+            currentPosition?.setText(formatTime(previewTimeSec))
             previewRenderer?.updateTime(previewTimeSec, true)
             if (previewDuration > 0.0 && previewTimeSec >= previewDuration) {
                 stopPreview()
@@ -950,7 +950,7 @@ class MainActivity : Activity() {
                 else titleEdit?.setText(displayName(uri).substringBeforeLast('.', displayName(uri)).take(100))
                 if (!id3?.artist.isNullOrBlank()) artistEdit?.setText(id3?.artist)
                 if (coverUri == null) id3?.cover?.let { updateCoverBitmap(it) }
-                audioLabel?.text = displayName(uri)
+                audioLabel?.setText(displayName(uri))
                 resetPreviewPlayer()
                 updatePreviewConfig()
             }
@@ -959,7 +959,7 @@ class MainActivity : Activity() {
                 runCatching { decodePreviewBitmap(uri, 1024) }
                     .onSuccess {
                         updateCoverBitmap(it)
-                        coverLabel?.text = displayName(uri)
+                        coverLabel?.setText(displayName(uri))
                     }
                     .onFailure { toast(it.message ?: "Şəkil açıla bilmədi.") }
                 updatePreviewConfig()
@@ -977,7 +977,7 @@ class MainActivity : Activity() {
                     bgBitmap = null
                     previewRenderer?.setBitmaps(coverBitmap, null)
                 }
-                bgLabel?.text = name + if (bgIsVideo) " · video" else " · şəkil"
+                bgLabel?.setText(name + if (bgIsVideo) " · video" else " · şəkil")
                 updatePreviewConfig()
             }
             PICK_LRC -> {
@@ -986,7 +986,7 @@ class MainActivity : Activity() {
                     toast(it.message ?: "LRC faylı oxunmadı.")
                     emptyList()
                 }
-                lrcStatus?.text = if (lyrics.isEmpty()) "LRC oxunmadı və ya boşdur." else "✓ " + lyrics.size + " sətir oxundu — sözlü görünüş (#16) aktivdir"
+                lrcStatus?.setText(if (lyrics.isEmpty()) "LRC oxunmadı və ya boşdur." else "✓ " + lyrics.size + " sətir oxundu — sözlü görünüş (#16) aktivdir)
                 updatePreviewConfig()
             }
         }
@@ -1035,7 +1035,7 @@ class MainActivity : Activity() {
                 player.setVolume(readVolume(), readVolume())
                 previewTimeSec = 0.0
                 player.seekTo((readClipStart() * 1000.0).toInt())
-                currentPosition?.text = formatTime(0.0)
+                currentPosition?.setText(formatTime(0.0))
                 updateSeekBounds(computePreviewDurationSec())
                 updateLiveSummary()
             }
@@ -1067,7 +1067,7 @@ class MainActivity : Activity() {
         previewTimeSec = 0.0
         previewAudioComplete = false
         seekPreview?.progress = 0
-        currentPosition?.text = formatTime(0.0)
+        currentPosition?.setText(formatTime(0.0))
         val player = mediaPlayer
         if (player != null) {
             runCatching {
