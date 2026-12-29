@@ -62,8 +62,8 @@ data class AccentPalette(
 object MediaParsers {
     private const val MAX_LRC_BYTES = 2 * 1024 * 1024
     private const val MAX_ID3_BYTES = 5 * 1024 * 1024
-    private val timestamp = Regex("""\[(\d{1,3}):(\d{2})(?:([.:])(\d{1,3}))?]""")
-    private val inlineTimestamp = Regex("""<\d{1,3}:\d{2}(?:[.:]\d{1,3})?>""")
+    private val timestamp = Regex("""\[(\d{1,3}):(\d{2})(?:([.:,])(\d{1,3}))?]""")
+    private val inlineTimestamp = Regex("""<\d{1,3}:\d{2}(?:[.:,]\d{1,3})?>""")
     private val metaTag = Regex("""^\[[a-z]{1,8}:[^\]]*]$""", RegexOption.IGNORE_CASE)
     private val offsetTag = Regex("""\[offset:\s*([+-]?\d+)\s*]""", RegexOption.IGNORE_CASE)
     private val multiSpace = Regex("""\s{2,}""")
