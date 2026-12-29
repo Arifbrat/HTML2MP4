@@ -53,6 +53,8 @@ import androidx.core.view.WindowInsetsCompat
 import java.io.File
 import java.io.IOException
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.UUID
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
@@ -108,6 +110,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
     private var isResumedState = false
     private var activeTab = TAB_HOME
     private var mediaPlayer: MediaPlayer? = null
+    @Volatile private var previewTrackDurationSec = 0.0
     private var previewStartRealtime = 0L
     private var previewStartOffset = 0.0
     private var coverBitmap: Bitmap? = null
@@ -320,7 +323,17 @@ class MainActivity : androidx.activity.ComponentActivity() {
         val renderer = previewRenderer
         if (surface != null && previewSurfaceActive) {
             if (renderer != null) {
-                runCatching { surface.queueEvent { renderer.releaseOnGlThread() } }
+                val released = CountDownLatch(1)
+                val queued = runCatching {
+                    surface.queueEvent {
+                        try {
+                            renderer.releaseOnGlThread()
+                        } finally {
+                            released.countDown()
+                        }
+                    }
+                }.isSuccess
+                if (queued) runCatching { released.await(750L, TimeUnit.MILLISECONDS) }
             }
             runCatching { surface.onPause() }
             previewSurfaceActive = false
@@ -817,7 +830,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 val w = surfaceWidth
                 val h = surfaceHeight
 
-                val actualTrackDuration = mediaPlayer?.let { runCatching { it.duration / 1000.0 }.getOrDefault(0.0) } ?: 0.0
+                val actualTrackDuration = previewTrackDurationSec
                 val fallbackTrackDuration = cfg.clipStartSec + max(if (cfg.clipDurationSec > 0.0) cfg.clipDurationSec else 30.0, 180.0)
                 val timeline = ExactTimeline(cfg, if (actualTrackDuration > 0.0) actualTrackDuration else fallbackTrackDuration)
                 val activePlaying = isPlayingNow && !timeline.isSilentTail(t)
@@ -937,6 +950,13 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 val uri = Uri.withAppendedPath(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, cursor.getLong(idCol).toString())
                 rows.add(Triple(uri, cursor.getString(nameCol) ?: "HTML2MP4.mp4", cursor.getLong(sizeCol)))
             }
+        }
+        val liveReportKeys = rows.map { "report:" + it.first }.toSet()
+        val staleReportKeys = preferences.all.keys.filter { it.startsWith("report:") && it !in liveReportKeys }
+        if (staleReportKeys.isNotEmpty()) {
+            preferences.edit().apply {
+                staleReportKeys.forEach { remove(it) }
+            }.apply()
         }
         if (rows.isEmpty()) content.addView(text("Hələ ixrac edilmiş video yoxdur.", 13, MUTED))
         rows.forEach { row ->
@@ -1181,6 +1201,7 @@ remove persistable grant        toast("Fayl tətbiqin yaddaşına köçürülür
 
     private fun resetPreviewPlayer() {
         stopPreview()
+        previewTrackDurationSec = 0.0
         mediaPlayer?.release()
         mediaPlayer = null
         previewAudioComplete = false
@@ -1194,6 +1215,7 @@ remove persistable grant        toast("Fayl tətbiqin yaddaşına köçürülür
             val player = MediaPlayer.create(this@MainActivity, uri)
                 ?: throw IOException("Musiqi faylı açıla bilmədi və ya format dəstəklənmir.")
             mediaPlayer = player
+            previewTrackDurationSec = player.duration.coerceAtLeast(0) / 1000.0
             previewAudioPrepared = true
             player.setVolume(readVolume(), readVolume())
             player.setOnCompletionListener {
@@ -1242,7 +1264,9 @@ remove persistable grant        toast("Fayl tətbiqin yaddaşına köçürülür
 
     private fun replayPreviewFromStart() {
         stopPreview()
+        val completed = previewAudioComplete
         previewTimeSec = 0.0
+        if (completed) resetPreviewPlayer()
         previewAudioComplete = false
         seekPreview?.progress = 0
         currentPosition?.setText(formatTime(0.0))
@@ -1409,7 +1433,12 @@ remove persistable grant        toast("Fayl tətbiqin yaddaşına köçürülür
                 coverBitmap = id3.cover
             }
         }
-        if (coverUri != null) runCatching { coverBitmap = decodePreviewBitmap(coverUri!!, 1024) }
+        if (coverUri != null) runCatching {
+            val oldCover = coverBitmap
+            val decodedCover = decodePreviewBitmap(coverUri!!, 1024)
+            coverBitmap = decodedCover
+            oldCover?.takeIf { it !== decodedCover && !it.isRecycled }?.recycle()
+        }
         if (bgUri != null && !bgIsVideo) runCatching { bgBitmap = decodePreviewBitmap(bgUri!!, 768) }
         if (lrcUri != null) runCatching { lyrics = MediaParsers.readLrc(contentResolver, lrcUri!!) }
     }
