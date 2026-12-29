@@ -57,7 +57,7 @@ REQUIRED_MARKERS = {
         "eglPresentationTimeANDROID",
         "IS_PENDING",
         "validateFrameTimestamps",
-        "Movies/HTML2MP4",
+        `Environment.DIRECTORY_MOVIES + "/HTML2MP4"`,
     ),
     "MainActivity.kt": (
         "Əsas ekran",
