@@ -78,7 +78,8 @@ REQUIRED_MARKERS = {
     ),
     "LrcPerspectiveRenderer.kt": (
         "rotateX",
-        "translateZ",
+        "Z=-260px",
+        "-260.0 * scale",
         "perspective",
         "drawFrame",
     ),
