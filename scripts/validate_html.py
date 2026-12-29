@@ -191,6 +191,12 @@ def main() -> int:
             "compareByDescending<EncoderCandidate> { it.hardware }",
             "eglSwapInterval(eglDisplay, 0)",
             "THREAD_PRIORITY_MORE_FAVORABLE",
+            '"html2mp4-muxer-writer"',
+            "ArrayBlockingQueue<WriteTask>(512)",
+            "muxer.writeSampleData(track, ByteBuffer.wrap(sample.bytes), info)",
+            "writerThread.join(10_000L)",
+            "Muxer yazma növbəsi 16 MB limitini keçdi",
+            "private fun writerLoop()",
         ),
 
         "native recording service",
