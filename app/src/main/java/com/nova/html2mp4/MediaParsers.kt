@@ -36,7 +36,7 @@ fun openMediaInputStream(resolver: ContentResolver, uri: Uri): InputStream? {
     return if (uri.scheme == "file") {
         uri.path?.let { FileInputStream(it) }
     } else {
-        openMediaInputStream(resolver, uri)
+        resolver.openInputStream(uri)
     }
 }
 
