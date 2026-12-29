@@ -290,7 +290,7 @@ class OfflineExportEngine(
                     config.outputWidth, config.outputHeight, time, config, timeline, cover, lyrics, eq
                 )
                 try {
-                    shader.drawFrame(config.outputWidth, config.outputHeight, time, bg, cover, overlay, config, eq, true)
+                    shader.drawFrame(config.outputWidth, config.outputHeight, time, bg, cover, overlay, config, eq, true, lyrics.isNotEmpty())
                     egl.present(timeline.framePresentationTimeNs(frame))
                 } finally {
                     overlay.recycle()
