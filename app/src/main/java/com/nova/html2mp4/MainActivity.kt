@@ -470,9 +470,9 @@ class MainActivity : Activity() {
             }.getOrNull() ?: return
             try {
                 s.drawFrame(
-                    w, h, timeSec, b, c, overlay, cfg, features, playing,
+                    w, h, timeSec, b, c, overlay, cfg, features, playing && !timeline.isSilentTail(timeSec),
                     lyrics.isNotEmpty(), lyrics, cfg.clipStartSec,
-                    timeline.lyricsAllowed(timeSec)
+                    timeline.lyricsAllowed(timeSec), overlays.stageScaleAt(timeSec, cfg, timeline)
                 )
             } catch (_: Throwable) {
                 android.opengl.GLES30.glClearColor(.02f, .03f, .06f, 1f)
