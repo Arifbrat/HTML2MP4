@@ -49,7 +49,7 @@ class OverlayRenderer {
         val palette = if (config.themeMode == ThemeMode.ARCTIC) AccentPalette.ARCTIC else MediaParsers.extractAccent(cover) ?: AccentPalette.ARCTIC
         val accent = Color.rgb(palette.ar[0], palette.ar[1], palette.ar[2])
         val accentBright = Color.rgb(palette.br[0], palette.br[1], palette.br[2])
-        val lrc = lyrics.isNotEmpty()
+        val lrc = lyrics.isNotEmpty() && timeline.lyricsAllowed(timeSec)
 
         if (config.fxIntroEnabled && timeSec < ExactTimeline.INTRO_DUR + ExactTimeline.INTRO_DISSOLVE_DUR) {
             drawIntro(canvas, width, height, timeSec, scale, accent, accentBright, config, cover, timeline, lyrics, eq, lrc)
