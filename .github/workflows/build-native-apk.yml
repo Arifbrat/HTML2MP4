@@ -37,6 +37,13 @@ jobs:
           test -f liquid_glass_native/app/build.gradle.kts
           test -f liquid_glass_native/app/src/main/java/com/nova/liquidglass/MainActivity.kt
 
+      - name: Diagnose Kotlin compile errors
+        run: |
+          echo '--- GlassViews.kt ---'
+          grep -n -C 5 'clipRoundRect' liquid_glass_native/app/src/main/java/com/nova/liquidglass/GlassViews.kt || true
+          echo '--- MainActivity.kt ---'
+          grep -n -C 5 'singleLine' liquid_glass_native/app/src/main/java/com/nova/liquidglass/MainActivity.kt || true
+
       - name: Build debug APK
         working-directory: liquid_glass_native
         run: gradle --no-daemon :app:assembleDebug
