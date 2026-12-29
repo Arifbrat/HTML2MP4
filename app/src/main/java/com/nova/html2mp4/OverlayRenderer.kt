@@ -1,5 +1,6 @@
 package com.nova.html2mp4
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -24,14 +25,15 @@ import kotlin.math.sin
  * Software overlay renderer shared by preview and offline export.
  * Coordinates are derived from the same 9:16 / 16:9 CSS reference proportions.
  */
-class OverlayRenderer {
+class OverlayRenderer(context: Context) {
+    private val fonts = InterFonts.load(context)
     private val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val white = Color.rgb(247, 251, 255)
     private val muted = Color.argb(190, 232, 240, 248)
     private val clearPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR) }
-    private val textTypeface = Typeface.create("sans-serif", Typeface.NORMAL)
-    private val mediumTypeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-    private val semiTypeface = Typeface.create("sans-serif", Typeface.BOLD)
+    private val textTypeface = fonts.regular
+    private val mediumTypeface = fonts.medium
+    private val semiTypeface = fonts.semiBold
 
     fun renderFrame(
         width: Int,
