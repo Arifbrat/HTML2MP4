@@ -54,6 +54,7 @@ class AudioTrackProcessor(
         var audioTrackIndex = -1
         val features = ArrayList<EqFrame>(timeline.totalFrames)
         var samplesQueued = 0L
+        var nextOutputSampleFrame = 0L
         var decoderEos = false
         var encoderEos = false
         var sourceRate = 48_000
@@ -172,46 +173,77 @@ class AudioTrackProcessor(
                 sourceRate = fmt.intOr(MediaFormat.KEY_SAMPLE_RATE, sourceRate).coerceAtLeast(1)
                 sourceChannels = fmt.intOr(MediaFormat.KEY_CHANNEL_COUNT, sourceChannels).coerceIn(1, 8)
                 pcmEncoding = fmt.intOr(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
+                require(pcmEncoding == AudioFormat.ENCODING_PCM_16BIT || pcmEncoding == AudioFormat.ENCODING_PCM_FLOAT) {
+                    "Audio decoder dəstəklənməyən PCM formatı qaytardı: $pcmEncoding"
+                }
                 val bytesPerSample = if (pcmEncoding == AudioFormat.ENCODING_PCM_FLOAT) 4 else 2
                 val bytesPerFrame = sourceChannels * bytesPerSample
                 val framesInBuffer = info.size / bytesPerFrame
                 if (framesInBuffer <= 0) return
-                val ptsUs = info.presentationTimeUs
-                val firstFrame = if (ptsUs < clipStartUs) {
-                    ceil((clipStartUs - ptsUs).toDouble() * sourceRate / 1_000_000.0).toInt().coerceIn(0, framesInBuffer)
-                } else 0
-                if (firstFrame >= framesInBuffer) return
 
-                val inFrames = framesInBuffer - firstFrame
-                val outFrames = (inFrames.toDouble() * ExactTimeline.AUDIO_SAMPLE_RATE / sourceRate).roundToInt().coerceAtLeast(1)
-                val pcm = ShortArray(outFrames * 2)
+                val bufferStartUs = info.presentationTimeUs
+                val bufferEndUs = bufferStartUs + framesInBuffer.toLong() * 1_000_000L / sourceRate
+                val clipStartUs = (timeline.safeClipStartSec * 1_000_000.0).toLong()
+                if (bufferEndUs <= clipStartUs) return
+
+                val estimatedFrames = ceil(
+                    (bufferEndUs - maxOf(bufferStartUs, clipStartUs)).toDouble() *
+                        ExactTimeline.AUDIO_SAMPLE_RATE / 1_000_000.0
+                ).toInt().coerceAtLeast(1) + 2
+                val pcm = ShortArray(estimatedFrames * 2)
+                var written = 0
+
                 fun readSample(frame: Int, channel: Int): Float {
-                    val srcChannel = if (sourceChannels == 1) 0 else channel.coerceAtMost(sourceChannels - 1)
-                    val byteIndex = info.offset + (firstFrame + frame) * bytesPerFrame + srcChannel * bytesPerSample
+                    val base = info.offset + frame * bytesPerFrame
+                    if (sourceChannels == 1) {
+                        val mono = if (pcmEncoding == AudioFormat.ENCODING_PCM_FLOAT) {
+                            buffer.order(ByteOrder.LITTLE_ENDIAN).getFloat(base).coerceIn(-1f, 1f)
+                        } else {
+                            buffer.order(ByteOrder.LITTLE_ENDIAN).getShort(base).toFloat() / 32768f
+                        }
+                        return mono
+                    }
+                    val srcChannel = if (channel == 0) 0 else 1
+                    val byteIndex = base + srcChannel * bytesPerSample
                     return if (pcmEncoding == AudioFormat.ENCODING_PCM_FLOAT) {
                         buffer.order(ByteOrder.LITTLE_ENDIAN).getFloat(byteIndex).coerceIn(-1f, 1f)
                     } else {
                         buffer.order(ByteOrder.LITTLE_ENDIAN).getShort(byteIndex).toFloat() / 32768f
                     }
                 }
-                var written = 0
-                for (outFrame in 0 until outFrames) {
-                    if (samplesQueued + written / 2 >= timeline.totalAudioSamples) break
-                    val position = outFrame.toDouble() * sourceRate / ExactTimeline.AUDIO_SAMPLE_RATE
-                    val i0 = floor(position).toInt().coerceIn(0, inFrames - 1)
-                    val i1 = min(i0 + 1, inFrames - 1)
-                    val frac = (position - i0).toFloat()
+
+                // Use absolute output sample timestamps. This carries the fractional resampling
+                // phase across decoder buffers and avoids per-buffer rounding gaps/duplicates.
+                while (nextOutputSampleFrame < timeline.totalAudioSamples) {
+                    val sequenceTimeUs = nextOutputSampleFrame * 1_000_000L / ExactTimeline.AUDIO_SAMPLE_RATE
+                    val sourceTimeUs = clipStartUs + sequenceTimeUs
+                    if (sourceTimeUs >= bufferEndUs) break
+                    if (sourceTimeUs < bufferStartUs) {
+                        // A timestamp gap in the source stream is represented as digital silence.
+                        pcm[written++] = 0
+                        pcm[written++] = 0
+                        analyser.accept(0f)
+                        nextOutputSampleFrame++
+                        continue
+                    }
+                    val sourcePosition = (sourceTimeUs - bufferStartUs).toDouble() *
+                        sourceRate / 1_000_000.0
+                    val i0 = floor(sourcePosition).toInt().coerceIn(0, framesInBuffer - 1)
+                    val i1 = min(i0 + 1, framesInBuffer - 1)
+                    val fraction = (sourcePosition - i0).toFloat().coerceIn(0f, 1f)
                     var mono = 0f
+                    val gain = timeline.audioGainAt(nextOutputSampleFrame.toDouble() / ExactTimeline.AUDIO_SAMPLE_RATE)
                     for (channel in 0..1) {
-                        val raw = readSample(i0, channel) * (1f - frac) + readSample(i1, channel) * frac
-                        val seqSample = samplesQueued + written / 2
-                        val gain = timeline.audioGainAtSample(seqSample)
+                        val raw = readSample(i0, channel) * (1f - fraction) +
+                            readSample(i1, channel) * fraction
                         val value = (raw * gain).coerceIn(-1f, 1f)
                         pcm[written++] = (value * 32767f).roundToInt().toShort()
                         mono += value
                     }
                     analyser.accept(mono * 0.5f)
+                    nextOutputSampleFrame++
                 }
+
                 if (written > 0) {
                     queuePcm(pcm, written)
                     features.addAll(analyser.drainFrames())
