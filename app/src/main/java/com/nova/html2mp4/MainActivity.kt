@@ -1155,23 +1155,16 @@ class MainActivity : androidx.activity.ComponentActivity() {
         previewAudioComplete = false
         previewAudioPrepared = false
         val uri = audioUri ?: return
-        val player = MediaPlayer()
-        mediaPlayer = player
+
         try {
-            if (uri.scheme == "file") {
-                player.setDataSource(uri.path ?: throw IOException("Musiqi faylının yolu tapılmadı."))
-            } else {
-                player.setDataSource(this@MainActivity, uri)
-            }
-            player.setOnPreparedListener { prepared ->
-                previewAudioPrepared = true
-                prepared.setVolume(readVolume(), readVolume())
-                previewTimeSec = 0.0
-                prepared.seekTo((readClipStart() * 1000.0).toInt())
-                this@MainActivity.currentPosition?.setText(formatTime(0.0))
-                updateSeekBounds(computePreviewDurationSec())
-                updateLiveSummary()
-            }
+            // MediaPlayer.create() completes preparation before returning. This avoids
+            // the INVALID_OPERATION (-38) callback seen on some Android media providers
+            // when prepareAsync() is used after importing a private file URI.
+            val player = MediaPlayer.create(this@MainActivity, uri)
+                ?: throw IOException("Musiqi faylı açıla bilmədi və ya format dəstəklənmir.")
+            mediaPlayer = player
+            previewAudioPrepared = true
+            player.setVolume(readVolume(), readVolume())
             player.setOnCompletionListener {
                 previewAudioComplete = true
             }
@@ -1185,11 +1178,16 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 toast("Musiqi önizləməsi açıla bilmədi (kod $what/$extra).")
                 true
             }
-            player.prepareAsync()
+            previewTimeSec = 0.0
+            currentPosition?.setText(formatTime(0.0))
+            updateSeekBounds(computePreviewDurationSec())
+            updateLiveSummary()
         } catch (error: Exception) {
             Log.e("HTML2MP4", "Audio preview initialization failed", error)
-            if (mediaPlayer === player) mediaPlayer = null
-            runCatching { player.release() }
+            if (mediaPlayer != null && !previewAudioPrepared) {
+                runCatching { mediaPlayer?.release() }
+                mediaPlayer = null
+            }
             toast(error.message ?: "Musiqi önizləməsi açıla bilmədi.")
         }
     }
