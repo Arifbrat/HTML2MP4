@@ -20,6 +20,7 @@ class LiquidGlassShader {
     private val sceneLocations = HashMap<String, Int>()
     private var lastCover: Bitmap? = null
     private var lastBackground: Bitmap? = null
+    private var lrcRenderer: LrcPerspectiveRenderer? = null
     private var initialized = false
 
     fun initialize(context: Context) {
@@ -28,6 +29,7 @@ class LiquidGlassShader {
         check(version.contains("OpenGL ES 3")) { "Bu cihazda OpenGL ES 3.0 yoxdur. Native export üçün ES3 tələb olunur." }
         val fragment = context.assets.open("shaders/liquid_glass.frag").bufferedReader().use { it.readText() }
         sceneProgram = link(VERTEX_SHADER, fragment)
+        lrcRenderer = LrcPerspectiveRenderer(context).apply { initialize() }
         overlayProgram = link(VERTEX_SHADER, OVERLAY_FRAGMENT_SHADER)
         val vaoIds = IntArray(1)
         GLES30.glGenVertexArrays(1, vaoIds, 0)
@@ -64,7 +66,10 @@ class LiquidGlassShader {
         config: ExportConfig,
         features: EqFrame,
         playing: Boolean,
-        hasLrc: Boolean = false
+        hasLrc: Boolean = false,
+        lrcLines: List<LyricLine> = emptyList(),
+        clipStartSec: Double = 0.0,
+        lyricsVisible: Boolean = true
     ) {
         check(initialized) { "LiquidGlassShader.initialize(context) çağırılmayıb." }
         GLES30.glViewport(0, 0, width, height)
@@ -176,6 +181,13 @@ class LiquidGlassShader {
         GLES30.glUniform4f(loc("uRipple"), width * 0.5f, height * 0.5f, rippleAge, if (playing && !hasLrc) 0.30f else 0f)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
 
+        if (hasLrc && lrcLines.isNotEmpty()) {
+            lrcRenderer?.drawFrame(
+                width, height, timeSec, clipStartSec, lrcLines, config.formatMode,
+                lyricsVisible, Color.rgb(palette.ar[0], palette.ar[1], palette.ar[2])
+            )
+        }
+
         uploadOverlay(textures[2], overlay)
         GLES30.glEnable(GLES30.GL_BLEND)
         GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA)
@@ -253,6 +265,8 @@ class LiquidGlassShader {
 
     fun release() {
         if (!initialized) return
+        lrcRenderer?.release()
+        lrcRenderer = null
         GLES30.glDeleteProgram(sceneProgram)
         GLES30.glDeleteProgram(overlayProgram)
         GLES30.glDeleteVertexArrays(1, intArrayOf(vao), 0)
