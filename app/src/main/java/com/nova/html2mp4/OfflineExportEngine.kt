@@ -240,7 +240,7 @@ class OfflineExportEngine(
         val info = MediaCodec.BufferInfo()
         try {
             muxer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-            shader.initialize()
+            shader.initialize(context)
             codec.start()
 
             fun drain(end: Boolean) {
