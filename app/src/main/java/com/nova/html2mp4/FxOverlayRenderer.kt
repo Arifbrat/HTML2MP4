@@ -333,7 +333,8 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
             intArrayOf(Color.TRANSPARENT, withAlpha(bright, alpha * .28), withAlpha(accent, alpha * .14), Color.TRANSPARENT),
             floatArrayOf(0f, .44f, .6f, 1f), Shader.TileMode.CLAMP)
         canvas.save()
-        canvas.clipRoundRect(rect, rect.height() * .5f, rect.height() * .5f)
+        val clip = Path().apply { addRoundRect(rect, rect.height() * .5f, rect.height() * .5f, Path.Direction.CW) }
+        canvas.clipPath(clip)
         canvas.skew(-.28f, 0f)
         canvas.drawRect(center - width, rect.top, center + width, rect.bottom, fill)
         canvas.restore()
@@ -580,7 +581,8 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
         }
         val total = max(1e-4, weight.sum())
         var sum = 0.0
-        return weight.map { w -> sum += w; .80 + sum/total * text.length*.066.coerceIn(.50,.98) }
+        val span = (text.length * .066).coerceIn(.50, .98)
+        return weight.map { w -> sum += w; .80 + sum/total * span }
     }
 
     private fun portalRect(width: Int, height: Int, config: ExportConfig, lrc: Boolean): RectF {
@@ -650,7 +652,6 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
         val x=t.coerceIn(0.0,1.0); if(x==0.0||x==1.0)return x
         return 2.0.pow(-9.2*x)*sin((x*9.2-.75)*(2*PI/3))*(1-x*x)+1
     }
-    private fun smoother(a:Double,b:Double,t:Double,unused:Boolean=false)=smoother(a,b,t)
     private fun lerp(a:Double,b:Double,t:Double)=a+(b-a)*t
     private fun withAlpha(color:Int,alpha:Double)=Color.argb((alpha.coerceIn(0.0,1.0)*255).toInt(),Color.red(color),Color.green(color),Color.blue(color))
 
