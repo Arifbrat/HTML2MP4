@@ -146,11 +146,11 @@
 
         /* Cinematic Intro Animation */
         @keyframes cardIntro169{
-          0%{opacity:0;transform:scale(.94) translateY(10px);filter:blur(10px)}
+          0%{opacity:0;transform:scale(.94) translateY(10px);filter:none}
           100%{opacity:1;transform:scale(1) translateY(0);filter:blur(0px)}
         }
         @keyframes cardIntro916{
-          0%{opacity:0;transform:translateY(calc(-4% + 12px)) scale(.94);filter:blur(10px)}
+          0%{opacity:0;transform:translateY(calc(-4% + 12px)) scale(.94);filter:none}
           100%{opacity:1;transform:translateY(-4%) scale(1);filter:blur(0px)}
         }
         .player.is-landscape.intro-anim{animation:cardIntro169 .85s cubic-bezier(.18,.9,.26,1) both}
@@ -1209,6 +1209,7 @@
 
         const reducedMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
         const TARGET_RENDER_INTERVAL_MS = 1000 / 60;
+        const RENDER_TOLERANCE_MS = 2.5;
         const MAX_BG_VIDEO_TEXTURE_EDGE = 512;
         const MAX_BG_VIDEO_UPLOAD_INTERVAL_MS = 1000 / 30;
         const MAX_DPR = 1.5;
@@ -1331,8 +1332,7 @@
         };
         const startClock = performance.now();
         let lastFrameClock = startClock;
-        let lastRafClock = startClock;
-        let frameAccumulator = 0;
+        let nextRenderAtMs = 0;
         let rafId = 0;
 
         audio.volume = 0.72;
@@ -2496,11 +2496,12 @@
         function renderFrame(now) {
           if (!loopRunning || document.visibilityState === 'hidden') { rafId = 0; return; }
           rafId = requestAnimationFrame(renderFrame);
-          const rafDelta = clamp(now - lastRafClock, 0, 50);
-          lastRafClock = now;
-          frameAccumulator += rafDelta;
-          if (frameAccumulator < TARGET_RENDER_INTERVAL_MS - 0.5) return;
-          frameAccumulator %= TARGET_RENDER_INTERVAL_MS;
+          if (nextRenderAtMs === 0) nextRenderAtMs = now;
+          if (now + RENDER_TOLERANCE_MS < nextRenderAtMs) return;
+          nextRenderAtMs += TARGET_RENDER_INTERVAL_MS;
+          while (nextRenderAtMs <= now) {
+            nextRenderAtMs += TARGET_RENDER_INTERVAL_MS;
+          }
           const dt = clamp((now - lastFrameClock) * 0.001, 0.001, 0.05);
           lastFrameClock = now;
           const elapsed = (now - startClock) * 0.001;
@@ -2566,8 +2567,7 @@
           if (loopRunning || document.visibilityState === 'hidden') return;
           loopRunning = true;
           lastFrameClock = performance.now();
-          lastRafClock = lastFrameClock;
-          frameAccumulator = 0;
+          nextRenderAtMs = 0;
           rafId = requestAnimationFrame(renderFrame);
         }
 
