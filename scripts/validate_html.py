@@ -159,6 +159,7 @@ def main() -> int:
             "addMatchingUsage(android.media.AudioAttributes.USAGE_GAME)",
             "frameCallbackThread",
             "frameCallbackHandler",
+            "THREAD_PRIORITY_DISPLAY",
             "THREAD_PRIORITY_MORE_FAVORABLE",
             "eglSwapDurationTotalNs",
             "sourceLongGapCount",
