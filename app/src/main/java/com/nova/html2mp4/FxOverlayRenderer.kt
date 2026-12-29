@@ -461,12 +461,12 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
     private fun drawOrbs(canvas: Canvas, cx: Float, cy: Float, dimension: Float, progress: Double, alpha: Double,
                          accent: Int, bright: Int, back: Boolean) {
         for (i in 0 until 6) {
-            val startPhase = if (back) TAU / 12.0 else 0.0
+            val startPhase = if (back) FX_TAU / 12.0 else 0.0
             val direction = if (back) -1.0 else 1.0
             fun point(p: Double): Pair<Float, Float> {
                 val radius = dimension * (if (back) .49f else .59f) * if (p < .16) exp3(p / .16).toFloat() else
                     (1.0 - expIn3((p - .16) / .84)).toFloat()
-                val angle = i / 6.0 * TAU + startPhase + direction * expInOut(p) * if (back) 1.85 else 2.25
+                val angle = i / 6.0 * FX_TAU + startPhase + direction * expInOut(p) * if (back) 1.85 else 2.25
                 return Pair(cx + cos(angle).toFloat() * radius, cy + sin(angle).toFloat() * radius)
             }
             val tailP = max(0.0, progress - (.05 + .21 * sin(progress * PI)))
