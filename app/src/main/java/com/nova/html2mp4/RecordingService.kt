@@ -1220,6 +1220,7 @@ private class ProjectionCropRenderer(
         private const val EGL_RECORDABLE_ANDROID = 0x3142
         private const val OUTPUT_FPS = 60L
         private const val FRAME_INTERVAL_NS = (1_000_000_000L + OUTPUT_FPS - 1L) / OUTPUT_FPS
+        private const val DEADLINE_TOLERANCE_NS = 2_000_000L
         private const val FRAME_INTERVAL_MS_NUMERATOR = 1_000L
         private const val VERTEX_SHADER = """
             attribute vec4 aPosition;
@@ -1264,7 +1265,7 @@ private class ProjectionCropRenderer(
         val timeline = frameData.frameTimelines
             .filter { candidate ->
                 candidate.deadlineNanos > nowNs &&
-                    (targetNs == 0L || candidate.expectedPresentationTimeNanos >= targetNs)
+                    (targetNs == 0L || candidate.expectedPresentationTimeNanos + DEADLINE_TOLERANCE_NS >= targetNs)
             }
             .minByOrNull { it.expectedPresentationTimeNanos }
             ?: frameData.preferredFrameTimeline
@@ -1669,14 +1670,19 @@ private class ProjectionCropRenderer(
             if (nextOutputDeadlineNs == 0L) {
                 nextOutputDeadlineNs = presentationTimeNs
             }
-            if (presentationTimeNs >= nextOutputDeadlineNs) {
-                // If the callback itself arrived after the frame deadline, do not
-                // fabricate an earlier timestamp. Submit on the selected timeline.
-                val safePresentationNs = if (deadlineNanos > 0L &&
+            if (presentationTimeNs + DEADLINE_TOLERANCE_NS >= nextOutputDeadlineNs) {
+                // Use the selected timeline unless its deadline has passed. Keep EGL
+                // timestamps strictly increasing even if a callback arrives late.
+                val candidateNs = if (deadlineNanos > 0L &&
                     System.nanoTime() > deadlineNanos) {
                     System.nanoTime()
                 } else {
                     presentationTimeNs
+                }
+                val safePresentationNs = if (lastPresentationNs > 0L) {
+                    maxOf(candidateNs, lastPresentationNs + 1_000_000L)
+                } else {
+                    candidateNs
                 }
                 renderFrameAt(safePresentationNs)
                 nextOutputDeadlineNs += FRAME_INTERVAL_NS
