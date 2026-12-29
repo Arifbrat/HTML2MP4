@@ -223,7 +223,8 @@ vec3 drawLrcIslands(vec2 px, vec2 pxCard, vec3 baseCol) {
     if (innerMask > 0.001) {
       vec3 coverBg = mix(islandCol, vec3(10.0, 14.0, 22.0) / 255.0, 0.45);
       float lod = blurBoost * 0.35;
-      vec4 coverSample = sampleLrcArt(pxCard, max(uLrcZoom, 1.0), lod);
+      float artZoom = max(uLrcZoom, 1.0);
+      vec4 coverSample = sampleLrcArt(pxCard, artZoom, lod);
       islandCol = mix(islandCol, mix(coverBg, coverSample.rgb, coverSample.a), innerMask);
     }
     col = mix(col, islandCol, artMask * alpha);
