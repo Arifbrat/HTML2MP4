@@ -191,7 +191,12 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
-        if (::previewSurface.isInitialized) previewSurface.onPause()
+        if (::previewSurface.isInitialized) {
+            // Queue GPU/media cleanup before pausing the GL thread. The next
+            // resume receives a fresh context and rebuilds all GL objects.
+            runCatching { previewSurface.queueEvent { previewRenderer.releaseOnGlThread() } }
+            previewSurface.onPause()
+        }
         if (receiverRegistered) {
             runCatching { unregisterReceiver(statusReceiver) }
             receiverRegistered = false
@@ -201,9 +206,6 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         stopPreview()
-        if (::previewSurface.isInitialized) {
-            runCatching { previewSurface.queueEvent { previewRenderer.releaseOnGlThread() } }
-        }
         mediaPlayer?.release()
         mediaPlayer = null
         coverBitmap?.recycle()
@@ -416,6 +418,7 @@ class MainActivity : Activity() {
         }
         previewSurface = GLSurfaceView(this).apply {
             setEGLContextClientVersion(3)
+            setPreserveEGLContextOnPause(false)
             previewRenderer = PreviewRenderer()
             setRenderer(previewRenderer)
             renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
