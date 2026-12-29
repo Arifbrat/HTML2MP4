@@ -408,7 +408,15 @@ class OfflineExportEngine(
                     if (time <= lastAudioPts) lastAudioPts + 1L else time
                 }
                 if (!isVideo) lastAudioPts = pts
-                info.set(0, size, pts, extractor.sampleFlags)
+                val sampleFlags = extractor.sampleFlags
+                var muxerFlags = 0
+                if (sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) {
+                    muxerFlags = muxerFlags or MediaCodec.BUFFER_FLAG_KEY_FRAME
+                }
+                if (sampleFlags and MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME != 0) {
+                    muxerFlags = muxerFlags or MediaCodec.BUFFER_FLAG_PARTIAL_FRAME
+                }
+                info.set(0, size, pts, muxerFlags)
                 buffer.position(0)
                 buffer.limit(size)
                 muxer.writeSampleData(if (isVideo) outV else outA, buffer, info)
