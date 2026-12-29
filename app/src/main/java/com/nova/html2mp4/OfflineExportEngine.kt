@@ -79,43 +79,65 @@ class OfflineExportEngine(
 
     private class EglOutput(inputSurface: Surface) : AutoCloseable {
         private val display: EGLDisplay = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
-        private val eglContext: EGLContext
-        private val eglSurface: EGLSurface
+        private var eglContext: EGLContext = EGL14.EGL_NO_CONTEXT
+        private var eglSurface: EGLSurface = EGL14.EGL_NO_SURFACE
+        private var closed = false
 
         init {
             check(display != EGL14.EGL_NO_DISPLAY) { "EGL display əldə edilmədi." }
-            val versions = IntArray(2)
-            check(EGL14.eglInitialize(display, versions, 0, versions, 1)) { "EGL initialize alınmadı." }
-            val attrs = intArrayOf(
-                EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8,
-                EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_ALPHA_SIZE, 8,
-                EGL14.EGL_RENDERABLE_TYPE, 0x0040,
-                0x3142, 1,
-                EGL14.EGL_NONE
-            )
-            val configs = arrayOfNulls<EGLConfig>(1)
-            val count = IntArray(1)
-            check(EGL14.eglChooseConfig(display, attrs, 0, configs, 0, 1, count, 0) && count[0] > 0) {
-                "EGL_RECORDABLE ES3 konfiqurasiyası tapılmadı."
+            var initialized = false
+            try {
+                val versions = IntArray(2)
+                check(EGL14.eglInitialize(display, versions, 0, versions, 1)) { "EGL initialize alınmadı." }
+                initialized = true
+                val attrs = intArrayOf(
+                    EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8,
+                    EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_ALPHA_SIZE, 8,
+                    EGL14.EGL_RENDERABLE_TYPE, 0x0040,
+                    0x3142, 1,
+                    EGL14.EGL_NONE
+                )
+                val configs = arrayOfNulls<EGLConfig>(1)
+                val count = IntArray(1)
+                check(EGL14.eglChooseConfig(display, attrs, 0, configs, 0, 1, count, 0) && count[0] > 0) {
+                    "EGL_RECORDABLE ES3 konfiqurasiyası tapılmadı."
+                }
+                val contextAttrs = intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE)
+                eglContext = EGL14.eglCreateContext(display, configs[0], EGL14.EGL_NO_CONTEXT, contextAttrs, 0)
+                check(eglContext != EGL14.EGL_NO_CONTEXT) { "OpenGL ES 3.0 context yaradıla bilmədi." }
+                eglSurface = EGL14.eglCreateWindowSurface(display, configs[0], inputSurface, intArrayOf(EGL14.EGL_NONE), 0)
+                check(eglSurface != EGL14.EGL_NO_SURFACE) { "Encoder EGL surface yaradıla bilmədi." }
+                check(EGL14.eglMakeCurrent(display, eglSurface, eglSurface, eglContext)) {
+                    "EGL context aktivləşdirilmədi."
+                }
+            } catch (error: Throwable) {
+                if (eglSurface != EGL14.EGL_NO_SURFACE) runCatching { EGL14.eglDestroySurface(display, eglSurface) }
+                if (eglContext != EGL14.EGL_NO_CONTEXT) runCatching { EGL14.eglDestroyContext(display, eglContext) }
+                if (initialized) runCatching { EGL14.eglReleaseThread() }
+                throw error
             }
-            val contextAttrs = intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE)
-            eglContext = EGL14.eglCreateContext(display, configs[0], EGL14.EGL_NO_CONTEXT, contextAttrs, 0)
-            check(eglContext != EGL14.EGL_NO_CONTEXT) { "OpenGL ES 3.0 context yaradıla bilmədi." }
-            eglSurface = EGL14.eglCreateWindowSurface(display, configs[0], inputSurface, intArrayOf(EGL14.EGL_NONE), 0)
-            check(eglSurface != EGL14.EGL_NO_SURFACE) { "Encoder EGL surface yaradıla bilmədi." }
-            check(EGL14.eglMakeCurrent(display, eglSurface, eglSurface, eglContext)) { "EGL context aktivləşdirilmədi." }
         }
 
         fun present(ns: Long) {
-            check(EGLExt.eglPresentationTimeANDROID(display, eglSurface, ns)) { "EGL presentation timestamp alınmadı." }
+            check(!closed) { "EGL output artıq bağlanıb." }
+            check(EGLExt.eglPresentationTimeANDROID(display, eglSurface, ns)) {
+                "EGL presentation timestamp alınmadı."
+            }
             check(EGL14.eglSwapBuffers(display, eglSurface)) { "EGL swap alınmadı." }
         }
 
+        @Synchronized
         override fun close() {
-            runCatching { EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT) }
-            runCatching { EGL14.eglDestroySurface(display, eglSurface) }
-            runCatching { EGL14.eglDestroyContext(display, eglContext) }
+            if (closed) return
+            closed = true
+            runCatching {
+                EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+            }
+            if (eglSurface != EGL14.EGL_NO_SURFACE) runCatching { EGL14.eglDestroySurface(display, eglSurface) }
+            if (eglContext != EGL14.EGL_NO_CONTEXT) runCatching { EGL14.eglDestroyContext(display, eglContext) }
             runCatching { EGL14.eglReleaseThread() }
+            eglSurface = EGL14.EGL_NO_SURFACE
+            eglContext = EGL14.EGL_NO_CONTEXT
         }
     }
 
