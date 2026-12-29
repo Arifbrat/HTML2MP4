@@ -68,7 +68,7 @@ object MediaParsers {
     private val multiSpace = Regex("""\s{2,}""")
 
     fun readLrc(resolver: ContentResolver, uri: Uri): List<LyricLine> {
-        val bytes = resolver.openInputStream(uri)?.use { input ->
+        val bytes = openMediaInputStream(resolver, uri)?.use { input ->
             val out = ByteArrayOutputStream()
             val buffer = ByteArray(8192)
             var total = 0
