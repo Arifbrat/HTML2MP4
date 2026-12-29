@@ -202,7 +202,7 @@ def main() -> int:
             "displayWidth = dm.widthPixels",
             "outputAspect",
             "FRAME_INTERVAL_NS = (1_000_000_000L + OUTPUT_FPS - 1L) / OUTPUT_FPS",
-            "nextOutputDeadlineNs += FRAME_INTERVAL_NS",
+            "slotIndex > lastSlotIndex",
             "fun hasSubmittedFrame(): Boolean = hasSubmittedFrame",
             "Çəkiliş ilk ekran kadrı encoder-ə ötürülməmiş dayandırıldı",
             "fun stopRendering()",
