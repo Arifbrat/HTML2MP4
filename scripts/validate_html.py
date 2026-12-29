@@ -133,7 +133,13 @@ def main() -> int:
             "VIDEO_HEIGHT = 1280",
             "KEY_FRAME_RATE, TARGET_FPS",
             "MediaFormat.KEY_OPERATING_RATE, TARGET_FPS",
-            "private val renderFrameRunnable = Runnable { renderScheduledFrame() }",
+            "private val vsyncFrameCallback = android.view.Choreographer.FrameCallback",
+            "android.view.Choreographer.getInstance()",
+            "choreographer?.postFrameCallback(vsyncFrameCallback)",
+            "frameTimeNanos >= nextOutputDeadlineNs",
+            "while (nextOutputDeadlineNs <= frameTimeNanos)",
+            "val presentationNs = nextOutputDeadlineNs",
+            "renderFrameAt(nextOutputDeadlineNs)",
             "info.isHardwareAccelerated",
             '"minimal-operating"',
             "READ_BLOCKING",
@@ -147,8 +153,6 @@ def main() -> int:
             "audioTimestampResolved",
             "lastQueuedPtsByTrack",
             "sourceScale",
-            "firstFutureIndex",
-            "scheduledFrameIndex = maxOf(scheduledFrameIndex, firstFutureIndex)",
             "AVCProfileHigh",
             "AVCLevel42",
             "audio/mp4a-latm",
@@ -164,17 +168,14 @@ def main() -> int:
             "eglSwapDurationTotalNs",
             "sourceLongGapCount",
             "slowEglSwapCount",
-            "glHandler.post { renderScheduledFrame() }",
             "videoMaxFrameGapUs",
             "ProjectionCropRenderer",
             "setDefaultBufferSize(sourceWidth, sourceHeight)",
             "eglPresentationTimeANDROID",
             "displayWidth = dm.widthPixels",
             "outputAspect",
-            "renderScheduledFrame()",
             "FRAME_INTERVAL_NS = (1_000_000_000L + OUTPUT_FPS - 1L) / OUTPUT_FPS",
             "lastPresentationNs + FRAME_INTERVAL_NS",
-            "maxOf(nowNs, minimumNextNs)",
             "fun hasSubmittedFrame(): Boolean = hasSubmittedFrame",
             "Çəkiliş ilk ekran kadrı encoder-ə ötürülməmiş dayandırıldı",
             "fun stopRendering()",
@@ -198,6 +199,9 @@ def main() -> int:
         print("ERROR: Kotlin log interpolation must not be escaped as a literal string", file=sys.stderr)
         return 1
 
+    if "postAtTime(renderFrameRunnable" in service or "scheduledFrameIndex" in service:
+        print("ERROR: fixed wall-clock frame scheduling must not replace display VSync", file=sys.stderr)
+        return 1
     if "KEY_REPEAT_PREVIOUS_FRAME_AFTER" in service:
         print("ERROR: encoder must not auto-repeat frames; the capture renderer owns the 60 FPS timeline", file=sys.stderr)
         return 1
