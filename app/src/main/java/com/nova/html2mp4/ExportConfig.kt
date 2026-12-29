@@ -1,0 +1,135 @@
+package com.nova.html2mp4
+
+import android.content.Intent
+import android.net.Uri
+import kotlin.math.roundToInt
+
+enum class ThemeMode(val label: String) { ARCTIC("Arktik Mavi"), ADAPTIVE("Albom Rəngi") }
+enum class VideoFormatMode { PORTRAIT_916, LANDSCAPE_169 }
+enum class ExportResolution { HD_720, FHD_1080 }
+
+data class ExportConfig(
+    val audioUri: Uri? = null,
+    val title: String = "Midnight Echoes",
+    val artist: String = "Luna Ray",
+    val coverUri: Uri? = null,
+    val bgUri: Uri? = null,
+    val bgIsVideo: Boolean = false,
+    val lrcUri: Uri? = null,
+    val themeMode: ThemeMode = ThemeMode.ARCTIC,
+    val formatMode: VideoFormatMode = VideoFormatMode.PORTRAIT_916,
+    val resolution: ExportResolution = ExportResolution.HD_720,
+    val clipStartSec: Double = 0.0,
+    val clipDurationSec: Double = 30.0,
+    val fxIntroEnabled: Boolean = true,
+    val fxOutroEnabled: Boolean = true,
+    val outroHandle: String = "@midnight.vibes",
+    val outroBtn: String = "İzlə",
+    val outroDoneBtn: String = "İzlənildi",
+    val outroCta: String = "Yeni musiqilər üçün izləmədə qal",
+    val volume: Float = 0.72f,
+    val demoMode: Boolean = false
+) {
+    val outputWidth: Int
+        get() = when (resolution) {
+            ExportResolution.HD_720 -> if (formatMode == VideoFormatMode.PORTRAIT_916) 720 else 1280
+            ExportResolution.FHD_1080 -> if (formatMode == VideoFormatMode.PORTRAIT_916) 1080 else 1920
+        }
+
+    val outputHeight: Int
+        get() = when (resolution) {
+            ExportResolution.HD_720 -> if (formatMode == VideoFormatMode.PORTRAIT_916) 1280 else 720
+            ExportResolution.FHD_1080 -> if (formatMode == VideoFormatMode.PORTRAIT_916) 1920 else 1080
+        }
+
+    fun validated(): ExportConfig {
+        require(audioUri != null || demoMode) { "Tam ixrac üçün musiqi faylı seçilməlidir." }
+        require(title.length <= 100) { "Musiqi adı 100 simvoldan uzun ola bilməz." }
+        require(artist.length <= 80) { "Sənətçi adı 80 simvoldan uzun ola bilməz." }
+        require(outroHandle.length <= 30) { "Səhifə adı 30 simvoldan uzun ola bilməz." }
+        require(outroBtn.length <= 16) { "Düymə mətni 16 simvoldan uzun ola bilməz." }
+        require(outroDoneBtn.length <= 18) { "Düymə mətni 18 simvoldan uzun ola bilməz." }
+        require(outroCta.length <= 80) { "Alt yazı 80 simvoldan uzun ola bilməz." }
+        require(clipStartSec.isFinite() && clipStartSec >= 0.0) { "Başlanğıc vaxtı düzgün deyil." }
+        require(clipDurationSec.isFinite() && clipDurationSec in 0.0..3600.0) { "Video müddəti 0–3600 saniyə aralığında olmalıdır." }
+        require(volume.isFinite() && volume in 0f..1f) { "Səs səviyyəsi 0–100% aralığında olmalıdır." }
+        return copy(
+            title = title.trim().ifEmpty { "Midnight Echoes" }.take(100),
+            artist = artist.trim().ifEmpty { "Luna Ray" }.take(80),
+            clipStartSec = (clipStartSec * 100.0).roundToInt().coerceAtLeast(0) / 100.0,
+            outroHandle = outroHandle.trim().ifEmpty { "@midnight.vibes" }.take(30),
+            outroBtn = outroBtn.trim().ifEmpty { "İzlə" }.take(16),
+            outroDoneBtn = outroDoneBtn.trim().ifEmpty { "İzlənildi" }.take(18),
+            outroCta = outroCta.trim().take(80)
+        )
+    }
+
+    fun putInto(intent: Intent): Intent = intent.apply {
+        putExtra(EXTRA_AUDIO_URI, audioUri?.toString())
+        putExtra(EXTRA_TITLE, title)
+        putExtra(EXTRA_ARTIST, artist)
+        putExtra(EXTRA_COVER_URI, coverUri?.toString())
+        putExtra(EXTRA_BG_URI, bgUri?.toString())
+        putExtra(EXTRA_BG_VIDEO, bgIsVideo)
+        putExtra(EXTRA_LRC_URI, lrcUri?.toString())
+        putExtra(EXTRA_THEME, themeMode.name)
+        putExtra(EXTRA_FORMAT, formatMode.name)
+        putExtra(EXTRA_RESOLUTION, resolution.name)
+        putExtra(EXTRA_CLIP_START, clipStartSec)
+        putExtra(EXTRA_CLIP_DURATION, clipDurationSec)
+        putExtra(EXTRA_INTRO, fxIntroEnabled)
+        putExtra(EXTRA_OUTRO, fxOutroEnabled)
+        putExtra(EXTRA_HANDLE, outroHandle)
+        putExtra(EXTRA_BUTTON, outroBtn)
+        putExtra(EXTRA_DONE_BUTTON, outroDoneBtn)
+        putExtra(EXTRA_CTA, outroCta)
+        putExtra(EXTRA_VOLUME, volume)
+        putExtra(EXTRA_DEMO, demoMode)
+    }
+
+    companion object {
+        const val EXTRA_AUDIO_URI = "export.audio_uri"
+        const val EXTRA_TITLE = "export.title"
+        const val EXTRA_ARTIST = "export.artist"
+        const val EXTRA_COVER_URI = "export.cover_uri"
+        const val EXTRA_BG_URI = "export.bg_uri"
+        const val EXTRA_BG_VIDEO = "export.bg_video"
+        const val EXTRA_LRC_URI = "export.lrc_uri"
+        const val EXTRA_THEME = "export.theme"
+        const val EXTRA_FORMAT = "export.format"
+        const val EXTRA_RESOLUTION = "export.resolution"
+        const val EXTRA_CLIP_START = "export.clip_start"
+        const val EXTRA_CLIP_DURATION = "export.clip_duration"
+        const val EXTRA_INTRO = "export.intro"
+        const val EXTRA_OUTRO = "export.outro"
+        const val EXTRA_HANDLE = "export.handle"
+        const val EXTRA_BUTTON = "export.button"
+        const val EXTRA_DONE_BUTTON = "export.done_button"
+        const val EXTRA_CTA = "export.cta"
+        const val EXTRA_VOLUME = "export.volume"
+        const val EXTRA_DEMO = "export.demo"
+
+        fun fromIntent(intent: Intent): ExportConfig = ExportConfig(
+            audioUri = intent.getStringExtra(EXTRA_AUDIO_URI)?.let(Uri::parse),
+            title = intent.getStringExtra(EXTRA_TITLE) ?: "Midnight Echoes",
+            artist = intent.getStringExtra(EXTRA_ARTIST) ?: "Luna Ray",
+            coverUri = intent.getStringExtra(EXTRA_COVER_URI)?.let(Uri::parse),
+            bgUri = intent.getStringExtra(EXTRA_BG_URI)?.let(Uri::parse),
+            bgIsVideo = intent.getBooleanExtra(EXTRA_BG_VIDEO, false),
+            lrcUri = intent.getStringExtra(EXTRA_LRC_URI)?.let(Uri::parse),
+            themeMode = runCatching { ThemeMode.valueOf(intent.getStringExtra(EXTRA_THEME) ?: "ARCTIC") }.getOrDefault(ThemeMode.ARCTIC),
+            formatMode = runCatching { VideoFormatMode.valueOf(intent.getStringExtra(EXTRA_FORMAT) ?: "PORTRAIT_916") }.getOrDefault(VideoFormatMode.PORTRAIT_916),
+            resolution = runCatching { ExportResolution.valueOf(intent.getStringExtra(EXTRA_RESOLUTION) ?: "HD_720") }.getOrDefault(ExportResolution.HD_720),
+            clipStartSec = intent.getDoubleExtra(EXTRA_CLIP_START, 0.0),
+            clipDurationSec = intent.getDoubleExtra(EXTRA_CLIP_DURATION, 30.0),
+            fxIntroEnabled = intent.getBooleanExtra(EXTRA_INTRO, true),
+            fxOutroEnabled = intent.getBooleanExtra(EXTRA_OUTRO, true),
+            outroHandle = intent.getStringExtra(EXTRA_HANDLE) ?: "@midnight.vibes",
+            outroBtn = intent.getStringExtra(EXTRA_BUTTON) ?: "İzlə",
+            outroDoneBtn = intent.getStringExtra(EXTRA_DONE_BUTTON) ?: "İzlənildi",
+            outroCta = intent.getStringExtra(EXTRA_CTA) ?: "Yeni musiqilər üçün izləmədə qal",
+            volume = intent.getFloatExtra(EXTRA_VOLUME, 0.72f),
+            demoMode = intent.getBooleanExtra(EXTRA_DEMO, false)
+        )
+    }
+}
