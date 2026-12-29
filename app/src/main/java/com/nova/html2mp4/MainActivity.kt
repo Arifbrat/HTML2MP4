@@ -401,7 +401,7 @@ class MainActivity : Activity() {
         }
 
         override fun onSurfaceCreated(gl: GL10?, eglConfig: EGLConfig?) {
-            shader = LiquidGlassShader().apply { initialize() }
+            shader = LiquidGlassShader().apply { initialize(this@MainActivity) }
             if (coverBitmap == null && ownedFallback == null) ownedFallback = MediaParsers.createDefaultCover(512)
             cover = coverBitmap ?: ownedFallback
             background = bgBitmap ?: cover
