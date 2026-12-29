@@ -1,1833 +1,891 @@
 package com.nova.html2mp4
 
-import android.Manifest
-import android.annotation.SuppressLint
 import android.app.Activity
-import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.pm.ActivityInfo
-import android.content.pm.PackageManager
-import android.content.res.Configuration
-import android.media.projection.MediaProjectionManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.SystemClock
-import android.provider.OpenableColumns
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import android.view.Gravity
-import android.view.GestureDetector
-import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.webkit.ConsoleMessage
-import android.webkit.MimeTypeMap
-import android.webkit.PermissionRequest
-import android.webkit.ValueCallback
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import android.widget.Button
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.Switch
 import android.widget.TextView
-import android.widget.Toast
+import android.opengl.GLSurfaceView
 import androidx.core.content.ContextCompat
-import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
-import androidx.webkit.JavaScriptReplyProxy
-import androidx.webkit.ScriptHandler
-import androidx.webkit.WebMessageCompat
-import androidx.webkit.WebViewAssetLoader
-import androidx.webkit.WebViewCompat
-import androidx.webkit.WebViewFeature
-import org.json.JSONArray
-import org.json.JSONObject
-import java.io.File
-import java.io.FileInputStream
-import java.io.FileOutputStream
 import java.util.Locale
-import java.util.UUID
-import java.util.concurrent.Executors
+import javax.microedition.khronos.egl.EGLConfig
+import javax.microedition.khronos.opengles.GL10
 
 class MainActivity : Activity() {
-    private lateinit var webView: WebView
-    private lateinit var selectButton: Button
-    private lateinit var root: FrameLayout
-    private lateinit var bottomNavigation: LinearLayout
-    private lateinit var filesPage: ScrollView
-    private lateinit var filesContent: LinearLayout
-    private lateinit var homeNavItem: LinearLayout
-    private lateinit var filesNavItem: LinearLayout
-    private lateinit var playerGestureDetector: GestureDetector
-    private var currentTab = "home"
-    private var chromeVisible = true
+    private lateinit var root: LinearLayout
+    private lateinit var pageHost: FrameLayout
+    private lateinit var previewSurface: GLSurfaceView
+    private lateinit var previewRenderer: PreviewRenderer
+    private lateinit var progressBox: LinearLayout
+    private lateinit var progressBar: ProgressBar
+    private lateinit var progressText: TextView
+    private lateinit var progressDetail: TextView
+    private lateinit var startButton: Button
+    private lateinit var lrcStatus: TextView
+    private lateinit var audioLabel: TextView
+    private lateinit var coverLabel: TextView
+    private lateinit var bgLabel: TextView
+    private lateinit var startEdit: EditText
+    private lateinit var durationEdit: EditText
+    private lateinit var titleEdit: EditText
+    private lateinit var artistEdit: EditText
+    private lateinit var handleEdit: EditText
+    private lateinit var buttonEdit: EditText
+    private lateinit var doneButtonEdit: EditText
+    private lateinit var ctaEdit: EditText
+    private lateinit var volumeBar: SeekBar
+    private lateinit var seekPreview: SeekBar
+    private lateinit var currentPosition: TextView
+    private lateinit var introSwitch: Switch
+    private lateinit var outroSwitch: Switch
 
-    @Volatile private var activeHtmlHost: String = ""
-    @Volatile private var assetLoader: WebViewAssetLoader? = null
-    private var activeImportDir: File? = null
-    private var oldImportDirToDelete: File? = null
-    private var recorderScriptHandler: ScriptHandler? = null
-    private var recorderBridgeAvailable = false
-    private var htmlLoaded = false
-    private var activityResumed = false
-    private var pendingStart = false
-    private var serviceStartDispatched = false
-    private var outputFormat = "916"
-    private var preRecordingOrientation: Int? = null
-    private var preRecordingDisplayModeId: Int? = null
-    private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
-    private var lastUserGestureAt = 0L
-    private var orientationWaitAttempts = 0
-
-    private val htmlLoader = Executors.newSingleThreadExecutor()
-    private val projectionManager by lazy {
-        getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-    }
-
-    companion object {
-        private const val MAX_HTML_BYTES = 50L * 1024L * 1024L
-        private const val REQUEST_HTML = 1001
-        private const val REQUEST_AUDIO = 1002
-        private const val REQUEST_PROJECTION = 1003
-        private const val REQUEST_WEB_FILE = 1004
-        private const val IMPORT_DIR_PREFIX = "html2mp4-import-"
-        private const val SAVED_HTML_DIR = "saved-html"
-        private const val USER_GESTURE_WINDOW_MS = 2_000L
+    private var audioUri: Uri? = null
+    private var coverUri: Uri? = null
+    private var bgUri: Uri? = null
+    private var lrcUri: Uri? = null
+    private var bgIsVideo = false
+    private var selectedDuration = 30.0
+    private var themeMode = ThemeMode.ARCTIC
+    private var formatMode = VideoFormatMode.PORTRAIT_916
+    private var resolution = ExportResolution.HD_720
+    private var previewTimeSec = 0.0
+    private var previewPlaying = false
+    private var activeTab = TAB_HOME
+    private var mediaPlayer: MediaPlayer? = null
+    private var previewStartRealtime = 0L
+    private var previewStartOffset = 0.0
+    private var coverBitmap: Bitmap? = null
+    private var bgBitmap: Bitmap? = null
+    private var lyrics: List<LyricLine> = emptyList()
+    private var latestReport = ""
+    private var receiverRegistered = false
+    private val handler = Handler(Looper.getMainLooper())
+    private val preferences by lazy { getSharedPreferences(PREFS_NAME, MODE_PRIVATE) }
+    private val previewTick = object : Runnable {
+        override fun run() {
+            if (previewPlaying) {
+                previewTimeSec = previewStartOffset + (android.os.SystemClock.elapsedRealtime() - previewStartRealtime) / 1000.0
+                seekPreview.progress = (previewTimeSec * 100).toInt()
+                currentPosition.text = formatTime(previewTimeSec)
+                previewRenderer.updateTime(previewTimeSec, true)
+                if (selectedDuration > 0.0 && previewTimeSec >= selectedDuration) stopPreview()
+                else handler.postDelayed(this, 33L)
+            }
+        }
     }
 
     private val statusReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            val state = intent?.getStringExtra(RecordingService.EXTRA_STATE) ?: return
-            val message = intent.getStringExtra(RecordingService.EXTRA_MESSAGE) ?: state
-            runOnUiThread {
-                setStatus(message)
-                dispatchRecorderEvent(state, message)
-                when (state) {
-                    "preparing" -> {
-                        pendingStart = true
-                        serviceStartDispatched = true
-                        updateWebViewRendererPriority(true)
-                        syncPickerRecordingState()
-                    }
-                    "recording" -> {
-                        pendingStart = false
-                        serviceStartDispatched = false
-                        updateWebViewRendererPriority(true)
-                        syncPickerRecordingState()
-                        resumeHtmlPlaybackAfterReady()
-                    }
-                    "stopped" -> {
-                        pendingStart = false
-                        serviceStartDispatched = false
-                        updateWebViewRendererPriority(false)
-                        currentTab = "home"
-                        setPickerSystemBars()
-                        updateNavigationState()
-                        if (activityResumed) {
-                            if (!htmlLoaded) {
-                                Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
-                            }
-                            getSharedPreferences("html2mp4_status", Context.MODE_PRIVATE)
-                                .edit().putBoolean("report_pending", false).apply()
-                        }
-                        restoreOrientationAfterRecording()
-                        syncPickerRecordingState()
-                        releaseHtmlPlaybackWait()
-                    }
-                    "error" -> {
-                        pendingStart = false
-                        serviceStartDispatched = false
-                        updateWebViewRendererPriority(false)
-                        currentTab = "home"
-                        setPickerSystemBars()
-                        updateNavigationState()
-                        if (activityResumed) {
-                            if (!htmlLoaded) {
-                                Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
-                            }
-                            getSharedPreferences("html2mp4_status", Context.MODE_PRIVATE)
-                                .edit().putBoolean("report_pending", false).apply()
-                        }
-                        restoreOrientationAfterRecording()
-                        syncPickerRecordingState()
-                        resumeHtmlPlaybackAfterReady()
-                    }
+            when (intent?.getStringExtra(ExportService.EXTRA_STATE)) {
+                ExportService.STATE_PROGRESS -> {
+                    val done = intent.getIntExtra(ExportService.EXTRA_COMPLETED, 0)
+                    val total = intent.getIntExtra(ExportService.EXTRA_TOTAL, 0)
+                    progressBar.progress = if (total > 0) done * 100 / total else 0
+                    progressText.text = progressBar.progress.toString() + "%"
+                    progressDetail.text = intent.getStringExtra(ExportService.EXTRA_MESSAGE) ?: ""
+                    showProgress(true)
                 }
-                updateKeepScreenOnState()
+                ExportService.STATE_CANCELLING -> progressDetail.text = "Ləğv edilir…"
+                ExportService.STATE_CANCELLED -> {
+                    showProgress(false)
+                    latestReport = "İxrac ləğv edildi."
+                    toast(latestReport)
+                    window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+                ExportService.STATE_DONE -> {
+                    showProgress(false)
+                    progressBar.progress = 100
+                    latestReport = intent.getStringExtra(ExportService.EXTRA_MESSAGE) ?: "İxrac tamamlandı."
+                    val uri = intent.getStringExtra(ExportService.EXTRA_URI)
+                    if (uri != null) preferences.edit().putString("report:" + uri, latestReport).apply()
+                    preferences.edit().putString("latestReport", latestReport).apply()
+                    toast("MP4 hazırdır.")
+                    showFilesPageIfActive()
+                    window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+                ExportService.STATE_FAILED -> {
+                    showProgress(false)
+                    latestReport = intent.getStringExtra(ExportService.EXTRA_MESSAGE) ?: "Naməlum ixrac xətası."
+                    preferences.edit().putString("latestReport", latestReport).apply()
+                    toast("İxrac alınmadı: " + latestReport)
+                    window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
             }
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableAppAudioPlaybackCapture()
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        setPickerSystemBars()
-        buildInterface()
-        cleanupInterruptedFiles()
-        cleanupOldImportDirectories()
-        ContextCompat.registerReceiver(
-            this,
-            statusReceiver,
-            IntentFilter(RecordingService.ACTION_STATUS),
-            ContextCompat.RECEIVER_NOT_EXPORTED
-        )
-        setStatus("HTML2MP4 hazırdır.")
-        loadSavedHtmlOnLaunch()
-    }
-
-    private fun enableAppAudioPlaybackCapture() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
-        try {
-            val audioManager = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
-            audioManager.allowedCapturePolicy = android.media.AudioAttributes.ALLOW_CAPTURE_BY_ALL
-        } catch (error: Exception) {
-            android.util.Log.w("HTML2MP4", "App audio playback capture could not be enabled", error)
-        }
-    }
-
-    @SuppressLint("SetJavaScriptEnabled")
-    private fun buildInterface() {
-        root = FrameLayout(this).apply {
-            setBackgroundColor(android.graphics.Color.rgb(8, 11, 18))
-        }
-
-        webView = WebView(this).apply {
-            setBackgroundColor(android.graphics.Color.rgb(8, 11, 18))
-
-            settings.apply {
-                javaScriptEnabled = true
-                domStorageEnabled = true
-                databaseEnabled = true
-                allowFileAccess = false
-                allowContentAccess = true
-                allowFileAccessFromFileURLs = false
-                allowUniversalAccessFromFileURLs = false
-                javaScriptCanOpenWindowsAutomatically = false
-                setSupportMultipleWindows(false)
-                mediaPlaybackRequiresUserGesture = false
-                loadsImagesAutomatically = true
-                useWideViewPort = true
-                loadWithOverviewMode = false
-                textZoom = 100
-                defaultTextEncodingName = "UTF-8"
-                defaultFontSize = 16
-                defaultFixedFontSize = 13
-                cacheMode = WebSettings.LOAD_DEFAULT
-                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                setSupportZoom(true)
-                builtInZoomControls = true
-                displayZoomControls = false
-            }
-
-            webChromeClient = object : WebChromeClient() {
-                override fun onShowFileChooser(
-                    view: WebView?,
-                    filePathCallback: ValueCallback<Array<Uri>>?,
-                    fileChooserParams: FileChooserParams?
-                ): Boolean {
-                    this@MainActivity.fileChooserCallback?.onReceiveValue(null)
-                    this@MainActivity.fileChooserCallback = filePathCallback
-
-                    val acceptedTypes = fileChooserParams?.acceptTypes
-                        ?.filter { it.isNotBlank() }
-                        ?.toTypedArray()
-                        ?: emptyArray()
-                    val mimeTypes = acceptedTypes.flatMap { accepted ->
-                        accepted.split(",").mapNotNull { raw ->
-                            val value = raw.trim().lowercase()
-                            when {
-                                value.isBlank() -> null
-                                value.startsWith(".") ->
-                                    MimeTypeMap.getSingleton().getMimeTypeFromExtension(value.removePrefix("."))
-                                value.contains("/") -> value
-                                else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(value)
-                            }
-                        }
-                    }.distinct()
-
-                    val chooserIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                        addCategory(Intent.CATEGORY_OPENABLE)
-                        type = if (mimeTypes.size == 1) mimeTypes[0] else "*/*"
-                        if (mimeTypes.isNotEmpty()) {
-                            putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes.toTypedArray())
-                        }
-                        putExtra(
-                            Intent.EXTRA_ALLOW_MULTIPLE,
-                            fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE
-                        )
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-
-                    return try {
-                        @Suppress("DEPRECATION")
-                        startActivityForResult(chooserIntent, REQUEST_WEB_FILE)
-                        true
-                    } catch (_: Exception) {
-                        this@MainActivity.fileChooserCallback?.onReceiveValue(null)
-                        this@MainActivity.fileChooserCallback = null
-                        false
-                    }
-                }
-
-                override fun onPermissionRequest(request: PermissionRequest?) {
-                    request?.deny()
-                }
-
-                override fun onGeolocationPermissionsShowPrompt(
-                    origin: String?,
-                    callback: android.webkit.GeolocationPermissions.Callback?
-                ) {
-                    callback?.invoke(origin, false, false)
-                }
-
-                override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
-                    if ((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
-                        consoleMessage?.let {
-                            android.util.Log.d(
-                                "HTML2MP4-Web",
-                                it.message() + " (" + it.sourceId() + ":" + it.lineNumber() + ")"
-                            )
-                        }
-                    }
-                    return true
-                }
-            }
-
-            webViewClient = object : WebViewClient() {
-                override fun shouldOverrideUrlLoading(
-                    view: WebView?,
-                    request: WebResourceRequest?
-                ): Boolean {
-                    val uri = request?.url ?: return true
-                    return when (uri.scheme?.lowercase()) {
-                        "https" -> {
-                            val isLocalHtmlOrigin =
-                                uri.host.equals(activeHtmlHost, ignoreCase = true) &&
-                                    (uri.port == -1 || uri.port == 443)
-                            if (isLocalHtmlOrigin) {
-                                false
-                            } else {
-                                if (request?.isForMainFrame == true) {
-                                    try {
-                                        startActivity(Intent(Intent.ACTION_VIEW, uri))
-                                    } catch (_: ActivityNotFoundException) {
-                                        android.util.Log.w("HTML2MP4", "No browser can handle " + uri)
-                                    }
-                                }
-                                true
-                            }
-                        }
-                        "mailto", "tel", "sms" -> {
-                            try {
-                                startActivity(Intent(Intent.ACTION_VIEW, uri))
-                            } catch (_: ActivityNotFoundException) {
-                                android.util.Log.w("HTML2MP4", "No app can handle " + uri)
-                            }
-                            true
-                        }
-                        else -> true
-                    }
-                }
-
-                override fun shouldInterceptRequest(
-                    view: WebView?,
-                    request: WebResourceRequest?
-                ): WebResourceResponse? {
-                    val uri = request?.url ?: return null
-                    if (uri.scheme.equals("https", ignoreCase = true) &&
-                        uri.host.equals(activeHtmlHost, ignoreCase = true) &&
-                        (uri.port == -1 || uri.port == 443)
-                    ) {
-                        return assetLoader?.shouldInterceptRequest(uri)
-                            ?: blockedResponse(404, "Local resource not found")
-                    }
-                    if (uri.scheme.equals("http", ignoreCase = true)) {
-                        return blockedResponse(403, "Cleartext HTTP is disabled")
-                    }
-                    return null
-                }
-
-                override fun onPageFinished(view: WebView?, url: String?) {
-                    if (url == null || url == "about:blank") return
-                    htmlLoaded = true
-                    currentTab = "home"
-                    selectButton.visibility = View.GONE
-                    filesPage.visibility = View.GONE
-                    webView.visibility = View.VISIBLE
-                    enterImmersiveHtmlMode()
-                    updateNavigationState()
-                    webView.requestFocus()
-                    Toast.makeText(
-                        this@MainActivity,
-                        "İdarəetmə üçün ekranın yuxarı-sol küncünə 2 dəfə toxun.",
-                        Toast.LENGTH_LONG
-                    ).show()
-                    oldImportDirToDelete?.let { old ->
-                        if (old != activeImportDir) old.deleteRecursively()
-                        oldImportDirToDelete = null
-                    }
-                }
-
-                override fun onReceivedError(
-                    view: WebView?,
-                    request: WebResourceRequest?,
-                    error: android.webkit.WebResourceError?
-                ) {
-                    super.onReceivedError(view, request, error)
-                    if (request?.isForMainFrame == true) {
-                        runOnUiThread {
-                            htmlLoaded = false
-                            webView.visibility = View.GONE
-                            filesPage.visibility = View.GONE
-                            selectButton.visibility = View.VISIBLE
-                            selectButton.isEnabled = true
-                            selectButton.text = "HTML faylını seç"
-                            setPickerSystemBars()
-                            Toast.makeText(
-                                this@MainActivity,
-                                "HTML səhifəsi açıla bilmədi: " +
-                                    (error?.description?.toString() ?: "naməlum xəta"),
-                                Toast.LENGTH_LONG
-                            ).show()
-                        }
-                    }
-                }
-            }
-        }
-
-        playerGestureDetector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
-            override fun onDown(event: MotionEvent): Boolean = true
-
-            override fun onDoubleTap(event: MotionEvent): Boolean {
-                if (!htmlLoaded || RecordingService.isRecording ||
-                    RecordingService.isPreparing || pendingStart || currentTab != "home"
-                ) return false
-
-                // A small top-left hot corner keeps the gesture away from the player's
-                // normal album, transport and lyric controls.
-                if (event.x <= dp(76) && event.y <= dp(76)) {
-                    revealAppControls()
-                    return true
-                }
-                return false
-            }
-        })
-        webView.setOnTouchListener { _, event ->
-            playerGestureDetector.onTouchEvent(event)
-            false
-        }
-
-        root.addView(
-            webView,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-        )
-        webView.visibility = View.GONE
-
-        selectButton = makeSelectButton().apply {
-            visibility = View.VISIBLE
-        }
-        root.addView(
-            selectButton,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                dp(58),
-                Gravity.CENTER
-            ).apply {
-                marginStart = dp(28)
-                marginEnd = dp(28)
-            }
-        )
-
-        filesPage = buildFilesPage()
-        root.addView(
-            filesPage,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-        )
-        filesPage.visibility = View.GONE
-
-        bottomNavigation = buildBottomNavigation()
-        root.addView(
-            bottomNavigation,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(76),
-                Gravity.BOTTOM
-            ).apply {
-                leftMargin = dp(14)
-                rightMargin = dp(14)
-                bottomMargin = dp(8)
-            }
-        )
-
-        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
-            if (chromeVisible) {
-                val safe = insets.getInsets(
-                    WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
-                )
-                view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
-            } else {
-                view.setPadding(0, 0, 0, 0)
-            }
-            insets
-        }
-        setContentView(root)
-        ViewCompat.requestApplyInsets(root)
-    }
-
-    private fun buildFilesPage(): ScrollView {
-        filesContent = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(28), dp(20), dp(110))
-            setBackgroundColor(0xFF080E1B.toInt())
-        }
-        return ScrollView(this).apply {
-            setFillViewport(true)
-            isVerticalScrollBarEnabled = false
-            addView(filesContent, ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ))
-        }
-    }
-
-    private fun buildBottomNavigation(): LinearLayout {
-        val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(dp(10), dp(8), dp(10), dp(8))
-            background = premiumRounded(0xF20D1729.toInt(), 0xFF31415E.toInt(), dp(24).toFloat())
-            elevation = dp(14).toFloat()
-        }
-        homeNavItem = makeNavItem("⌂", "Əsas ekran")
-        filesNavItem = makeNavItem("▤", "Fayllar")
-        homeNavItem.setOnClickListener { selectTab("home") }
-        filesNavItem.setOnClickListener { selectTab("files") }
-        bar.addView(homeNavItem, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
-            marginEnd = dp(5)
-        })
-        bar.addView(filesNavItem, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
-            marginStart = dp(5)
-        })
-        return bar
-    }
-
-    private fun makeNavItem(iconText: String, caption: String): LinearLayout {
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(dp(8), 0, dp(8), 0)
-            addView(TextView(this@MainActivity).apply {
-                text = iconText
-                textSize = 22f
-                gravity = Gravity.CENTER
-                setTextColor(0xFFDDE5FF.toInt())
-            }, LinearLayout.LayoutParams(dp(30), ViewGroup.LayoutParams.WRAP_CONTENT))
-            addView(TextView(this@MainActivity).apply {
-                text = caption
-                textSize = 13f
-                typeface = android.graphics.Typeface.DEFAULT_BOLD
-                gravity = Gravity.CENTER_VERTICAL
-                setTextColor(0xFFDDE5FF.toInt())
-                setPadding(dp(4), 0, 0, 0)
-            })
-            isClickable = true
-            isFocusable = true
-        }
-    }
-
-    private fun selectTab(tab: String) {
-        if (RecordingService.isRecording || RecordingService.isPreparing || pendingStart) {
-            if (tab != "home") Toast.makeText(this, "Çəkiliş zamanı bölmə dəyişmək mümkün deyil.", Toast.LENGTH_SHORT).show()
-            return
-        }
-        currentTab = if (tab == "files") "files" else "home"
-        if (currentTab == "files") {
-            webView.visibility = View.GONE
-            selectButton.visibility = View.GONE
-            filesPage.visibility = View.VISIBLE
-            setPickerSystemBars()
-            refreshFilesPage()
-        } else {
-            filesPage.visibility = View.GONE
-            if (htmlLoaded) {
-                webView.visibility = View.VISIBLE
-                selectButton.visibility = View.GONE
-                enterImmersiveHtmlMode()
-            } else {
-                webView.visibility = View.GONE
-                selectButton.visibility = View.VISIBLE
-                setPickerSystemBars()
-            }
-        }
-        updateNavigationState()
-        updateWebViewBottomInset()
-    }
-
-    private fun revealAppControls() {
-        if (!htmlLoaded || RecordingService.isRecording ||
-            RecordingService.isPreparing || pendingStart
-        ) return
-        currentTab = "home"
-        setPickerSystemBars()
-        bottomNavigation.alpha = 0f
-        bottomNavigation.animate().alpha(1f).setDuration(180L).start()
-        updateNavigationState()
-        Toast.makeText(
-            this,
-            "Faylları idarə etmək üçün «Fayllar» bölməsinə keç.",
-            Toast.LENGTH_SHORT
-        ).show()
-    }
-
-    private fun updateNavigationState() {
-        if (!::homeNavItem.isInitialized || !::filesNavItem.isInitialized) return
-        val active = premiumRounded(0xFF2A3D68.toInt(), 0xFF647BFA.toInt(), dp(17).toFloat())
-        val idle = premiumRounded(0x00000000, 0, dp(17).toFloat())
-        homeNavItem.background = if (currentTab == "home") active else idle
-        filesNavItem.background = if (currentTab == "files") active else idle
-        homeNavItem.alpha = if (currentTab == "home") 1f else 0.7f
-        filesNavItem.alpha = if (currentTab == "files") 1f else 0.7f
-    }
-
-    private fun premiumRounded(fill: Int, stroke: Int, radius: Float): android.graphics.drawable.GradientDrawable {
-        return android.graphics.drawable.GradientDrawable().apply {
-            setColor(fill)
-            cornerRadius = radius
-            if (stroke != 0) setStroke(dp(1), stroke)
-        }
-    }
-
-    private fun premiumLabel(value: String, size: Float, color: Int, bold: Boolean = false): TextView {
-        return TextView(this).apply {
-            text = value
-            textSize = size
-            setTextColor(color)
-            if (bold) typeface = android.graphics.Typeface.DEFAULT_BOLD
-            includeFontPadding = true
-        }
-    }
-
-    private fun premiumCard(): LinearLayout {
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(17), dp(17), dp(17), dp(17))
-            background = premiumRounded(0xFF111D30.toInt(), 0xFF293A58.toInt(), dp(19).toFloat())
-        }
-    }
-
-    private fun premiumAction(label: String, primary: Boolean, action: () -> Unit): TextView {
-        return TextView(this).apply {
-            text = label
-            gravity = Gravity.CENTER
-            textSize = 12f
-            typeface = android.graphics.Typeface.DEFAULT_BOLD
-            setTextColor(if (primary) android.graphics.Color.WHITE else 0xFFD5DDF0.toInt())
-            background = if (primary) {
-                android.graphics.drawable.GradientDrawable(
-                    android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
-                    intArrayOf(0xFF5578F5.toInt(), 0xFF8964F2.toInt())
-                ).apply { cornerRadius = dp(14).toFloat() }
-            } else premiumRounded(0xFF1A2941.toInt(), 0xFF3A4D6D.toInt(), dp(14).toFloat())
-            isClickable = true
-            isFocusable = true
-            setOnClickListener { action() }
-        }
-    }
-
-    private fun refreshFilesPage() {
-        if (!::filesContent.isInitialized) return
-        filesContent.removeAllViews()
-        filesContent.addView(premiumLabel("Fayllar", 27f, 0xFFF4F6FF.toInt(), true))
-        filesContent.addView(premiumLabel(
-            "HTML kitabxanan və çəkiliş tarixçən.",
-            13f, 0xFF8D9AB3.toInt()
-        ).apply { setPadding(0, dp(6), 0, dp(22)) })
-
-        val htmlFile = File(File(filesDir, SAVED_HTML_DIR), "index.html")
-        val displayName = getSharedPreferences("html2mp4_library", Context.MODE_PRIVATE)
-            .getString("saved_name", "HTML player") ?: "HTML player"
-        val htmlCard = premiumCard()
-        htmlCard.addView(premiumLabel("SAXLANMIŞ HTML", 10f, 0xFF91A0BE.toInt(), true))
-        htmlCard.addView(premiumLabel(
-            if (htmlFile.isFile) displayName else "Hələ HTML saxlanmayıb",
-            17f, 0xFFF3F5FD.toInt(), true
-        ).apply { setPadding(0, dp(9), 0, dp(5)) })
-        htmlCard.addView(premiumLabel(
-            if (htmlFile.isFile) "Tətbiqi hər açanda bu fayl Əsas ekranda avtomatik açılır."
-            else "Fayl seç və yadda saxla. Növbəti açılışda avtomatik yüklənəcək.",
-            12f, 0xFF8C9AB3.toInt()
-        ))
-        htmlCard.addView(premiumAction(
-            if (htmlFile.isFile) "HTML faylını dəyiş" else "HTML seç və yadda saxla",
-            true
-        ) { chooseHtml() }, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(48)
-        ).apply { topMargin = dp(15) })
-        if (htmlFile.isFile) {
-            htmlCard.addView(premiumAction("Əsas ekranda aç", false) {
-                openSavedHtml()
-            }, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(44)
-            ).apply { topMargin = dp(8) })
-            htmlCard.addView(premiumAction("Saxlanmış HTML-i sil", false) {
-                deleteSavedHtml()
-            }, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(42)
-            ).apply { topMargin = dp(8) })
-        }
-        filesContent.addView(htmlCard, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = dp(22) })
-
-        filesContent.addView(premiumLabel("ÇƏKİLİŞ JURNALI", 10f, 0xFF91A0BE.toInt(), true).apply {
-            letterSpacing = 0.12f
-            setPadding(dp(3), 0, 0, dp(11))
-        })
-        val raw = getSharedPreferences("html2mp4_history", Context.MODE_PRIVATE)
-            .getString("items", "[]") ?: "[]"
-        val history = try { JSONArray(raw) } catch (_: Exception) { JSONArray() }
-        if (history.length() == 0) {
-            val emptyCard = premiumCard()
-            emptyCard.addView(premiumLabel("Hələ çəkiliş yoxdur", 15f, 0xFFE7ECF8.toInt(), true))
-            emptyCard.addView(premiumLabel(
-                "Yaradılan MP4 videolar və texniki hesabatlar burada görünəcək.",
-                12f, 0xFF8998B2.toInt()
-            ).apply { setPadding(0, dp(7), 0, 0) })
-            filesContent.addView(emptyCard)
-        } else {
-            for (i in history.length() - 1 downTo 0) {
-                val log = history.optJSONObject(i) ?: continue
-                val success = log.optString("state") == "success"
-                val dateValue = log.optLong("timestamp", 0L)
-                val dateText = if (dateValue > 0L) {
-                    java.text.SimpleDateFormat("dd.MM.yyyy · HH:mm", java.util.Locale.getDefault())
-                        .format(java.util.Date(dateValue))
-                } else "Tarix məlum deyil"
-                val card = premiumCard()
-                val heading = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                }
-                heading.addView(premiumLabel(
-                    if (success) "MP4 hazırdır" else "Çəkiliş xətası",
-                    15f, if (success) 0xFF9AE6CC.toInt() else 0xFFFF9CAC.toInt(), true
-                ), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                heading.addView(premiumLabel(dateText, 10f, 0xFF8190AA.toInt()))
-                card.addView(heading)
-                card.addView(premiumLabel(
-                    log.optString("fileName", "HTML2MP4 video"),
-                    13f, 0xFFE5EAF7.toInt(), true
-                ).apply { setPadding(0, dp(9), 0, dp(5)) })
-                val elapsed = (log.optLong("durationMs", 0L).coerceAtLeast(0L) / 1000L)
-                val format = if (log.optString("format") == "169") "16:9" else "9:16"
-                val elapsedText = (elapsed / 60L).toString() + ":" + (elapsed % 60L).toString().padStart(2, '0')
-                card.addView(premiumLabel(
-                    format + "  ·  " + elapsedText + "  ·  " + if (success) "Uğurlu" else "Xəta",
-                    11f, 0xFF8E9BB2.toInt()
-                ))
-                card.addView(premiumLabel(
-                    log.optString("message", ""),
-                    11f, 0xFF9AA7BD.toInt()
-                ).apply {
-                    setPadding(0, dp(8), 0, 0)
-                    maxLines = 5
-                })
-                val videoUri = log.optString("uri")
-                if (success && videoUri.isNotBlank()) {
-                    card.addView(premiumAction("Videonu aç", false) {
-                        try {
-                            startActivity(Intent(Intent.ACTION_VIEW).apply {
-                                setDataAndType(Uri.parse(videoUri), "video/mp4")
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            })
-                        } catch (_: Exception) {
-                            Toast.makeText(this, "Video açıla bilmədi.", Toast.LENGTH_SHORT).show()
-                        }
-                    }, LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, dp(42)
-                    ).apply { topMargin = dp(10) })
-                }
-                filesContent.addView(card, LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = dp(11) })
-            }
-        }
-    }
-
-    private fun openSavedHtml() {
-        val file = File(File(filesDir, SAVED_HTML_DIR), "index.html")
-        if (!file.isFile) {
-            Toast.makeText(this, "Saxlanmış HTML tapılmadı.", Toast.LENGTH_SHORT).show()
-            return
-        }
-        if (htmlLoaded) selectTab("home") else loadSavedHtmlOnLaunch()
-    }
-
-    private fun deleteSavedHtml() {
-        if (RecordingService.isRecording || RecordingService.isPreparing || pendingStart) return
-        File(filesDir, SAVED_HTML_DIR).deleteRecursively()
-        getSharedPreferences("html2mp4_library", Context.MODE_PRIVATE).edit().clear().apply()
-        if (htmlLoaded) resetToPicker()
-        currentTab = "files"
-        selectTab("files")
-        Toast.makeText(this, "Saxlanmış HTML silindi.", Toast.LENGTH_SHORT).show()
-    }
-
-    private fun makeSelectButton(): Button = Button(this).apply {
-        text = "HTML faylını seç"
-        isAllCaps = false
-        textSize = 16f
-        typeface = android.graphics.Typeface.DEFAULT_BOLD
-        setTextColor(android.graphics.Color.WHITE)
-        background = android.graphics.drawable.GradientDrawable(
-            android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
-            intArrayOf(0xFF527BFF.toInt(), 0xFF765BFF.toInt())
-        ).apply {
-            cornerRadius = dp(16).toFloat()
-        }
-        stateListAnimator = null
-        elevation = dp(3).toFloat()
-        setPadding(dp(28), 0, dp(28), 0)
-        minWidth = dp(240)
-        minimumWidth = dp(240)
-        minHeight = dp(58)
-        minimumHeight = dp(58)
-        setOnClickListener { chooseHtml() }
-    }
-
-    private fun configureSecureRecorderBridge(host: String) {
-        val supported =
-            WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) &&
-                WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
-        if (!supported) {
-            recorderBridgeAvailable = false
-            android.util.Log.e(
-                "HTML2MP4",
-                "Installed Android System WebView does not support secure document-start messaging."
-            )
-            Toast.makeText(
-                this,
-                "Android System WebView köhnədir. WebView-i yeniləyin və yenidən cəhd edin.",
-                Toast.LENGTH_LONG
-            ).show()
-            return
-        }
-
-        try {
-            WebViewCompat.removeWebMessageListener(webView, "HTML2MP4Native")
-        } catch (_: Exception) {
-            // It is harmless when this is the first imported page.
-        }
-        WebViewCompat.addWebMessageListener(
-            webView,
-            "HTML2MP4Native",
-            setOf("https://" + host),
-            object : WebViewCompat.WebMessageListener {
-                override fun onPostMessage(
-                    view: WebView,
-                    message: WebMessageCompat,
-                    sourceOrigin: Uri,
-                    isMainFrame: Boolean,
-                    replyProxy: JavaScriptReplyProxy
-                ) {
-                    if (message.type != WebMessageCompat.TYPE_STRING) return
-                    if (!isTrustedRecorderOrigin(sourceOrigin, isMainFrame)) return
-                    val payload = try {
-                        JSONObject(message.data)
-                    } catch (_: Exception) {
-                        return
-                    }
-
-                    runOnUiThread {
-                        if (!isTrustedRecorderOrigin(sourceOrigin, isMainFrame)) return@runOnUiThread
-                        handleRecorderMessage(payload)
-                        try {
-                            replyProxy.postMessage(
-                                JSONObject()
-                                    .put("ok", true)
-                                    .put(
-                                        "recording",
-                                        RecordingService.isRecording || RecordingService.isPreparing || pendingStart
-                                    )
-                                    .toString()
-                            )
-                        } catch (_: Exception) {
-                            // The page may have navigated away while the command was handled.
-                        }
-                    }
-                }
-            }
-        )
-        recorderBridgeAvailable = true
-    }
-
-    private fun isTrustedRecorderOrigin(origin: Uri, isMainFrame: Boolean): Boolean {
-        return isMainFrame &&
-            origin.scheme.equals("https", ignoreCase = true) &&
-            origin.host.equals(activeHtmlHost, ignoreCase = true) &&
-            (origin.port == -1 || origin.port == 443) &&
-            activeHtmlHost.isNotBlank()
-    }
-
-    private fun installRecorderAdapter(host: String) {
-        if (!recorderBridgeAvailable) return
-        recorderScriptHandler?.let {
-            try { it.remove() } catch (_: Exception) {}
-        }
-        val script = """
-            (() => {
-              if (window !== window.top || !window.HTML2MP4Native) return;
-              window.__html2mp4NativeRecording = false;
-              const native = window.HTML2MP4Native;
-              const send = (action, value) => {
-                try {
-                  const message = value === undefined
-                    ? { action }
-                    : { action, value };
-                  native.postMessage(JSON.stringify(message));
-                } catch (_) {}
-              };
-              Object.defineProperty(window, 'AndroidRecorder', {
-                configurable: false,
-                enumerable: false,
-                writable: false,
-                value: Object.freeze({
-                  startRecording: () => send('start'),
-                  stopRecording: () => send('stop'),
-                  isRecording: () => window.__html2mp4NativeRecording === true,
-                  setOutputFormat: format => send('format', format),
-                  toggleOrientation: () => send('toggleOrientation')
-                })
-              });
-            })();
-        """.trimIndent()
-        recorderScriptHandler = try {
-            WebViewCompat.addDocumentStartJavaScript(
-                webView,
-                script,
-                setOf("https://" + host)
-            )
-        } catch (error: Exception) {
-            android.util.Log.e("HTML2MP4", "Secure recorder adapter could not be installed", error)
-            null
-        }
-    }
-
-    private fun handleRecorderMessage(payload: JSONObject) {
-        when (payload.optString("action")) {
-            "start" -> {
-                val recentGesture =
-                    SystemClock.uptimeMillis() - lastUserGestureAt <= USER_GESTURE_WINDOW_MS
-                if (recentGesture) {
-                    onHtmlStartRequested()
-                } else {
-                    dispatchRecorderEvent(
-                        "error",
-                        "Çəkilişi başlatmaq üçün HTML səhifəsindəki düyməyə toxun."
-                    )
-                }
-            }
-            "stop" -> onHtmlStopRequested()
-            "perf" -> {
-                payload.optJSONObject("value")?.let { perf ->
-                    RecordingService.lastWebPerf = String.format(
-                        Locale.US,
-                        "rAF %.1f FPS (>25 ms: %d, max %.1f ms)",
-                        perf.optDouble("rafFps", 0.0),
-                        perf.optInt("longGapsOver25ms"),
-                        perf.optDouble("maxGapMs", 0.0)
-                    )
-                }
-            }
-            "format" -> {
-                if (pendingStart || RecordingService.isPreparing || RecordingService.isRecording) return
-                outputFormat = if (payload.optString("value") == "169") "169" else "916"
-                applyOutputOrientation()
-                dispatchOutputFormatToHtml(outputFormat)
-            }
-            "toggleOrientation" -> {
-                if (!pendingStart && !RecordingService.isPreparing && !RecordingService.isRecording) {
-                    toggleOrientationFromHtml()
-                }
-            }
-        }
-    }
-
-    private fun blockedResponse(status: Int, reason: String): WebResourceResponse {
-        return WebResourceResponse(
-            "text/plain",
-            "UTF-8",
-            status,
-            reason,
-            emptyMap(),
-            java.io.ByteArrayInputStream(ByteArray(0))
-        )
-    }
-
-    private fun chooseHtml() {
-        if (RecordingService.isRecording || RecordingService.isPreparing || pendingStart) {
-            Toast.makeText(this, "Çəkiliş davam edir. Əvvəlcə bildirişdən dayandır.", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "*/*"
-            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("text/html", "application/xhtml+xml"))
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
-        }
-        try {
-            @Suppress("DEPRECATION")
-            startActivityForResult(intent, REQUEST_HTML)
-        } catch (_: ActivityNotFoundException) {
-            Toast.makeText(this, "HTML seçmək üçün fayl meneceri tapılmadı.", Toast.LENGTH_LONG).show()
-        }
-    }
-
-    @Deprecated("Legacy activity result retained for MediaProjection compatibility")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        when (requestCode) {
-            REQUEST_HTML -> {
-                if (resultCode == RESULT_OK && data?.data != null) {
-                    // The selected document is copied into private app storage immediately,
-                    // so a long-lived document permission is not needed.
-                    loadHtml(data.data!!)
-                }
-            }
-            REQUEST_WEB_FILE -> {
-                val result = if (resultCode == RESULT_OK && data != null) {
-                    val clipData = data.clipData
-                    when {
-                        clipData != null ->
-                            Array(clipData.itemCount) { index -> clipData.getItemAt(index).uri }
-                        data.data != null -> arrayOf(data.data!!)
-                        else -> null
-                    }
-                } else null
-                fileChooserCallback?.onReceiveValue(result)
-                fileChooserCallback = null
-            }
-            REQUEST_PROJECTION -> {
-                if (resultCode == RESULT_OK && data != null && pendingStart) {
-                    launchRecordingService(data)
-                } else if (pendingStart) {
-                    abortPendingStart("Ekran yazısı icazəsi verilmədi.")
-                }
-            }
-        }
-    }
-
-    private fun loadHtml(uri: Uri) {
-        if (RecordingService.isRecording || RecordingService.isPreparing || pendingStart) return
-        selectButton.isEnabled = false
-        selectButton.text = "HTML açılır…"
-        setPickerSystemBars()
-
-        try {
-            htmlLoader.execute {
-                var importDir: File? = null
-                try {
-                    val displayName = queryDisplayName(uri)
-                    val reportedSize = contentResolver.query(
-                        uri,
-                        arrayOf(OpenableColumns.SIZE),
-                        null,
-                        null,
-                        null
-                    )?.use { cursor ->
-                        if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else -1L
-                    } ?: -1L
-
-                    if (reportedSize > MAX_HTML_BYTES) {
-                        throw IllegalStateException("HTML faylı maksimum 50 MB ola bilər.")
-                    }
-
-                    importDir = File(cacheDir, IMPORT_DIR_PREFIX + UUID.randomUUID())
-                    if (!importDir.mkdirs()) {
-                        throw IllegalStateException("HTML üçün müvəqqəti qovluq yaradıla bilmədi.")
-                    }
-                    val htmlFile = File(importDir, "index.html")
-                    val input = contentResolver.openInputStream(uri)
-                        ?: throw IllegalStateException("HTML faylı oxunmadı.")
-
-                    var total = 0L
-                    input.use { stream ->
-                        FileOutputStream(htmlFile).use { output ->
-                            val buffer = ByteArray(32 * 1024)
-                            while (true) {
-                                val count = stream.read(buffer)
-                                if (count < 0) break
-                                total += count
-                                if (total > MAX_HTML_BYTES) {
-                                    throw IllegalStateException("HTML faylı maksimum 50 MB ola bilər.")
-                                }
-                                output.write(buffer, 0, count)
-                            }
-                            output.fd.sync()
-                        }
-                    }
-                    if (total == 0L) throw IllegalStateException("HTML faylı boşdur.")
-
-                    val readyDir = importDir
-                    persistSelectedHtml(File(readyDir, "index.html"), displayName)
-                    runOnUiThread {
-                        if (isFinishing || isDestroyed) {
-                            readyDir.deleteRecursively()
-                            return@runOnUiThread
-                        }
-                        openImportedDirectory(readyDir)
-                    }
-                } catch (error: Exception) {
-                    importDir?.deleteRecursively()
-                    runOnUiThread {
-                        if (!isFinishing && !isDestroyed) {
-                            selectButton.isEnabled = true
-                            selectButton.text = "HTML faylını seç"
-                            selectButton.visibility = View.VISIBLE
-                            webView.visibility = View.GONE
-                            filesPage.visibility = View.GONE
-                            currentTab = "home"
-                            setPickerSystemBars()
-                            updateNavigationState()
-                            Toast.makeText(
-                                this,
-                                "HTML açılmadı: " +
-                                    (error.localizedMessage ?: error.javaClass.simpleName),
-                                Toast.LENGTH_LONG
-                            ).show()
-                        }
-                    }
-                }
-            }
-        } catch (_: java.util.concurrent.RejectedExecutionException) {
-            selectButton.isEnabled = true
-            selectButton.text = "HTML faylını seç"
-            Toast.makeText(this, "HTML yükləmə sistemi bağlıdır.", Toast.LENGTH_LONG).show()
-        }
-    }
-
-    private fun queryDisplayName(uri: Uri): String {
-        return try {
-            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-                if (cursor.moveToFirst()) cursor.getString(0) else null
-            }?.takeIf { !it.isNullOrBlank() } ?: "player.html"
-        } catch (_: Exception) {
-            "player.html"
-        }
-    }
-
-    private fun persistSelectedHtml(source: File, displayName: String) {
-        val folder = File(filesDir, SAVED_HTML_DIR)
-        if (!folder.exists() && !folder.mkdirs()) {
-            throw IllegalStateException("HTML yaddaş qovluğu yaradıla bilmədi.")
-        }
-        val target = File(folder, "index.html")
-        val staged = File(folder, "index.html.new")
-        val backup = File(folder, "index.html.backup")
-        staged.delete()
-        backup.delete()
-        FileInputStream(source).use { input ->
-            FileOutputStream(staged).use { output ->
-                input.copyTo(output)
-                output.fd.sync()
-            }
-        }
-        if (target.exists() && !target.renameTo(backup)) {
-            staged.delete()
-            throw IllegalStateException("Əvvəlki HTML yenilənə bilmədi.")
-        }
-        if (!staged.renameTo(target)) {
-            if (backup.exists()) backup.renameTo(target)
-            staged.delete()
-            throw IllegalStateException("HTML faylı yadda saxlanıla bilmədi.")
-        }
-        backup.delete()
-        getSharedPreferences("html2mp4_library", Context.MODE_PRIVATE).edit()
-            .putString("saved_name", displayName)
-            .putLong("saved_at", System.currentTimeMillis())
-            .apply()
-    }
-
-    private fun openImportedDirectory(readyDir: File) {
-        val oldDir = activeImportDir
-        activeImportDir = readyDir
-        oldImportDirToDelete = oldDir
-        activeHtmlHost = "html2mp4-" + UUID.randomUUID().toString() + ".local"
-        assetLoader = WebViewAssetLoader.Builder()
-            .setDomain(activeHtmlHost)
-            .addPathHandler(
-                "/assets/",
-                WebViewAssetLoader.InternalStoragePathHandler(this, readyDir)
-            )
-            .build()
-        configureSecureRecorderBridge(activeHtmlHost)
-        installRecorderAdapter(activeHtmlHost)
-        htmlLoaded = false
-        currentTab = "home"
-        filesPage.visibility = View.GONE
-        selectButton.visibility = View.GONE
-        webView.visibility = View.VISIBLE
-        webView.loadUrl("https://" + activeHtmlHost + "/assets/index.html")
-        enterImmersiveHtmlMode()
-        updateNavigationState()
-        refreshFilesPage()
-    }
-
-    private fun loadSavedHtmlOnLaunch() {
-        val savedFile = File(File(filesDir, SAVED_HTML_DIR), "index.html")
-        if (!savedFile.isFile || htmlLoaded || RecordingService.isRecording || RecordingService.isPreparing) return
-        try {
-            htmlLoader.execute {
-                var importDir: File? = null
-                try {
-                    if (savedFile.length() <= 0L || savedFile.length() > MAX_HTML_BYTES) {
-                        throw IllegalStateException("Saxlanmış HTML faylının ölçüsü etibarlı deyil.")
-                    }
-                    importDir = File(cacheDir, IMPORT_DIR_PREFIX + UUID.randomUUID())
-                    if (!importDir.mkdirs()) {
-                        throw IllegalStateException("Müvəqqəti HTML qovluğu yaradıla bilmədi.")
-                    }
-                    val target = File(importDir, "index.html")
-                    FileInputStream(savedFile).use { input ->
-                        FileOutputStream(target).use { output ->
-                            input.copyTo(output)
-                            output.fd.sync()
-                        }
-                    }
-                    val readyDir = importDir
-                    runOnUiThread {
-                        if (isFinishing || isDestroyed) {
-                            readyDir.deleteRecursively()
-                            return@runOnUiThread
-                        }
-                        openImportedDirectory(readyDir)
-                    }
-                } catch (error: Exception) {
-                    importDir?.deleteRecursively()
-                    runOnUiThread {
-                        if (!isFinishing && !isDestroyed) {
-                            Toast.makeText(
-                                this,
-                                "Saxlanmış HTML açıla bilmədi: " +
-                                    (error.localizedMessage ?: error.javaClass.simpleName),
-                                Toast.LENGTH_LONG
-                            ).show()
-                        }
-                    }
-                }
-            }
-        } catch (_: java.util.concurrent.RejectedExecutionException) {
-            Toast.makeText(this, "HTML yükləmə sistemi bağlıdır.", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private fun onHtmlStartRequested() {
-        if (!htmlLoaded || pendingStart || RecordingService.isRecording || RecordingService.isPreparing) return
-        if (!recorderBridgeAvailable) {
-            Toast.makeText(this, "Təhlükəsiz WebView körpüsü hazır deyil. WebView-i yeniləyin.", Toast.LENGTH_LONG).show()
-            return
-        }
-        applyOutputOrientation()
-        pendingStart = true
-        updateKeepScreenOnState()
-        pauseHtmlUntilRecorderReady()
-        dispatchRecorderEvent("preparing", "İcazələr və qeyd sistemi hazırlanır")
-        requestRecordingPermissions()
-    }
-
-    private fun requestRecordingPermissions() {
-        val required = mutableListOf<String>()
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) !=
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            required.add(Manifest.permission.RECORD_AUDIO)
-        }
-        if (Build.VERSION.SDK_INT >= 33 &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            required.add(Manifest.permission.POST_NOTIFICATIONS)
-        }
-
-        if (required.isNotEmpty()) {
-            @Suppress("DEPRECATION")
-            requestPermissions(required.toTypedArray(), REQUEST_AUDIO)
-        } else {
-            requestProjectionConsent()
-        }
-    }
-
-    @Deprecated("Legacy permission callback retained for broad Android compatibility")
-    override fun onRequestPermissionsResult(
-        requestCode: Int,
-        permissions: Array<out String>,
-        grantResults: IntArray
-    ) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode != REQUEST_AUDIO || !pendingStart) return
-
-        val audioGranted = ContextCompat.checkSelfPermission(
-            this,
-            Manifest.permission.RECORD_AUDIO
-        ) == PackageManager.PERMISSION_GRANTED
-        val notificationsGranted = Build.VERSION.SDK_INT < 33 ||
-            ContextCompat.checkSelfPermission(
-                this,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-
-        if (!audioGranted) {
-            abortPendingStart("Daxili audio icazəsi verilmədi.")
-            Toast.makeText(this, "Daxili audio yazısı üçün icazə lazımdır.", Toast.LENGTH_LONG).show()
-            return
-        }
-        if (!notificationsGranted) {
-            abortPendingStart("Bildiriş icazəsi verilmədi.")
-            Toast.makeText(
-                this,
-                "Çəkilişi bildirişdən idarə etmək üçün HTML2MP4 bildirişlərini aktiv et.",
-                Toast.LENGTH_LONG
-            ).show()
-            return
-        }
-        requestProjectionConsent()
-    }
-
-    private fun requestProjectionConsent() {
-        if (!pendingStart) return
-        try {
-            @Suppress("DEPRECATION")
-            startActivityForResult(
-                projectionManager.createScreenCaptureIntent(),
-                REQUEST_PROJECTION
-            )
-        } catch (error: Exception) {
-            abortPendingStart(
-                "Ekran yazısı icazəsi açıla bilmədi: " +
-                    (error.localizedMessage ?: "xəta")
-            )
-        }
-    }
-
-    private fun abortPendingStart(message: String) {
-        orientationWaitAttempts = 0
-        pendingStart = false
-        serviceStartDispatched = false
-        updateKeepScreenOnState()
-        restoreOrientationAfterRecording()
-        dispatchRecorderEvent("error", message)
-        resumeHtmlPlaybackAfterReady()
-        setStatus(message)
-    }
-
-    private fun pauseHtmlUntilRecorderReady() {
-        if (!::webView.isInitialized) return
-        val script = """
-            (function(){
-              window.__html2mp4WaitingForRecorder = true;
-              document.querySelectorAll('audio,video').forEach(function(media){
-                try {
-                  media.__html2mp4WasPlaying = !media.paused;
-                  media.pause();
-                } catch (_) {}
-              });
-              window.dispatchEvent(new CustomEvent('androidrecorderprepare'));
-            })();
-        """.trimIndent()
-        webView.evaluateJavascript(script, null)
-    }
-
-    private fun resumeHtmlPlaybackAfterReady() {
-        if (!::webView.isInitialized) return
-        val script = """
-            (function(){
-              window.__html2mp4WaitingForRecorder = false;
-              document.querySelectorAll('audio,video').forEach(function(media){
-                try {
-                  if (media.__html2mp4WasPlaying) {
-                    media.__html2mp4WasPlaying = false;
-                    var promise = media.play();
-                    if (promise && promise.catch) promise.catch(function(){});
-                  }
-                } catch (_) {}
-              });
-              window.dispatchEvent(new CustomEvent('androidrecorderready'));
-            })();
-        """.trimIndent()
-        webView.evaluateJavascript(script, null)
-    }
-
-    private fun releaseHtmlPlaybackWait() {
-        if (!::webView.isInitialized) return
-        webView.evaluateJavascript(
-            "window.__html2mp4WaitingForRecorder=false;window.dispatchEvent(new CustomEvent('androidrecordercancel'));",
-            null
-        )
-    }
-
-    private fun launchRecordingService(data: Intent) {
-        val expectedOrientation = if (outputFormat == "169") {
-            Configuration.ORIENTATION_LANDSCAPE
-        } else {
-            Configuration.ORIENTATION_PORTRAIT
-        }
-        val orientationCanBeRequested =
-            !isInMultiWindowMode && resources.configuration.smallestScreenWidthDp < 600
-        if (orientationCanBeRequested &&
-            resources.configuration.orientation != expectedOrientation
-        ) {
-            if (orientationWaitAttempts < 20) {
-                orientationWaitAttempts += 1
-                applyOutputOrientation()
-                webView.postDelayed({
-                    if (pendingStart && !serviceStartDispatched) launchRecordingService(data)
-                }, 100L)
-                return
-            }
-            orientationWaitAttempts = 0
-            abortPendingStart("Seçilmiş video formatı üçün ekran istiqaməti hazırlana bilmədi.")
-            return
-        }
-        orientationWaitAttempts = 0
-        serviceStartDispatched = true
-        val serviceIntent = Intent(this, RecordingService::class.java).apply {
-            action = RecordingService.ACTION_START
-            putExtra(RecordingService.EXTRA_RESULT_CODE, Activity.RESULT_OK)
-            putExtra(RecordingService.EXTRA_RESULT_DATA, data)
-            putExtra(RecordingService.EXTRA_FORMAT, outputFormat)
-        }
-        lockOrientationForRecording()
-        try {
-            ContextCompat.startForegroundService(this, serviceIntent)
-            enterImmersiveHtmlMode()
-        } catch (error: Exception) {
-            serviceStartDispatched = false
-            restoreOrientationAfterRecording()
-            abortPendingStart(
-                "Qeyd başlatmaq olmadı: " +
-                    (error.localizedMessage ?: error.javaClass.simpleName)
-            )
-        }
-    }
-
-    private fun onHtmlStopRequested() {
-        if (pendingStart && !serviceStartDispatched &&
-            !RecordingService.isPreparing && !RecordingService.isRecording
-        ) {
-            pendingStart = false
-            restoreOrientationAfterRecording()
-            dispatchRecorderEvent("stopped", "Çəkiliş başlamadan ləğv edildi.")
-            resumeHtmlPlaybackAfterReady()
-            return
-        }
-        if (serviceStartDispatched || RecordingService.isRecording || RecordingService.isPreparing) {
-            try {
-                startService(
-                    Intent(this, RecordingService::class.java).setAction(RecordingService.ACTION_STOP)
-                )
-                setStatus("Qeyd dayandırılır, MP4 hazırlanır…")
-            } catch (error: Exception) {
-                setStatus("Qeyd dayandırıla bilmədi: " + (error.localizedMessage ?: "xəta"))
-            }
-        }
-    }
-
-    private fun dispatchRecorderEvent(state: String, message: String) {
-        if (!::webView.isInitialized) return
-        val detail = JSONObject()
-            .put("state", state)
-            .put("message", message)
-            .toString()
-        val recording = state == "recording" || state == "preparing"
-        webView.evaluateJavascript(
-            "window.__html2mp4NativeRecording=" + recording + ";" +
-                "window.dispatchEvent(new CustomEvent('androidrecorderstatus',{detail:" + detail + "}));",
-            null
-        )
-    }
-
-    private fun applyOutputOrientation() {
-        if (isInMultiWindowMode || resources.configuration.smallestScreenWidthDp >= 600) return
-        val target = if (outputFormat == "169") {
-            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-        } else {
-            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-        }
-        if (requestedOrientation != target) requestedOrientation = target
-    }
-
-    @android.annotation.SuppressLint("NewApi")
-    private fun lockDisplayRateForRecording() {
-        val activeDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display else windowManager.defaultDisplay
-        val currentMode = activeDisplay?.mode ?: return
-        val mode60 = activeDisplay.supportedModes
-            .filter { it.physicalWidth == currentMode.physicalWidth && it.physicalHeight == currentMode.physicalHeight }
-            .minByOrNull { kotlin.math.abs(it.refreshRate - 60f) }
-            ?.takeIf { kotlin.math.abs(it.refreshRate - 60f) <= 2f } ?: return
-        if (preRecordingDisplayModeId == null) {
-            preRecordingDisplayModeId = window.attributes.preferredDisplayModeId
-        }
-        if (window.attributes.preferredDisplayModeId != mode60.modeId ||
-            kotlin.math.abs(window.attributes.preferredRefreshRate - mode60.refreshRate) > 0.5f
-        ) {
-            window.attributes = window.attributes.apply {
-                preferredDisplayModeId = mode60.modeId
-                preferredRefreshRate = mode60.refreshRate
-            }
-        }
-    }
-
-    private fun restoreDisplayRateAfterRecording() {
-        val previous = preRecordingDisplayModeId ?: return
-        preRecordingDisplayModeId = null
-        window.attributes = window.attributes.apply {
-            preferredDisplayModeId = previous
-            preferredRefreshRate = 0f
-        }
-    }
-
-    private fun lockOrientationForRecording() {
-        lockDisplayRateForRecording()
-        if (isInMultiWindowMode || resources.configuration.smallestScreenWidthDp >= 600) {
-            preRecordingOrientation = null
-            return
-        }
-        if (preRecordingOrientation == null) {
-            preRecordingOrientation = requestedOrientation
-        }
-        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LOCKED
-    }
-
-    private fun restoreOrientationAfterRecording() {
-        val previous = preRecordingOrientation
-        preRecordingOrientation = null
-        if (previous != null && requestedOrientation != previous) requestedOrientation = previous
-        restoreDisplayRateAfterRecording()
-    }
-
-    private fun dispatchOutputFormatToHtml(format: String) {
-        if (!::webView.isInitialized) return
-        val detail = JSONObject().put("format", format).toString()
-        webView.evaluateJavascript(
-            "window.dispatchEvent(new CustomEvent('androidrecorderformatchange',{detail:" + detail + "}));",
-            null
-        )
-    }
-
-    private fun toggleOrientationFromHtml() {
-        if (pendingStart || RecordingService.isPreparing || RecordingService.isRecording) return
-        val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-        outputFormat = if (isLandscape) "916" else "169"
-        applyOutputOrientation()
-        webView.postDelayed({ dispatchOutputFormatToHtml(outputFormat) }, 180)
-    }
-
-    private fun setPickerSystemBars() {
-        chromeVisible = true
-        if (::bottomNavigation.isInitialized &&
-            !RecordingService.isRecording && !RecordingService.isPreparing
-        ) bottomNavigation.visibility = View.VISIBLE
-        if (::filesPage.isInitialized && currentTab != "files") filesPage.visibility = View.GONE
-        updateWebViewBottomInset()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            window.attributes = window.attributes.apply {
-                layoutInDisplayCutoutMode =
-                    android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
-            }
-        }
-        WindowInsetsControllerCompat(window, window.decorView).apply {
-            show(WindowInsetsCompat.Type.systemBars())
-            isAppearanceLightStatusBars = false
-            isAppearanceLightNavigationBars = false
-        }
-        if (::root.isInitialized) ViewCompat.requestApplyInsets(root)
-    }
-
-    private fun updateWebViewBottomInset() {
-        if (!::webView.isInitialized) return
-        val params = webView.layoutParams as? FrameLayout.LayoutParams ?: return
-        val desired = if (chromeVisible && htmlLoaded && currentTab == "home") dp(88) else 0
-        if (params.bottomMargin != desired) {
-            params.bottomMargin = desired
-            webView.layoutParams = params
-        }
-    }
-
-    private fun enterImmersiveHtmlMode() {
-        chromeVisible = false
-        updateWebViewBottomInset()
-        if (::bottomNavigation.isInitialized) bottomNavigation.visibility = View.GONE
-        if (::filesPage.isInitialized) filesPage.visibility = View.GONE
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            window.attributes = window.attributes.apply {
-                layoutInDisplayCutoutMode =
-                    android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-            }
-        }
-        root.setPadding(0, 0, 0, 0)
-        WindowInsetsControllerCompat(window, window.decorView).apply {
-            hide(WindowInsetsCompat.Type.systemBars())
-            systemBarsBehavior =
-                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            isAppearanceLightStatusBars = false
-            isAppearanceLightNavigationBars = false
-        }
-    }
-
-    private fun resetToPicker() {
-        if (RecordingService.isRecording || RecordingService.isPreparing || pendingStart) {
-            Toast.makeText(this, "Əvvəlcə çəkilişi dayandır.", Toast.LENGTH_SHORT).show()
-            return
-        }
-        htmlLoaded = false
-        recorderScriptHandler?.let {
-            try { it.remove() } catch (_: Exception) {}
-        }
-        recorderScriptHandler = null
-        try { WebViewCompat.removeWebMessageListener(webView, "HTML2MP4Native") } catch (_: Exception) {}
-        activeHtmlHost.takeIf { it.isNotBlank() }?.let { host ->
-            try { android.webkit.WebStorage.getInstance().deleteOrigin("https://" + host) } catch (_: Exception) {}
-        }
-        activeHtmlHost = ""
-        assetLoader = null
-        webView.stopLoading()
-        webView.loadUrl("about:blank")
-        webView.clearHistory()
-        webView.visibility = View.GONE
-        selectButton.text = "HTML faylını seç"
-        selectButton.isEnabled = true
-        selectButton.visibility = View.VISIBLE
-        activeImportDir?.deleteRecursively()
-        activeImportDir = null
-        oldImportDirToDelete?.deleteRecursively()
-        oldImportDirToDelete = null
-        setPickerSystemBars()
-    }
-
-    private fun cleanupInterruptedFiles() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
-        Thread({
-            try {
-                val collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
-                val projection = arrayOf(MediaStore.Video.Media._ID)
-                val cutoff = System.currentTimeMillis() / 1000L - 24L * 60L * 60L
-                val selection = MediaStore.Video.Media.RELATIVE_PATH + "=? AND " +
-                    MediaStore.Video.Media.IS_PENDING + "=1 AND " +
-                    MediaStore.Video.Media.DATE_ADDED + "<?"
-                contentResolver.query(
-                    collection,
-                    projection,
-                    selection,
-                    arrayOf("Movies/HTML2MP4/", cutoff.toString()),
-                    null
-                )?.use { cursor ->
-                    val idColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
-                    while (cursor.moveToNext()) {
-                        val id = cursor.getLong(idColumn)
-                        contentResolver.delete(
-                            android.content.ContentUris.withAppendedId(collection, id),
-                            null,
-                            null
-                        )
-                    }
-                }
-            } catch (error: Exception) {
-                android.util.Log.w("HTML2MP4", "Interrupted MP4 cleanup failed", error)
-            }
-        }, "html2mp4-cleanup").start()
-    }
-
-    private fun cleanupOldImportDirectories() {
-        Thread({
-            try {
-                cacheDir.listFiles()
-                    ?.filter { it.isDirectory && it.name.startsWith(IMPORT_DIR_PREFIX) }
-                    ?.forEach { dir ->
-                        if (System.currentTimeMillis() - dir.lastModified() > 24L * 60L * 60L * 1000L) {
-                            dir.deleteRecursively()
-                        }
-                    }
-            } catch (error: Exception) {
-                android.util.Log.w("HTML2MP4", "Import cache cleanup failed", error)
-            }
-        }, "html2mp4-import-cleanup").start()
-    }
-
-    private fun setStatus(message: String) {
-        android.util.Log.i("HTML2MP4", message)
-    }
-
-    private fun dp(value: Int): Int =
-        (value * resources.displayMetrics.density).toInt()
-
-    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN ||
-            event.actionMasked == MotionEvent.ACTION_UP
-        ) {
-            lastUserGestureAt = SystemClock.uptimeMillis()
-        }
-        return super.dispatchTouchEvent(event)
-    }
-
-    override fun onConfigurationChanged(newConfig: Configuration) {
-        super.onConfigurationChanged(newConfig)
-        if (htmlLoaded) {
-            if (RecordingService.isRecording || RecordingService.isPreparing ||
-                currentTab == "home"
-            ) enterImmersiveHtmlMode() else setPickerSystemBars()
-            webView.evaluateJavascript(
-                "window.dispatchEvent(new CustomEvent('androidrecorderorientationchange'));",
-                null
-            )
-        } else {
-            setPickerSystemBars()
-        }
+        window.statusBarColor = Color.rgb(5, 8, 15)
+        window.navigationBarColor = Color.rgb(5, 8, 15)
+        restoreState()
+        buildShell()
+        renderHome()
+        if (ExportService.isExporting) showProgress(true)
     }
 
     override fun onResume() {
         super.onResume()
-        activityResumed = true
-        updateKeepScreenOnState()
-        updateWebViewRendererPriority(RecordingService.isRecording || RecordingService.isPreparing)
-        if (RecordingService.isRecording || RecordingService.isPreparing) {
-            enterImmersiveHtmlMode()
-        } else {
-            setPickerSystemBars()
-            if (!htmlLoaded) {
-                selectButton.visibility = if (currentTab == "files") View.GONE else View.VISIBLE
-                syncPickerRecordingState()
-                if (currentTab == "files") {
-                    filesPage.visibility = View.VISIBLE
-                }
-            } else if (currentTab == "files") {
-                webView.visibility = View.GONE
-                filesPage.visibility = View.VISIBLE
+        if (::previewSurface.isInitialized) previewSurface.onResume()
+        if (!receiverRegistered) {
+            val filter = IntentFilter(ExportService.ACTION_STATUS)
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(statusReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
             } else {
-                webView.visibility = View.VISIBLE
-                enterImmersiveHtmlMode()
+                @Suppress("DEPRECATION")
+                registerReceiver(statusReceiver, filter)
             }
+            receiverRegistered = true
         }
-        showUnseenRecordingReport()
     }
 
     override fun onPause() {
-        activityResumed = false
+        if (::previewSurface.isInitialized) previewSurface.onPause()
+        if (receiverRegistered) {
+            runCatching { unregisterReceiver(statusReceiver) }
+            receiverRegistered = false
+        }
         super.onPause()
     }
 
-    /**
-     * Keep the foreground WebView renderer important while MediaProjection,
-     * EGL and H.264 encoding are active. Restore its normal bound policy after
-     * capture so ordinary playback and power use remain unchanged.
-     */
-    private fun updateWebViewRendererPriority(recording: Boolean) {
-        if (!::webView.isInitialized || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val priority = if (recording) {
-            WebView.RENDERER_PRIORITY_IMPORTANT
-        } else {
-            WebView.RENDERER_PRIORITY_BOUND
-        }
-        try {
-            webView.setRendererPriorityPolicy(priority, false)
-        } catch (error: Exception) {
-            android.util.Log.w("HTML2MP4", "WebView renderer priority could not be updated", error)
-        }
-    }
-
-    private fun updateKeepScreenOnState() {
-        val keepAwake = pendingStart || RecordingService.isPreparing || RecordingService.isRecording
-        if (keepAwake) {
-            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        } else {
-            window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        }
-    }
-
-    private fun syncPickerRecordingState() {
-        if (!::selectButton.isInitialized || htmlLoaded) return
-        val active = RecordingService.isRecording || RecordingService.isPreparing || pendingStart
-        selectButton.isEnabled = !active
-        selectButton.text = if (active) {
-            "Çəkiliş gedir — bildirişdən dayandır"
-        } else {
-            "HTML faylını seç"
-        }
-    }
-
-    private fun showUnseenRecordingReport() {
-        if (RecordingService.isRecording || RecordingService.isPreparing) return
-        val prefs = getSharedPreferences("html2mp4_status", Context.MODE_PRIVATE)
-        if (!prefs.getBoolean("report_pending", false)) return
-        val message = prefs.getString("last_message", null)
-        if (!message.isNullOrBlank()) {
-            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
-        }
-        prefs.edit().putBoolean("report_pending", false).apply()
-    }
-
-    @Deprecated("Use the system back dispatcher")
-    override fun onBackPressed() {
-        when {
-            RecordingService.isRecording || RecordingService.isPreparing || pendingStart -> {
-                Toast.makeText(this, "Çəkilişi bildiriş panelindən dayandır.", Toast.LENGTH_SHORT).show()
-            }
-            currentTab == "files" -> selectTab("home")
-            htmlLoaded && webView.canGoBack() -> webView.goBack()
-            htmlLoaded -> selectTab("home")
-            else -> super.onBackPressed()
-        }
-    }
-
     override fun onDestroy() {
-        window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        if (!RecordingService.isRecording && !RecordingService.isPreparing) restoreOrientationAfterRecording()
-        try { unregisterReceiver(statusReceiver) } catch (_: Exception) {}
-        fileChooserCallback?.onReceiveValue(null)
-        fileChooserCallback = null
-        htmlLoader.shutdownNow()
-        recorderScriptHandler?.let {
-            try { it.remove() } catch (_: Exception) {}
-        }
-        if (::webView.isInitialized) {
-            try { WebViewCompat.removeWebMessageListener(webView, "HTML2MP4Native") } catch (_: Exception) {}
-        }
-        val captureStillActive = RecordingService.isRecording || RecordingService.isPreparing
-        if (!captureStillActive) {
-            activeHtmlHost.takeIf { it.isNotBlank() }?.let { host ->
-                try { android.webkit.WebStorage.getInstance().deleteOrigin("https://" + host) } catch (_: Exception) {}
-            }
-            val importDirs = listOfNotNull(activeImportDir, oldImportDirToDelete).distinct()
-            if (importDirs.isNotEmpty()) {
-                Thread({
-                    importDirs.forEach { directory ->
-                        try { directory.deleteRecursively() } catch (_: Exception) {}
-                    }
-                }, "html2mp4-import-cleanup").start()
-            }
-        }
-        if (::webView.isInitialized) {
-            webView.stopLoading()
-            webView.loadUrl("about:blank")
-            webView.removeAllViews()
-            webView.destroy()
-        }
+        stopPreview()
+        mediaPlayer?.release()
+        mediaPlayer = null
+        coverBitmap?.recycle()
+        bgBitmap?.takeIf { it !== coverBitmap }?.recycle()
         super.onDestroy()
+    }
+
+    private fun buildShell() {
+        root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.rgb(5, 8, 15))
+            setPadding(dp(16), dp(24), dp(16), dp(12))
+        }
+        pageHost = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        root.addView(pageHost)
+        val bottom = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, dp(8), 0, dp(4))
+        }
+        val home = pillButton("Əsas ekran") { switchTab(TAB_HOME) }
+        val files = pillButton("Fayllar") { switchTab(TAB_FILES) }
+        bottom.addView(home, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(8) })
+        bottom.addView(files, LinearLayout.LayoutParams(0, dp(48), 1f))
+        root.addView(bottom)
+        progressBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = rounded(Color.rgb(13, 23, 41), dp(22))
+            visibility = View.GONE
+        }
+        progressText = text("0%", 18, Color.WHITE)
+        progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
+        progressDetail = text("İxrac hazırlanır", 12, MUTED)
+        val cancel = pillButton("Ləğv et") {
+            startService(Intent(this, ExportService::class.java).setAction(ExportService.ACTION_CANCEL))
+        }
+        progressBox.addView(progressText)
+        progressBox.addView(progressBar, LinearLayout.LayoutParams(-1, dp(8)).apply { topMargin = dp(10) })
+        progressBox.addView(progressDetail, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        progressBox.addView(cancel, LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(10) })
+        setContentView(FrameLayout(this).apply {
+            addView(root, FrameLayout.LayoutParams(-1, -1))
+            addView(progressBox, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply {
+                setMargins(dp(16), 0, dp(16), dp(82))
+            })
+        })
+    }
+
+    private fun renderHome() {
+        pageHost.removeAllViews()
+        val scroll = ScrollView(this)
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(8), 0, dp(26))
+        }
+        scroll.addView(content)
+        content.addView(text("HTML2MP4", 26, Color.WHITE, true))
+        content.addView(text("Liquid Glass · Offline Export", 13, MUTED), margin(0, 2, 0, 14))
+        buildPreview(content)
+        content.addView(sectionTitle("Musiqi və media"))
+        audioLabel = statusText(audioUri, "Musiqi seçilməyib")
+        content.addView(actionRow("Musiqi seç", audioLabel) { launchPicker(PICK_AUDIO) })
+        titleEdit = editField("Musiqi adı", preferences.getString("title", "Midnight Echoes") ?: "Midnight Echoes")
+        artistEdit = editField("Sənətçi adı", preferences.getString("artist", "Luna Ray") ?: "Luna Ray")
+        content.addView(titleEdit)
+        content.addView(artistEdit)
+        coverLabel = statusText(coverUri, "Albom şəkli seçilməyib")
+        content.addView(actionRow("Albom şəkli · Şəkil seç", coverLabel) { launchPicker(PICK_COVER) })
+        bgLabel = statusText(bgUri, "Arxa fon seçilməyib")
+        content.addView(actionRow("Arxa fon · Şəkil / video", bgLabel) { launchPicker(PICK_BACKGROUND) })
+        lrcStatus = text(
+            if (lyrics.isEmpty()) "LRC söz faylı (ixtiyari) — seçilməyib"
+            else "✓ " + lyrics.size + " sətir oxundu — sözlü görünüş (#16) aktivdir",
+            12, MUTED
+        )
+        content.addView(actionRow("LRC söz faylı · Fayl seç", lrcStatus) { launchPicker(PICK_LRC) })
+        content.addView(pillButton("LRC faylını sil  ×") {
+            lrcUri = null
+            lyrics = emptyList()
+            saveState()
+            renderHome()
+        }, margin(0, 4, 0, 10))
+
+        content.addView(sectionTitle("Rəng və video formatı"))
+        content.addView(radioRow("Rəng seçimi", listOf("Arktik Mavi", "Albom Rəngi"), if (themeMode == ThemeMode.ARCTIC) 0 else 1) {
+            themeMode = if (it == 0) ThemeMode.ARCTIC else ThemeMode.ADAPTIVE
+            updatePreviewConfig()
+        })
+        content.addView(radioRow("Video formatı", listOf("9:16", "16:9"), if (formatMode == VideoFormatMode.PORTRAIT_916) 0 else 1) {
+            formatMode = if (it == 0) VideoFormatMode.PORTRAIT_916 else VideoFormatMode.LANDSCAPE_169
+            updatePreviewLayout()
+            updatePreviewConfig()
+        })
+        content.addView(radioRow("Keyfiyyət", listOf("720p · 60 FPS", "1080p · 60 FPS"), if (resolution == ExportResolution.HD_720) 0 else 1) {
+            resolution = if (it == 0) ExportResolution.HD_720 else ExportResolution.FHD_1080
+            updatePreviewConfig()
+        })
+
+        content.addView(sectionTitle("Giriş və bitiş · I-04 / O-06"))
+        handleEdit = editField("Səhifə adı", preferences.getString("handle", "@midnight.vibes") ?: "@midnight.vibes")
+        buttonEdit = editField("Düymə mətni", preferences.getString("outroButton", "İzlə") ?: "İzlə")
+        doneButtonEdit = editField("Basılandan sonra", preferences.getString("doneButton", "İzlənildi") ?: "İzlənildi")
+        ctaEdit = editField("Alt yazı", preferences.getString("cta", "Yeni musiqilər üçün izləmədə qal") ?: "Yeni musiqilər üçün izləmədə qal")
+        content.addView(handleEdit)
+        content.addView(buttonEdit)
+        content.addView(doneButtonEdit)
+        content.addView(ctaEdit)
+        introSwitch = Switch(this).apply { text = "I-04 Giriş"; setTextColor(Color.WHITE); isChecked = preferences.getBoolean("intro", true) }
+        outroSwitch = Switch(this).apply { text = "O-06 Bitiş"; setTextColor(Color.WHITE); isChecked = preferences.getBoolean("outro", true) }
+        content.addView(introSwitch)
+        content.addView(outroSwitch)
+
+        content.addView(sectionTitle("Önizləmə və vaxt"))
+        content.addView(text("Musiqinin başlama saniyəsini 0.01s dəqiqliklə seçin.", 12, MUTED))
+        startEdit = editField("Başlanğıc vaxtı (MM:SS.cc)", formatTimeCentiseconds(readClipStart()))
+        val stepRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        stepRow.addView(pillButton("-0.01s") { changeStart(-0.01) }, LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(6) })
+        stepRow.addView(pillButton("+0.01s") { changeStart(0.01) }, LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(6) })
+        stepRow.addView(pillButton("Cari yeri götür") {
+            val seconds = mediaPlayer?.currentPosition?.div(1000.0) ?: previewTimeSec
+            startEdit.setText(formatTimeCentiseconds(seconds))
+        }, LinearLayout.LayoutParams(0, dp(42), 1.3f))
+        content.addView(startEdit)
+        content.addView(stepRow, margin(0, 8, 0, 8))
+        content.addView(pillButton("Seçilən yerdən dinlə") { playSelectedPosition() }, margin(0, 0, 0, 12))
+        durationEdit = editField("Video müddəti · saniyə (0 = sona qədər)", selectedDuration.toInt().toString())
+        content.addView(durationEdit)
+        val presets = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        listOf("15s" to 15.0, "30s" to 30.0, "60s" to 60.0, "Tam" to 0.0).forEach { item ->
+            presets.addView(pillButton(item.first) {
+                selectedDuration = item.second
+                durationEdit.setText(if (item.second == 0.0) "0" else item.second.toInt().toString())
+            }, LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(5) })
+        }
+        content.addView(presets, margin(0, 8, 0, 10))
+        volumeBar = SeekBar(this).apply {
+            max = 100
+            progress = (preferences.getFloat("volume", .72f) * 100).toInt()
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    previewRenderer.updateConfig(buildConfig(false))
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+                override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+            })
+        }
+        content.addView(text("Səs səviyyəsi", 13, MUTED), margin(0, 10, 0, 0))
+        content.addView(volumeBar)
+        content.addView(pillButton("↺ Önizləməni təkrar izlə") {
+            previewTimeSec = 0.0
+            previewRenderer.updateTime(0.0, false)
+        }, margin(0, 8, 0, 12))
+        startButton = pillButton("MP4 İxrac et") { beginExport() }
+        startButton.textSize = 16f
+        content.addView(startButton, LinearLayout.LayoutParams(-1, dp(54)).apply { topMargin = dp(14) })
+        pageHost.addView(scroll)
+        previewRenderer.updateConfig(buildConfig(false))
+    }
+
+    private fun buildPreview(parent: LinearLayout) {
+        val frame = FrameLayout(this).apply {
+            background = rounded(Color.rgb(10, 17, 30), dp(24))
+            clipToOutline = true
+        }
+        previewSurface = GLSurfaceView(this).apply {
+            setEGLContextClientVersion(3)
+            previewRenderer = PreviewRenderer()
+            setRenderer(previewRenderer)
+            renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+        }
+        frame.addView(previewSurface, FrameLayout.LayoutParams(-1, -1))
+        val height = if (formatMode == VideoFormatMode.PORTRAIT_916) 470 else 230
+        parent.addView(frame, LinearLayout.LayoutParams(-1, dp(height)).apply { bottomMargin = dp(8) })
+        val tools = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        currentPosition = text(formatTime(previewTimeSec), 12, MUTED)
+        seekPreview = SeekBar(this).apply {
+            max = 360_000
+            progress = 0
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    if (fromUser) {
+                        previewTimeSec = progress / 100.0
+                        currentPosition.text = formatTime(previewTimeSec)
+                        previewRenderer.updateTime(previewTimeSec, previewPlaying)
+                    }
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+                override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+            })
+        }
+        tools.addView(currentPosition)
+        tools.addView(seekPreview, LinearLayout.LayoutParams(0, dp(36), 1f).apply { marginStart = dp(8) })
+        tools.addView(pillButton("▶ / Ⅱ") { togglePreview() })
+        parent.addView(tools)
+    }
+
+    private inner class PreviewRenderer : GLSurfaceView.Renderer {
+        @Volatile private var config = ExportConfig()
+        @Volatile private var timeSec = 0.0
+        @Volatile private var playing = false
+        private var cover: Bitmap? = null
+        private var background: Bitmap? = null
+        private var ownedFallback: Bitmap? = null
+        private var shader: LiquidGlassShader? = null
+        private val overlays = OverlayRenderer()
+
+        fun updateConfig(value: ExportConfig) {
+            config = value
+            if (coverBitmap == null && ownedFallback == null) ownedFallback = MediaParsers.createDefaultCover(512)
+            val c = coverBitmap ?: ownedFallback!!
+            cover = c
+            background = bgBitmap ?: c
+        }
+
+        fun updateTime(time: Double, isPlaying: Boolean) {
+            timeSec = time.coerceAtLeast(0.0)
+            playing = isPlaying
+        }
+
+        override fun onSurfaceCreated(gl: GL10?, eglConfig: EGLConfig?) {
+            shader = LiquidGlassShader().apply { initialize() }
+            if (coverBitmap == null && ownedFallback == null) ownedFallback = MediaParsers.createDefaultCover(512)
+            cover = coverBitmap ?: ownedFallback
+            background = bgBitmap ?: cover
+        }
+
+        override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
+            android.opengl.GLES30.glViewport(0, 0, width, height)
+        }
+
+        override fun onDrawFrame(gl: GL10?) {
+            val s = shader ?: return
+            val c = cover ?: return
+            val b = background ?: c
+            val cfg = config
+            val w = maxOf(1, previewSurface.width)
+            val h = maxOf(1, previewSurface.height)
+            val duration = if (selectedDuration == 0.0) 180.0 else selectedDuration + cfg.clipStartSec
+            val timeline = ExactTimeline(cfg, duration)
+            val features = EqFrame(floatArrayOf(.24f, .44f, .64f, .44f, .24f), .05f)
+            val overlay = runCatching {
+                overlays.renderFrame(w, h, timeSec, cfg, timeline, c, lyrics, features)
+            }.getOrNull() ?: return
+            try {
+                s.drawFrame(w, h, timeSec, b, c, overlay, cfg, features, playing)
+            } catch (_: Throwable) {
+                android.opengl.GLES30.glClearColor(.02f, .03f, .06f, 1f)
+                android.opengl.GLES30.glClear(android.opengl.GLES30.GL_COLOR_BUFFER_BIT)
+            } finally {
+                overlay.recycle()
+            }
+        }
+    }
+
+    private fun renderFiles() {
+        pageHost.removeAllViews()
+        val scroll = ScrollView(this)
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(8), 0, dp(26)) }
+        content.addView(text("Çəkiliş jurnalı", 24, Color.WHITE, true))
+        content.addView(text("Movies/HTML2MP4 qovluğunda saxlanılan ixraclar", 12, MUTED), margin(0, 4, 0, 16))
+        if (latestReport.isNotBlank()) {
+            val reportCard = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = rounded(Color.rgb(13, 23, 41), dp(20))
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+            }
+            reportCard.addView(text("Son texniki hesabat", 15, Color.WHITE, true))
+            reportCard.addView(text(latestReport, 12, MUTED), margin(0, 8, 0, 0))
+            content.addView(reportCard, margin(0, 0, 0, 12))
+        }
+        val projection = arrayOf(MediaStore.Video.Media._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.SIZE)
+        val selection = MediaStore.MediaColumns.RELATIVE_PATH + "=? AND " + MediaStore.MediaColumns.IS_PENDING + "=0"
+        val rows = ArrayList<Triple<Uri, String, Long>>()
+        contentResolver.query(
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI, projection, selection,
+            arrayOf(android.os.Environment.DIRECTORY_MOVIES + "/HTML2MP4/"),
+            MediaStore.MediaColumns.DATE_ADDED + " DESC"
+        )?.use { cursor ->
+            val idCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
+            val nameCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
+            val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
+            while (cursor.moveToNext()) {
+                val uri = Uri.withAppendedPath(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, cursor.getLong(idCol).toString())
+                rows.add(Triple(uri, cursor.getString(nameCol) ?: "HTML2MP4.mp4", cursor.getLong(sizeCol)))
+            }
+        }
+        if (rows.isEmpty()) content.addView(text("Hələ ixrac edilmiş video yoxdur.", 13, MUTED))
+        rows.forEach { row ->
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = rounded(Color.rgb(13, 23, 41), dp(18))
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+            }
+            card.addView(text(row.second, 15, Color.WHITE, true))
+            card.addView(text(String.format(Locale.US, "%.1f MB", row.third / 1024.0 / 1024.0), 12, MUTED), margin(0, 4, 0, 8))
+            val report = preferences.getString("report:" + row.first, null)
+            if (!report.isNullOrBlank()) card.addView(text(report, 11, MUTED), margin(0, 0, 0, 8))
+            card.addView(pillButton("Videonu aç") {
+                val open = Intent(Intent.ACTION_VIEW).setDataAndType(row.first, "video/mp4").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                runCatching { startActivity(open) }.onFailure { toast("Video açmaq üçün uyğun tətbiq tapılmadı.") }
+            })
+            content.addView(card, margin(0, 0, 0, 10))
+        }
+        content.addView(pillButton("↻ Yenilə") { renderFiles() }, margin(0, 12, 0, 0))
+        scroll.addView(content)
+        pageHost.addView(scroll)
+    }
+
+    private fun switchTab(tab: String) {
+        activeTab = tab
+        if (tab == TAB_HOME) renderHome() else renderFiles()
+    }
+
+    private fun showFilesPageIfActive() {
+        if (activeTab == TAB_FILES) renderFiles()
+    }
+
+    private fun launchPicker(request: Int) {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = when (request) {
+                PICK_AUDIO -> "audio/*"
+                PICK_COVER -> "image/*"
+                PICK_BACKGROUND -> "*/*"
+                else -> "*/*"
+            }
+            if (request == PICK_BACKGROUND) putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*"))
+            if (request == PICK_LRC) {
+                type = "*/*"
+                // LRC picker intentionally has no MIME extras or extension restrictions.
+            }
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        }
+        startActivityForResult(intent, request)
+    }
+
+    @Deprecated("Document picker callback retained for minSdk 29.")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != Activity.RESULT_OK) return
+        val uri = data?.data ?: return
+        runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        when (requestCode) {
+            PICK_AUDIO -> {
+                audioUri = uri
+                val id3 = runCatching { MediaParsers.readId3(this, uri) }.getOrNull()
+                if (!id3?.title.isNullOrBlank()) titleEdit.setText(id3?.title)
+                if (!id3?.artist.isNullOrBlank()) artistEdit.setText(id3?.artist)
+                id3?.cover?.let { updateCoverBitmap(it) }
+                audioLabel.text = displayName(uri)
+                resetPreviewPlayer()
+                updatePreviewConfig()
+            }
+            PICK_COVER -> {
+                coverUri = uri
+                updateCoverBitmap(decodePreviewBitmap(uri, 1024))
+                coverLabel.text = displayName(uri)
+                updatePreviewConfig()
+            }
+            PICK_BACKGROUND -> {
+                bgUri = uri
+                bgIsVideo = contentResolver.getType(uri)?.startsWith("video/") == true
+                if (!bgIsVideo) updateBackgroundBitmap(decodePreviewBitmap(uri, 768))
+                bgLabel.text = displayName(uri) + if (bgIsVideo) " · video" else " · şəkil"
+                updatePreviewConfig()
+            }
+            PICK_LRC -> {
+                lrcUri = uri
+                lyrics = runCatching { MediaParsers.readLrc(contentResolver, uri) }.getOrElse {
+                    toast(it.message ?: "LRC faylı oxunmadı.")
+                    emptyList()
+                }
+                lrcStatus.text = if (lyrics.isEmpty()) "LRC oxunmadı və ya boşdur." else "✓ " + lyrics.size + " sətir oxundu — sözlü görünüş (#16) aktivdir"
+                updatePreviewConfig()
+            }
+        }
+        saveState()
+    }
+
+    private fun decodePreviewBitmap(uri: Uri, maxEdge: Int): Bitmap {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        require(bounds.outWidth > 0 && bounds.outHeight > 0) { "Şəkil faylı açıla bilmədi." }
+        var sample = 1
+        while (maxOf(bounds.outWidth / sample, bounds.outHeight / sample) > maxEdge * 2) sample *= 2
+        return contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            })
+        } ?: throw IllegalArgumentException("Şəkil dekodlana bilmədi.")
+    }
+
+    private fun updateCoverBitmap(bitmap: Bitmap) {
+        coverBitmap?.takeIf { it !== bgBitmap }?.recycle()
+        coverBitmap = bitmap
+        if (::previewRenderer.isInitialized) previewRenderer.updateConfig(buildConfig(false))
+    }
+
+    private fun updateBackgroundBitmap(bitmap: Bitmap) {
+        bgBitmap?.takeIf { it !== coverBitmap }?.recycle()
+        bgBitmap = bitmap
+        if (::previewRenderer.isInitialized) previewRenderer.updateConfig(buildConfig(false))
+    }
+
+    private fun resetPreviewPlayer() {
+        stopPreview()
+        mediaPlayer?.release()
+        mediaPlayer = null
+        val uri = audioUri ?: return
+        mediaPlayer = MediaPlayer().apply {
+            setDataSource(this@MainActivity, uri)
+            setOnPreparedListener { player ->
+                player.setVolume(readVolume(), readVolume())
+                previewTimeSec = readClipStart()
+                player.seekTo((previewTimeSec * 1000).toInt())
+                currentPosition.text = formatTime(previewTimeSec)
+            }
+            setOnErrorListener { _, _, _ ->
+                toast("Musiqi önizləməsi açıla bilmədi.")
+                true
+            }
+            prepareAsync()
+        }
+    }
+
+    private fun togglePreview() {
+        if (previewPlaying) {
+            pausePreview()
+            return
+        }
+        val player = mediaPlayer
+        if (player == null) {
+            toast("Əvvəlcə musiqi seçin.")
+            return
+        }
+        if (!player.isPlaying) {
+            runCatching {
+                player.seekTo(((readClipStart() + previewTimeSec) * 1000).toInt())
+                player.setVolume(readVolume(), readVolume())
+                player.start()
+                previewStartOffset = previewTimeSec
+                previewStartRealtime = android.os.SystemClock.elapsedRealtime()
+                previewPlaying = true
+                previewRenderer.updateTime(previewTimeSec, true)
+                handler.removeCallbacks(previewTick)
+                handler.post(previewTick)
+            }.onFailure { toast(it.message ?: "Önizləmə başlatmaq mümkün olmadı.") }
+        }
+    }
+
+    private fun pausePreview() {
+        previewPlaying = false
+        handler.removeCallbacks(previewTick)
+        runCatching { if (mediaPlayer?.isPlaying == true) mediaPlayer?.pause() }
+        if (::previewRenderer.isInitialized) previewRenderer.updateTime(previewTimeSec, false)
+    }
+
+    private fun stopPreview() {
+        pausePreview()
+        runCatching { mediaPlayer?.pause() }
+    }
+
+    private fun playSelectedPosition() {
+        previewTimeSec = 0.0
+        resetPreviewPlayer()
+        handler.postDelayed({ togglePreview() }, 450L)
+    }
+
+    private fun changeStart(delta: Double) {
+        val next = (readClipStart() + delta).coerceAtLeast(0.0)
+        startEdit.setText(formatTimeCentiseconds(next))
+    }
+
+    private fun buildConfig(validate: Boolean): ExportConfig {
+        val config = ExportConfig(
+            audioUri = audioUri,
+            title = if (::titleEdit.isInitialized) titleEdit.text.toString() else "Midnight Echoes",
+            artist = if (::artistEdit.isInitialized) artistEdit.text.toString() else "Luna Ray",
+            coverUri = coverUri,
+            bgUri = bgUri,
+            bgIsVideo = bgIsVideo,
+            lrcUri = lrcUri,
+            themeMode = themeMode,
+            formatMode = formatMode,
+            resolution = resolution,
+            clipStartSec = if (::startEdit.isInitialized) readClipStart() else 0.0,
+            clipDurationSec = if (::durationEdit.isInitialized) durationEdit.text.toString().toDoubleOrNull() ?: selectedDuration else selectedDuration,
+            fxIntroEnabled = if (::introSwitch.isInitialized) introSwitch.isChecked else true,
+            fxOutroEnabled = if (::outroSwitch.isInitialized) outroSwitch.isChecked else true,
+            outroHandle = if (::handleEdit.isInitialized) handleEdit.text.toString() else "@midnight.vibes",
+            outroBtn = if (::buttonEdit.isInitialized) buttonEdit.text.toString() else "İzlə",
+            outroDoneBtn = if (::doneButtonEdit.isInitialized) doneButtonEdit.text.toString() else "İzlənildi",
+            outroCta = if (::ctaEdit.isInitialized) ctaEdit.text.toString() else "Yeni musiqilər üçün izləmədə qal",
+            volume = readVolume(),
+            demoMode = false
+        )
+        return if (validate) config.validated() else config
+    }
+
+    private fun beginExport() {
+        val config = runCatching { buildConfig(true) }.getOrElse {
+            toast(it.message ?: "Parametrlər düzgün deyil.")
+            return
+        }
+        if (config.audioUri == null) {
+            toast("Tam ixrac üçün əvvəlcə musiqi seçin.")
+            return
+        }
+        stopPreview()
+        saveState()
+        val intent = config.putInto(Intent(this, ExportService::class.java).setAction(ExportService.ACTION_START))
+        try {
+            ContextCompat.startForegroundService(this, intent)
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            showProgress(true)
+            progressText.text = "0%"
+            progressDetail.text = "İxrac başladılır…"
+        } catch (t: Throwable) {
+            window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            toast(t.message ?: "İxrac xidməti başladılmadı.")
+        }
+    }
+
+    private fun updatePreviewConfig() {
+        if (::previewRenderer.isInitialized) previewRenderer.updateConfig(buildConfig(false))
+        saveState()
+    }
+
+    private fun updatePreviewLayout() {
+        if (!::previewSurface.isInitialized) return
+        val lp = previewSurface.layoutParams
+        lp.height = dp(if (formatMode == VideoFormatMode.PORTRAIT_916) 470 else 230)
+        previewSurface.layoutParams = lp
+    }
+
+    private fun restoreState() {
+        audioUri = preferences.getString("audioUri", null)?.let(Uri::parse)
+        coverUri = preferences.getString("coverUri", null)?.let(Uri::parse)
+        bgUri = preferences.getString("bgUri", null)?.let(Uri::parse)
+        lrcUri = preferences.getString("lrcUri", null)?.let(Uri::parse)
+        bgIsVideo = preferences.getBoolean("bgIsVideo", false)
+        selectedDuration = preferences.getFloat("duration", 30f).toDouble()
+        themeMode = if (preferences.getString("theme", "ARCTIC") == "ADAPTIVE") ThemeMode.ADAPTIVE else ThemeMode.ARCTIC
+        formatMode = if (preferences.getString("format", "PORTRAIT_916") == "LANDSCAPE_169") VideoFormatMode.LANDSCAPE_169 else VideoFormatMode.PORTRAIT_916
+        resolution = if (preferences.getString("resolution", "HD_720") == "FHD_1080") ExportResolution.FHD_1080 else ExportResolution.HD_720
+        latestReport = preferences.getString("latestReport", "") ?: ""
+        if (audioUri != null) {
+            runCatching {
+                val id3 = MediaParsers.readId3(this, audioUri!!)
+                coverBitmap = id3.cover
+            }
+        }
+        if (coverUri != null) runCatching { coverBitmap = decodePreviewBitmap(coverUri!!, 1024) }
+        if (bgUri != null && !bgIsVideo) runCatching { bgBitmap = decodePreviewBitmap(bgUri!!, 768) }
+        if (lrcUri != null) runCatching { lyrics = MediaParsers.readLrc(contentResolver, lrcUri!!) }
+    }
+
+    private fun saveState() {
+        val editor = preferences.edit()
+            .putString("audioUri", audioUri?.toString())
+            .putString("coverUri", coverUri?.toString())
+            .putString("bgUri", bgUri?.toString())
+            .putString("lrcUri", lrcUri?.toString())
+            .putBoolean("bgIsVideo", bgIsVideo)
+            .putFloat("duration", if (::durationEdit.isInitialized) durationEdit.text.toString().toFloatOrNull() ?: selectedDuration.toFloat() else selectedDuration.toFloat())
+            .putString("theme", themeMode.name)
+            .putString("format", formatMode.name)
+            .putString("resolution", resolution.name)
+            .putFloat("volume", readVolume())
+        if (::titleEdit.isInitialized) editor.putString("title", titleEdit.text.toString())
+        if (::artistEdit.isInitialized) editor.putString("artist", artistEdit.text.toString())
+        if (::handleEdit.isInitialized) editor.putString("handle", handleEdit.text.toString())
+        if (::buttonEdit.isInitialized) editor.putString("outroButton", buttonEdit.text.toString())
+        if (::doneButtonEdit.isInitialized) editor.putString("doneButton", doneButtonEdit.text.toString())
+        if (::ctaEdit.isInitialized) editor.putString("cta", ctaEdit.text.toString())
+        if (::startEdit.isInitialized) editor.putString("clipStart", startEdit.text.toString())
+        if (::introSwitch.isInitialized) editor.putBoolean("intro", introSwitch.isChecked)
+        if (::outroSwitch.isInitialized) editor.putBoolean("outro", outroSwitch.isChecked)
+        editor.putString("latestReport", latestReport).apply()
+    }
+
+    private fun statusText(uri: Uri?, empty: String): TextView =
+        text(if (uri == null) empty else displayName(uri), 12, MUTED)
+
+    private fun actionRow(title: String, status: TextView, action: () -> Unit): View {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(Color.rgb(12, 21, 37), dp(16))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { action() }
+        }
+        box.addView(text(title, 14, Color.WHITE, true))
+        box.addView(status, margin(0, 3, 0, 0))
+        return box.also { it.layoutParams = margin(0, 4, 0, 4) }
+    }
+
+    private fun radioRow(title: String, options: List<String>, selected: Int, changed: (Int) -> Unit): View {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(6), 0, dp(4)) }
+        box.addView(text(title, 13, MUTED))
+        val group = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
+        options.forEachIndexed { index, value ->
+            val radio = RadioButton(this).apply {
+                text = value
+                setTextColor(Color.WHITE)
+                id = View.generateViewId()
+                isChecked = index == selected
+            }
+            group.addView(radio, RadioGroup.LayoutParams(0, -2, 1f))
+        }
+        group.setOnCheckedChangeListener { g, id ->
+            val index = (0 until g.childCount).firstOrNull { g.getChildAt(it).id == id } ?: return@setOnCheckedChangeListener
+            changed(index)
+        }
+        box.addView(group)
+        return box
+    }
+
+    private fun editField(hint: String, value: String): EditText =
+        EditText(this).apply {
+            setSingleLine(true)
+            setTextColor(Color.WHITE)
+            setHintTextColor(MUTED)
+            setHint(hint)
+            textSize = 14f
+            setText(value)
+            background = rounded(Color.rgb(12, 21, 37), dp(14))
+            setPadding(dp(12), 0, dp(12), 0)
+            layoutParams = margin(0, 5, 0, 5)
+        }
+
+    private fun sectionTitle(value: String): TextView =
+        text(value, 17, Color.WHITE, true).also { it.layoutParams = margin(0, 20, 0, 8) }
+
+    private fun pillButton(value: String, action: () -> Unit): Button =
+        Button(this).apply {
+            text = value
+            textSize = 13f
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            background = rounded(Color.rgb(17, 39, 62), dp(16))
+            setPadding(dp(10), 0, dp(10), 0)
+            setOnClickListener { action() }
+        }
+
+    private fun text(value: String, size: Int, color: Int, bold: Boolean = false): TextView =
+        TextView(this).apply {
+            text = value
+            textSize = size.toFloat()
+            setTextColor(color)
+            if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
+        }
+
+    private fun rounded(color: Int, radius: Int): GradientDrawable =
+        GradientDrawable().apply { setColor(color); cornerRadius = radius.toFloat() }
+
+    private fun margin(left: Int, top: Int, right: Int, bottom: Int): LinearLayout.LayoutParams =
+        LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(left), dp(top), dp(right), dp(bottom)) }
+
+    private fun showProgress(show: Boolean) {
+        progressBox.visibility = if (show) View.VISIBLE else View.GONE
+        if (::startButton.isInitialized) startButton.isEnabled = !show
+    }
+
+    private fun displayName(uri: Uri): String {
+        var name = uri.lastPathSegment ?: uri.toString()
+        contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+            if (it.moveToFirst()) name = it.getString(0) ?: name
+        }
+        return name
+    }
+
+    private fun readClipStart(): Double {
+        if (!::startEdit.isInitialized) return preferences.getString("clipStart", "0:00.00")?.let(::parseTime) ?: 0.0
+        return parseTime(startEdit.text.toString())
+    }
+
+    private fun parseTime(value: String): Double {
+        val parts = value.trim().split(":")
+        return if (parts.size == 2) {
+            val minutes = parts[0].toDoubleOrNull() ?: 0.0
+            val seconds = parts[1].replace(',', '.').toDoubleOrNull() ?: 0.0
+            (minutes * 60.0 + seconds).coerceAtLeast(0.0)
+        } else value.trim().replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+    }
+
+    private fun formatTime(seconds: Double): String {
+        val total = (seconds * 100).toInt().coerceAtLeast(0)
+        return (total / 6000).toString() + ":" + String.format(Locale.US, "%02d.%02d", (total / 100) % 60, total % 100)
+    }
+
+    private fun formatTimeCentiseconds(seconds: Double): String = formatTime(seconds)
+    private fun readVolume(): Float = if (::volumeBar.isInitialized) volumeBar.progress / 100f else preferences.getFloat("volume", .72f)
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+    private fun toast(message: String) = android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show()
+
+    companion object {
+        private const val PREFS_NAME = "lgmp_tiktok_prefs_v2"
+        private const val TAB_HOME = "home"
+        private const val TAB_FILES = "files"
+        private const val PICK_AUDIO = 2101
+        private const val PICK_COVER = 2102
+        private const val PICK_BACKGROUND = 2103
+        private const val PICK_LRC = 2104
+        private const val MUTED = 0xFF9BAFC7.toInt()
     }
 }
