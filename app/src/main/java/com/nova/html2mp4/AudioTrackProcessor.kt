@@ -66,7 +66,11 @@ class AudioTrackProcessor(
         val chunkPcm = ShortArray(PCM_CHUNK_FRAMES * ExactTimeline.AUDIO_CHANNELS)
 
         try {
-            extractor.setDataSource(context, sourceUri, null)
+            if (sourceUri.scheme == "file") {
+                extractor.setDataSource(sourceUri.path ?: throw IllegalArgumentException("Musiqi faylının yolu tapılmadı."))
+            } else {
+                extractor.setDataSource(context, sourceUri, null)
+            }
             for (i in 0 until extractor.trackCount) {
                 val format = extractor.getTrackFormat(i)
                 if (format.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true) {
