@@ -1248,8 +1248,19 @@ private class ProjectionCropRenderer(
 
     private val glThread = android.os.HandlerThread("html2mp4-crop-gl").apply { start() }
     private val glHandler = android.os.Handler(glThread.looper)
+    // Android 13+ exposes the compositor's FrameTimeline. Use its expected
+    // presentation time/deadline (the same scheduling model used by advanced
+    // screen recorders); retain the FrameCallback path for Android 10–12.
     private val vsyncFrameCallback = android.view.Choreographer.FrameCallback { frameTimeNanos ->
-        onVsyncFrame(frameTimeNanos)
+        onVsyncFrame(frameTimeNanos, frameTimeNanos, Long.MAX_VALUE)
+    }
+    private val frameTimelineVsyncCallback = android.view.Choreographer.VsyncCallback { frameData ->
+        val timeline = frameData.preferredFrameTimeline
+        onVsyncFrame(
+            frameData.frameTimeNanos,
+            timeline.expectedPresentationTimeNanos,
+            timeline.deadlineNanos
+        )
     }
     // Keep SurfaceTexture callbacks flowing while the GL thread renders/swaps 720p frames.
     // SurfaceTexture notifications are tiny, latency-sensitive callbacks.
@@ -1515,7 +1526,7 @@ private class ProjectionCropRenderer(
                     if (!glHandler.post {
                             if (!released.get() && !renderingStopped) {
                                 nextOutputDeadlineNs = 0L
-                                choreographer?.postFrameCallback(vsyncFrameCallback)
+                                postNextVsyncCallback()
                             }
                         }
                     ) {
@@ -1619,35 +1630,58 @@ private class ProjectionCropRenderer(
     }
 
     /**
-     * Choreographer callbacks are delivered on display VSync. We schedule the next
-     * 60 FPS presentation deadline on that timeline and submit at the first VSync
-     * at or after the deadline. This avoids Handler timer drift and catch-up bursts
-     * when EGL swap or the encoder is briefly delayed.
+     * FrameTimeline is the compositor's authoritative presentation schedule.
+     * On Android 13+ use its expected presentation timestamp and deadline instead
+     * of guessing from callback arrival time. This keeps 60 FPS encoder PTS aligned
+     * with SurfaceFlinger and avoids submitting against an already-missed VSync.
+     * Android 10–12 use the compatible FrameCallback fallback.
      */
-    private fun onVsyncFrame(frameTimeNanos: Long) {
+    private fun postNextVsyncCallback() {
+        val scheduler = choreographer ?: return
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            scheduler.postVsyncCallback(frameTimelineVsyncCallback)
+        } else {
+            scheduler.postFrameCallback(vsyncFrameCallback)
+        }
+    }
+
+    private fun onVsyncFrame(
+        frameTimeNanos: Long,
+        expectedPresentationTimeNanos: Long,
+        deadlineNanos: Long
+    ) {
         if (released.get() || renderingStopped || renderFailed.get()) return
         try {
+            val presentationTimeNs = expectedPresentationTimeNanos
+                .takeIf { it > 0L } ?: frameTimeNanos
             if (nextOutputDeadlineNs == 0L) {
-                nextOutputDeadlineNs = frameTimeNanos
+                nextOutputDeadlineNs = presentationTimeNs
             }
-            if (frameTimeNanos >= nextOutputDeadlineNs) {
-                renderFrameAt(nextOutputDeadlineNs)
+            if (presentationTimeNs >= nextOutputDeadlineNs) {
+                // If the callback itself arrived after the frame deadline, do not
+                // fabricate an earlier timestamp. Submit on the selected timeline.
+                val safePresentationNs = if (deadlineNanos > 0L &&
+                    System.nanoTime() > deadlineNanos) {
+                    System.nanoTime()
+                } else {
+                    presentationTimeNs
+                }
+                renderFrameAt(safePresentationNs)
                 nextOutputDeadlineNs += FRAME_INTERVAL_NS
 
-                // If rendering/swap missed one or more display intervals, skip
-                // expired deadlines. Never send several frames back-to-back.
-                while (nextOutputDeadlineNs <= frameTimeNanos) {
+                // Skip expired output slots; never burst several frames into codec.
+                while (nextOutputDeadlineNs <= presentationTimeNs) {
                     nextOutputDeadlineNs += FRAME_INTERVAL_NS
                 }
             }
         } catch (error: Exception) {
             if (renderFailed.compareAndSet(false, true)) {
-                Log.e("HTML2MP4", "VSync-synchronized projection rendering failed", error)
-                onFailure(IllegalStateException("Ekran görüntüsü VSync ilə sinxron emal edilə bilmədi", error))
+                Log.e("HTML2MP4", "FrameTimeline projection rendering failed", error)
+                onFailure(IllegalStateException("Ekran görüntüsü FrameTimeline ilə sinxron emal edilə bilmədi", error))
             }
         } finally {
             if (!released.get() && !renderingStopped && !renderFailed.get()) {
-                choreographer?.postFrameCallback(vsyncFrameCallback)
+                postNextVsyncCallback()
             }
         }
     }
@@ -1701,7 +1735,12 @@ private class ProjectionCropRenderer(
     fun stopRendering() {
         renderingStopped = true
         glHandler.post {
-            try { choreographer?.removeFrameCallback(vsyncFrameCallback) } catch (_: Exception) {}
+            try {
+                choreographer?.removeFrameCallback(vsyncFrameCallback)
+                if (android.os.Build.VERSION.SDK_INT >= 33) {
+                    choreographer?.removeVsyncCallback(frameTimelineVsyncCallback)
+                }
+            } catch (_: Exception) {}
         }
     }
 
@@ -1713,7 +1752,12 @@ private class ProjectionCropRenderer(
         val cleaned = CountDownLatch(1)
         if (glHandler.post {
                 try {
-                    try { choreographer?.removeFrameCallback(vsyncFrameCallback) } catch (_: Exception) {}
+                    try {
+                        choreographer?.removeFrameCallback(vsyncFrameCallback)
+                        if (android.os.Build.VERSION.SDK_INT >= 33) {
+                            choreographer?.removeVsyncCallback(frameTimelineVsyncCallback)
+                        }
+                    } catch (_: Exception) {}
                     choreographer = null
                     surfaceTexture?.setOnFrameAvailableListener(null)
                     try { projectionSurface?.release() } catch (_: Exception) {}
