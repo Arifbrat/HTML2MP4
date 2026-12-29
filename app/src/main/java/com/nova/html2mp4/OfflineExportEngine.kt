@@ -340,7 +340,7 @@ class OfflineExportEngine(
                         if (profile.second != 0) setInteger(MediaFormat.KEY_PROFILE, profile.second)
                         if (profile.third >= 0) setInteger(MediaFormat.KEY_BITRATE_MODE, profile.third)
                         if (Build.VERSION.SDK_INT >= 29) setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
-                        setInteger(MediaFormat.KEY_OPERATING_RATE, ExactTimeline.FPS)
+                        setFloat(MediaFormat.KEY_OPERATING_RATE, ExactTimeline.FPS.toFloat())
                     }
                     codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
                     return EncoderChoice(codec, profile.first, bitrate)
