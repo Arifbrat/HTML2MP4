@@ -157,7 +157,7 @@ def main() -> int:
             "lastSlotIndex",
             "maxVsyncLagNs",
             "maxUpdateTexNs",
-            "scheduler.postFrameCallback(vsyncFrameCallback)",
+            "choreographer?.postFrameCallback(vsyncFrameCallback)",
             "slotPresentationNs",
             "renderFrameAt(slotPresentationNs)",
             "updateMax(maxVsyncLagNs, lagNs)",
