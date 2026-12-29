@@ -1,0 +1,54 @@
+name: Build Native Kotlin APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - native-kotlin-build
+    paths:
+      - native-source.zip
+      - .github/workflows/build-native-apk.yml
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Extract native project
+        run: |
+          test -f native-source.zip
+          unzip -q native-source.zip -d .
+          test -f liquid_glass_native/app/build.gradle.kts
+          test -f liquid_glass_native/app/src/main/java/com/nova/liquidglass/MainActivity.kt
+
+      - name: Build debug APK
+        working-directory: liquid_glass_native
+        run: gradle --no-daemon :app:assembleDebug
+
+      - name: Publish APK directly to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: native-build-${{ github.run_number }}
+          name: Native Kotlin APK build ${{ github.run_number }}
+          body: |
+            Automated native Kotlin/OpenGL ES build.
+            This is a test APK; strict on-device pixel parity has not yet been verified.
+          files: liquid_glass_native/app/build/outputs/apk/debug/app-debug.apk
+          fail_on_unmatched_files: true
+          generate_release_notes: false
