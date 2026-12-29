@@ -222,7 +222,7 @@ class AudioTrackProcessor(
                         // A timestamp gap in the source stream is represented as digital silence.
                         pcm[written++] = 0
                         pcm[written++] = 0
-                        analyser.accept(0f)
+                        analyser.accept(0f, active = true)
                         nextOutputSampleFrame++
                         continue
                     }
@@ -240,7 +240,8 @@ class AudioTrackProcessor(
                         pcm[written++] = (value * 32767f).roundToInt().toShort()
                         mono += value
                     }
-                    analyser.accept(mono * 0.5f)
+                    val sequenceTime = nextOutputSampleFrame.toDouble() / ExactTimeline.AUDIO_SAMPLE_RATE
+                    analyser.accept(mono * 0.5f, active = !timeline.isSilentTail(sequenceTime))
                     nextOutputSampleFrame++
                 }
 
@@ -303,7 +304,7 @@ class AudioTrackProcessor(
                 if (cancelled()) throw CancellationException("İxrac ləğv edildi.")
                 val countFrames = min(4096L, timeline.totalAudioSamples - samplesQueued).toInt()
                 val zeros = ShortArray(countFrames * 2)
-                repeat(countFrames) { analyser.accept(0f) }
+                repeat(countFrames) { analyser.accept(0f, active = false) }
                 queuePcm(zeros, zeros.size)
                 features.addAll(analyser.drainFrames())
                 onProgress(samplesQueued, timeline.totalAudioSamples)
@@ -335,6 +336,7 @@ class AudioTrackProcessor(
         private val window = FloatArray(256) { i -> (0.5 - 0.5 * cos(2.0 * PI * i / 255.0)).toFloat() }
         private val real = FloatArray(256)
         private val imag = FloatArray(256)
+        private val smoothedSpectrum = FloatArray(129)
         private val levels = floatArrayOf(0.24f, 0.44f, 0.64f, 0.44f, 0.24f)
         private val average = floatArrayOf(0.25f, 0.28f, 0.35f, 0.30f, 0.18f)
         private val peaks = floatArrayOf(0.55f, 0.60f, 0.72f, 0.62f, 0.45f)
@@ -342,6 +344,7 @@ class AudioTrackProcessor(
         private var sampleCount = 0L
         private var ringPosition = 0
         private var samplesInVideoFrame = 0
+        private var frameAudioActive = false
         private val pendingFrames = ArrayList<EqFrame>()
         private val ranges = arrayOf(
             intArrayOf(18, 30), intArrayOf(6, 14), intArrayOf(1, 4),
@@ -349,8 +352,9 @@ class AudioTrackProcessor(
         )
         private val gains = floatArrayOf(1.55f, 1.15f, 0.96f, 1.08f, 2.05f)
 
-        fun accept(sample: Float) {
+        fun accept(sample: Float, active: Boolean) {
             ring[ringPosition] = sample
+            frameAudioActive = frameAudioActive || active
             ringPosition = (ringPosition + 1) and 255
             sampleCount++
             samplesInVideoFrame++
@@ -368,19 +372,32 @@ class AudioTrackProcessor(
         }
 
         fun finishFrame(): EqFrame {
+            val dt = 1f / ExactTimeline.FPS
+            if (!frameAudioActive) {
+                for (i in levels.indices) {
+                    levels[i] += (floatArrayOf(0.24f, 0.44f, 0.64f, 0.44f, 0.24f)[i] - levels[i]) *
+                        (dt * 7f).coerceIn(0f, 1f)
+                }
+                bass += (0f - bass) * (dt * 6f).coerceIn(0f, 1f)
+                frameAudioActive = false
+                return EqFrame(levels.copyOf(), bass)
+            }
+
             for (i in 0 until 256) {
                 real[i] = ring[(ringPosition + i) and 255] * window[i]
                 imag[i] = 0f
             }
             fft(real, imag)
             val frequency = IntArray(129)
+            var sumRaw = 0f
+            val raw = FloatArray(5)
             for (i in frequency.indices) {
                 val magnitude = kotlin.math.sqrt(real[i] * real[i] + imag[i] * imag[i]) / 128f
-                val db = 20.0 * log10(max(magnitude, 1e-8f).toDouble())
+                // Web Audio AnalyserNode smoothingTimeConstant = 0.45.
+                smoothedSpectrum[i] = magnitude * 0.55f + smoothedSpectrum[i] * 0.45f
+                val db = 20.0 * log10(max(smoothedSpectrum[i], 1e-8f).toDouble())
                 frequency[i] = (((db + 100.0) / 70.0) * 255.0).toInt().coerceIn(0, 255)
             }
-            val raw = FloatArray(5)
-            var sumRaw = 0f
             for (i in 0 until 5) {
                 var sum = 0f
                 for (bin in ranges[i][0]..ranges[i][1]) sum += frequency[bin] / 255f
@@ -388,26 +405,30 @@ class AudioTrackProcessor(
                 raw[i] = (mean * gains[i]).coerceIn(0f, 1f)
                 sumRaw += mean
             }
-            val dt = 1f / 60f
+            val elapsed = sampleCount.toDouble() / ExactTimeline.AUDIO_SAMPLE_RATE
             for (i in 0 until 5) {
                 val target: Float
                 if (sumRaw > 0.008f) {
                     average[i] += (raw[i] - average[i]) * (dt * 0.9f).coerceIn(0f, 1f)
                     peaks[i] = max(raw[i], peaks[i] + (max(raw[i], 0.28f) - peaks[i]) * (dt * 0.35f).coerceIn(0f, 1f))
-                    val relative = ((raw[i] - average[i] * 0.62f) / max(peaks[i] - average[i] * 0.50f, 0.14f)).coerceIn(0f, 1f)
+                    val relative = ((raw[i] - average[i] * 0.62f) /
+                        max(peaks[i] - average[i] * 0.50f, 0.14f)).coerceIn(0f, 1f)
                     val absolute = raw[i].pow(2.1f)
                     target = (0.14f + (relative * 0.68f + absolute * 0.32f).pow(1.18f) * 0.86f).coerceIn(0.14f, 1f)
                 } else {
-                    target = (0.46 + 0.30 * sin(sampleCount / 48_000.0 * 5.2 + i * 1.45) +
-                        0.18 * sin(sampleCount / 48_000.0 * 8.4 + i * 2.6)).toFloat().coerceIn(0.16f, 0.96f)
+                    val w1 = sin(elapsed * 5.2 + i * 1.45)
+                    val w2 = sin(elapsed * 8.4 + i * 2.6)
+                    target = (0.46 + 0.30 * w1 + 0.18 * w2).toFloat().coerceIn(0.16f, 0.96f)
                 }
                 val rate = if (target > levels[i]) (dt * 28f).coerceIn(0f, 1f) else (dt * 10f).coerceIn(0f, 1f)
                 levels[i] += (target - levels[i]) * rate
             }
             val bassTarget = if (sumRaw > 0.008f) {
-                ((raw[2] - average[2] * 0.55f) / max(peaks[2] - average[2] * 0.45f, 0.15f)).coerceIn(0f, 1f)
-            } else (0.4 + 0.4 * sin(sampleCount / 48_000.0 * 4.5)).toFloat()
+                ((raw[2] - average[2] * 0.55f) /
+                    max(peaks[2] - average[2] * 0.45f, 0.15f)).coerceIn(0f, 1f)
+            } else (0.4 + 0.4 * sin(elapsed * 4.5)).toFloat()
             bass += (bassTarget - bass) * (dt * 11f).coerceIn(0f, 1f)
+            frameAudioActive = false
             return EqFrame(levels.copyOf(), bass)
         }
 
