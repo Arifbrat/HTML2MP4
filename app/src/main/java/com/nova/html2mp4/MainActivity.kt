@@ -45,7 +45,10 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import java.io.File
+import java.io.IOException
 import java.util.Locale
+import java.util.UUID
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.max
@@ -940,44 +943,116 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (resultCode != RESULT_OK) return
-        val uri = data?.data ?: return
-        runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        val sourceUri = data?.data ?: return
+        val sourceName = runCatching { displayName(sourceUri) }
+            .getOrDefault(sourceUri.lastPathSegment ?: "media")
+        val sourceMime = runCatching { contentResolver.getType(sourceUri) }.getOrDefault("")
+        val readGrant = data.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION
+        val persistableGrant = data.flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+        if (readGrant != 0 && persistableGrant != 0) {
+            runCatching {
+                contentResolver.takePersistableUriPermission(sourceUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }.onFailure {
+                Log.w("HTML2MP4", "Persistable URI permission unavailable; importing a private copy", it)
+            }
+        }
+
+        toast("Fayl tətbiqin yaddaşına köçürülür…")
+        Thread({
+            val imported = runCatching {
+                copyPickedUriToAppStorage(sourceUri, requestCode, sourceName)
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                imported.onSuccess { localUri ->
+                    runCatching {
+                        applyPickedUri(requestCode, localUri, sourceName, sourceMime)
+                    }.onFailure {
+                        Log.e("HTML2MP4", "Selected media could not be prepared", it)
+                        toast(it.message ?: "Seçilmiş faylı hazırlamaq mümkün olmadı.")
+                    }
+                }.onFailure {
+                    Log.e("HTML2MP4", "Selected media import failed", it)
+                    toast(it.message ?: "Faylı tətbiq yaddaşına köçürmək mümkün olmadı.")
+                }
+            }
+        }, "HTML2MP4-MediaImport").start()
+    }
+
+    private fun copyPickedUriToAppStorage(sourceUri: Uri, requestCode: Int, originalName: String): Uri {
+        val directory = File(filesDir, "selected-media")
+        if (!directory.exists() && !directory.mkdirs()) {
+            throw IOException("Tətbiqin yaddaşında media qovluğu yaratmaq mümkün olmadı.")
+        }
+
+        val kind = when (requestCode) {
+            PICK_AUDIO -> "audio"
+            PICK_COVER -> "cover"
+            PICK_BACKGROUND -> "background"
+            PICK_LRC -> "lyrics"
+            else -> "media"
+        }
+        val extension = originalName.substringAfterLast('.', "")
+            .lowercase(Locale.ROOT)
+            .takeIf { it.length in 1..10 && it.all { character -> character.isLetterOrDigit() } }
+        val suffix = extension?.let { ".$it" } ?: ""
+        val unique = System.currentTimeMillis().toString() + "-" + Math.random().toString(36).drop(2)
+        val target = File(directory, "$kind-$unique$suffix")
+        val temporary = File(directory, target.name + ".part")
+
+        try {
+            val input = contentResolver.openInputStream(sourceUri)
+                ?: throw IOException("Seçilmiş fayl oxunmadı. Faylı yenidən seçin.")
+            input.use { stream ->
+                temporary.outputStream().buffered().use { output ->
+                    stream.copyTo(output, 64 * 1024)
+                }
+            }
+            if (temporary.length() <= 0L) throw IOException("Seçilmiş fayl boşdur.")
+            if (!temporary.renameTo(target)) {
+                throw IOException("Faylı tətbiqin yaddaşına yazmaq mümkün olmadı.")
+            }
+            return Uri.fromFile(target)
+        } finally {
+            if (temporary.exists()) temporary.delete()
+        }
+    }
+
+    private fun applyPickedUri(requestCode: Int, uri: Uri, originalName: String, originalMime: String) {
         when (requestCode) {
             PICK_AUDIO -> {
                 audioUri = uri
                 val id3 = runCatching { MediaParsers.readId3(this, uri) }.getOrNull()
                 if (!id3?.title.isNullOrBlank()) titleEdit?.setText(id3?.title)
-                else titleEdit?.setText(displayName(uri).substringBeforeLast('.', displayName(uri)).take(100))
+                else titleEdit?.setText(originalName.substringBeforeLast('.', originalName).take(100))
                 if (!id3?.artist.isNullOrBlank()) artistEdit?.setText(id3?.artist)
                 if (coverUri == null) id3?.cover?.let { updateCoverBitmap(it) }
-                audioLabel?.setText(displayName(uri))
+                audioLabel?.setText(originalName)
                 resetPreviewPlayer()
                 updatePreviewConfig()
             }
             PICK_COVER -> {
+                val bitmap = decodePreviewBitmap(uri, 1024)
                 coverUri = uri
-                runCatching { decodePreviewBitmap(uri, 1024) }
-                    .onSuccess {
-                        updateCoverBitmap(it)
-                        coverLabel?.setText(displayName(uri))
-                    }
-                    .onFailure { toast(it.message ?: "Şəkil açıla bilmədi.") }
+                updateCoverBitmap(bitmap)
+                coverLabel?.setText(originalName)
                 updatePreviewConfig()
             }
             PICK_BACKGROUND -> {
-                bgUri = uri
-                val name = displayName(uri)
-                val mime = contentResolver.getType(uri).orEmpty()
-                bgIsVideo = mime.startsWith("video/") || Regex("""\.(mp4|webm|mov|m4v)$""", RegexOption.IGNORE_CASE).containsMatchIn(name)
-                if (!bgIsVideo) {
-                    runCatching { decodePreviewBitmap(uri, 768) }
-                        .onSuccess { updateBackgroundBitmap(it) }
-                        .onFailure { toast(it.message ?: "Fon şəkli açıla bilmədi.") }
+                val video = originalMime.startsWith("video/") ||
+                    Regex("""\.(mp4|webm|mov|m4v)$""", RegexOption.IGNORE_CASE).containsMatchIn(originalName)
+                if (!video) {
+                    val bitmap = decodePreviewBitmap(uri, 768)
+                    bgUri = uri
+                    bgIsVideo = false
+                    updateBackgroundBitmap(bitmap)
                 } else {
+                    bgUri = uri
+                    bgIsVideo = true
                     bgBitmap = null
                     previewRenderer?.setBitmaps(coverBitmap, null)
                 }
-                bgLabel?.setText(name + if (bgIsVideo) " · video" else " · şəkil")
+                bgLabel?.setText(originalName + if (video) " · video" else " · şəkil")
                 updatePreviewConfig()
             }
             PICK_LRC -> {
@@ -1029,24 +1104,40 @@ class MainActivity : Activity() {
         mediaPlayer = null
         previewAudioComplete = false
         val uri = audioUri ?: return
-        mediaPlayer = MediaPlayer().apply {
-            setDataSource(this@MainActivity, uri)
-            setOnPreparedListener { player ->
-                player.setVolume(readVolume(), readVolume())
+        val player = MediaPlayer()
+        mediaPlayer = player
+        try {
+            if (uri.scheme == "file") {
+                player.setDataSource(uri.path ?: throw IOException("Musiqi faylının yolu tapılmadı."))
+            } else {
+                player.setDataSource(this@MainActivity, uri)
+            }
+            player.setOnPreparedListener { prepared ->
+                prepared.setVolume(readVolume(), readVolume())
                 previewTimeSec = 0.0
-                player.seekTo((readClipStart() * 1000.0).toInt())
+                prepared.seekTo((readClipStart() * 1000.0).toInt())
                 this@MainActivity.currentPosition?.setText(formatTime(0.0))
                 updateSeekBounds(computePreviewDurationSec())
                 updateLiveSummary()
             }
-            setOnCompletionListener {
+            player.setOnCompletionListener {
                 previewAudioComplete = true
             }
-            setOnErrorListener { _, _, _ ->
-                toast("Musiqi önizləməsi açıla bilmədi.")
+            player.setOnErrorListener { _, what, extra ->
+                Log.e("HTML2MP4", "Audio preview failed: what=$what extra=$extra")
+                previewPlaying = false
+                handler.removeCallbacks(previewTick)
+                if (mediaPlayer === player) mediaPlayer = null
+                runCatching { player.release() }
+                toast("Musiqi önizləməsi açıla bilmədi (kod $what/$extra).")
                 true
             }
-            prepareAsync()
+            player.prepareAsync()
+        } catch (error: Exception) {
+            Log.e("HTML2MP4", "Audio preview initialization failed", error)
+            if (mediaPlayer === player) mediaPlayer = null
+            runCatching { player.release() }
+            toast(error.message ?: "Musiqi önizləməsi açıla bilmədi.")
         }
     }
 
