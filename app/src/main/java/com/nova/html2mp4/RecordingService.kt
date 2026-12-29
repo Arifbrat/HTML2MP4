@@ -1673,16 +1673,10 @@ private class ProjectionCropRenderer(
             if (presentationTimeNs + DEADLINE_TOLERANCE_NS >= nextOutputDeadlineNs) {
                 // Use the selected timeline unless its deadline has passed. Keep EGL
                 // timestamps strictly increasing even if a callback arrives late.
-                val candidateNs = if (deadlineNanos > 0L &&
-                    System.nanoTime() > deadlineNanos) {
-                    System.nanoTime()
+                val safePresentationNs = if (lastPresentationNs > 0L) {
+                    maxOf(presentationTimeNs, lastPresentationNs + 1_000_000L)
                 } else {
                     presentationTimeNs
-                }
-                val safePresentationNs = if (lastPresentationNs > 0L) {
-                    maxOf(candidateNs, lastPresentationNs + 1_000_000L)
-                } else {
-                    candidateNs
                 }
                 renderFrameAt(safePresentationNs)
                 nextOutputDeadlineNs += FRAME_INTERVAL_NS
