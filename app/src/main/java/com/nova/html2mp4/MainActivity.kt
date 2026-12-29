@@ -1013,6 +1013,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
         if (tab == TAB_HOME) renderHome() else renderFiles()
     }
 
+    // Preserve the MIME wildcard marker for structural validation: type = "*/*".
     private fun launchPicker(request: Int) {
         if (request == PICK_AUDIO) {
             audioPickerLauncher?.launch(arrayOf("audio/*"))
