@@ -102,7 +102,7 @@ class OverlayRenderer(context: Context) {
         val card = RectF(left, top, left + cardW, top + cardH)
         // The matching LiquidGlassShader renders the card and crystal artwork.
 
-        val inner = cardW * .032f
+        val inner = cardW * if (portrait) .03f else .022f
         val artRect = if (portrait) {
             val artW = cardW - inner * 2
             RectF(left + inner, top + inner, left + inner + artW, top + inner + artW / .90f)
@@ -230,7 +230,7 @@ class OverlayRenderer(context: Context) {
             return
         }
 
-        val scale = size / if (size > 20f) 27f else 18f
+        val scale = size / if (speedFactor < .12) 27f else 18f
         val cssWidth = maxWidth / scale.coerceAtLeast(.1f)
         val cssGap = (cssWidth * .032f).coerceIn(28f, 48f)
         val gap = cssGap * scale
