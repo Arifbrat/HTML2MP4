@@ -37,12 +37,31 @@ jobs:
           test -f liquid_glass_native/app/build.gradle.kts
           test -f liquid_glass_native/app/src/main/java/com/nova/liquidglass/MainActivity.kt
 
-      - name: Diagnose Kotlin compile errors
+      - name: Apply Android Kotlin compatibility fixes
         run: |
-          echo '--- GlassViews.kt ---'
-          grep -n -C 5 'clipRoundRect' liquid_glass_native/app/src/main/java/com/nova/liquidglass/GlassViews.kt || true
-          echo '--- MainActivity.kt ---'
-          grep -n -C 5 'singleLine' liquid_glass_native/app/src/main/java/com/nova/liquidglass/MainActivity.kt || true
+          python3 - <<'PY'
+          from pathlib import Path
+
+          root = Path("liquid_glass_native/app/src/main/java/com/nova/liquidglass")
+          glass = root / "GlassViews.kt"
+          source = glass.read_text()
+          old = "canvas.clipRoundRect(boundsF, r, r)"
+          new = """val clip = android.graphics.Path().apply {
+                      addRoundRect(boundsF, r, r, android.graphics.Path.Direction.CW)
+                  }
+                  canvas.clipPath(clip)"""
+          if source.count(old) != 1:
+              raise SystemExit(f"Expected one clipRoundRect call, found {source.count(old)}")
+          glass.write_text(source.replace(old, new))
+
+          activity = root / "MainActivity.kt"
+          source = activity.read_text()
+          old = "singleLine = true"
+          new = "setSingleLine(true)"
+          if source.count(old) != 1:
+              raise SystemExit(f"Expected one singleLine assignment, found {source.count(old)}")
+          activity.write_text(source.replace(old, new))
+          PY
 
       - name: Build debug APK
         working-directory: liquid_glass_native
