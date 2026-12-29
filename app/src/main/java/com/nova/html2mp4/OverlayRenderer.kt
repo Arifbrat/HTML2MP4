@@ -75,6 +75,9 @@ class OverlayRenderer(context: Context) {
         return bitmap
     }
 
+    fun stageScaleAt(timeSec: Double, config: ExportConfig, timeline: ExactTimeline): Float =
+        fxRenderer.stageScaleAt(timeSec, config, timeline.sequenceDurationSec)
+
     private fun drawPlayer(
         c: Canvas, w: Int, h: Int, s: Float, cfg: ExportConfig, cover: Bitmap,
         lyrics: List<LyricLine>, t: Double, timeline: ExactTimeline, eq: EqFrame,
