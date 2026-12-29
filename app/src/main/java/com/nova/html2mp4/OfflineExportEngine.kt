@@ -208,7 +208,7 @@ class OfflineExportEngine(
 
     private fun decodeImage(uri: Uri, maxEdge: Int): Bitmap {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        openMediaInputStream(context.contentResolver, uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
             ?: throw IllegalArgumentException("Şəkil faylı oxunmadı.")
         require(bounds.outWidth > 0 && bounds.outHeight > 0) { "Seçilən fayl şəkil deyil." }
         var sample = 1
