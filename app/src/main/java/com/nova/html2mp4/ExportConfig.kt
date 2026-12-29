@@ -2,6 +2,7 @@ package com.nova.html2mp4
 
 import android.content.Intent
 import android.net.Uri
+import java.io.File
 import kotlin.math.roundToInt
 
 enum class ThemeMode(val label: String) { ARCTIC("Arktik Mavi"), ADAPTIVE("Albom Rəngi") }
@@ -27,8 +28,7 @@ data class ExportConfig(
     val outroBtn: String = "İzlə",
     val outroDoneBtn: String = "İzlənildi",
     val outroCta: String = "Yeni musiqilər üçün izləmədə qal",
-    val volume: Float = 0.72f,
-    val demoMode: Boolean = false
+    val volume: Float = 0.72f
 ) {
     val outputWidth: Int
         get() = when (resolution) {
@@ -43,7 +43,7 @@ data class ExportConfig(
         }
 
     fun validated(): ExportConfig {
-        require(audioUri != null || demoMode) { "Tam ixrac üçün musiqi faylı seçilməlidir." }
+        require(audioUri != null) { "Tam ixrac üçün musiqi faylı seçilməlidir." }
         require(title.length <= 100) { "Musiqi adı 100 simvoldan uzun ola bilməz." }
         require(artist.length <= 80) { "Sənətçi adı 80 simvoldan uzun ola bilməz." }
         require(outroHandle.length <= 30) { "Səhifə adı 30 simvoldan uzun ola bilməz." }
@@ -84,7 +84,6 @@ data class ExportConfig(
         putExtra(EXTRA_DONE_BUTTON, outroDoneBtn)
         putExtra(EXTRA_CTA, outroCta)
         putExtra(EXTRA_VOLUME, volume)
-        putExtra(EXTRA_DEMO, demoMode)
     }
 
     companion object {
@@ -107,16 +106,28 @@ data class ExportConfig(
         const val EXTRA_DONE_BUTTON = "export.done_button"
         const val EXTRA_CTA = "export.cta"
         const val EXTRA_VOLUME = "export.volume"
-        const val EXTRA_DEMO = "export.demo"
 
-        fun fromIntent(intent: Intent): ExportConfig = ExportConfig(
-            audioUri = intent.getStringExtra(EXTRA_AUDIO_URI)?.let(Uri::parse),
+        fun fromIntent(intent: Intent, filesDir: File): ExportConfig {
+            fun validatedUri(extra: String): Uri? {
+                val uri = intent.getStringExtra(extra)?.let(Uri::parse) ?: return null
+                if (uri.scheme == "file") {
+                    val selectedRoot = File(filesDir, "selected-media").canonicalFile
+                    val selectedFile = File(uri.path ?: throw IllegalArgumentException("Media faylının yolu boşdur.")).canonicalFile
+                    require(selectedFile.path.startsWith(selectedRoot.path + File.separator)) {
+                        "file:// media URI-si yalnız tətbiqin selected-media qovluğundan qəbul edilir."
+                    }
+                    require(selectedFile.isFile) { "Seçilmiş media faylı mövcud deyil." }
+                }
+                return uri
+            }
+            return ExportConfig(
+            audioUri = validatedUri(EXTRA_AUDIO_URI),
             title = intent.getStringExtra(EXTRA_TITLE) ?: "Midnight Echoes",
             artist = intent.getStringExtra(EXTRA_ARTIST) ?: "Luna Ray",
-            coverUri = intent.getStringExtra(EXTRA_COVER_URI)?.let(Uri::parse),
-            bgUri = intent.getStringExtra(EXTRA_BG_URI)?.let(Uri::parse),
+            coverUri = validatedUri(EXTRA_COVER_URI),
+            bgUri = validatedUri(EXTRA_BG_URI),
             bgIsVideo = intent.getBooleanExtra(EXTRA_BG_VIDEO, false),
-            lrcUri = intent.getStringExtra(EXTRA_LRC_URI)?.let(Uri::parse),
+            lrcUri = validatedUri(EXTRA_LRC_URI),
             themeMode = runCatching { ThemeMode.valueOf(intent.getStringExtra(EXTRA_THEME) ?: "ARCTIC") }.getOrDefault(ThemeMode.ARCTIC),
             formatMode = runCatching { VideoFormatMode.valueOf(intent.getStringExtra(EXTRA_FORMAT) ?: "PORTRAIT_916") }.getOrDefault(VideoFormatMode.PORTRAIT_916),
             resolution = runCatching { ExportResolution.valueOf(intent.getStringExtra(EXTRA_RESOLUTION) ?: "HD_720") }.getOrDefault(ExportResolution.HD_720),
@@ -128,8 +139,8 @@ data class ExportConfig(
             outroBtn = intent.getStringExtra(EXTRA_BUTTON) ?: "İzlə",
             outroDoneBtn = intent.getStringExtra(EXTRA_DONE_BUTTON) ?: "İzlənildi",
             outroCta = intent.getStringExtra(EXTRA_CTA) ?: "Yeni musiqilər üçün izləmədə qal",
-            volume = intent.getFloatExtra(EXTRA_VOLUME, 0.72f),
-            demoMode = intent.getBooleanExtra(EXTRA_DEMO, false)
-        )
+            volume = intent.getFloatExtra(EXTRA_VOLUME, 0.72f)
+            )
+        }
     }
 }
