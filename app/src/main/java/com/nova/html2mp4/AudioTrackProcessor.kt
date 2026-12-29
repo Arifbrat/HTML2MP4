@@ -57,6 +57,7 @@ class AudioTrackProcessor(
         var samplesQueued = 0L
         var nextOutputSampleFrame = 0L
         var decoderEos = false
+        var inputEos = false
         var encoderEos = false
         var sourceRate = ExactTimeline.AUDIO_SAMPLE_RATE
         var sourceChannels = ExactTimeline.AUDIO_CHANNELS
@@ -198,16 +199,32 @@ class AudioTrackProcessor(
                 buffer.order(ByteOrder.LITTLE_ENDIAN)
                 var written = 0
 
-                fun readSample(frame: Int, channel: Int): Float {
+                fun readChannel(frame: Int, channel: Int): Float {
                     val base = info.offset + frame * bytesPerFrame
-                    val srcChannel = if (sourceChannels == 1) 0 else if (channel == 0) 0 else 1
-                    val byteIndex = base + srcChannel * bytesPerSample
+                    val byteIndex = base + channel.coerceIn(0, sourceChannels - 1) * bytesPerSample
                     if (byteIndex + bytesPerSample > bufferEndLimit) return 0f
                     return if (pcmEncoding == AudioFormat.ENCODING_PCM_FLOAT) {
-                        buffer.getFloat(byteIndex).coerceIn(-1f, 1f)
+                        val value = buffer.getFloat(byteIndex)
+                        if (value.isFinite()) value.coerceIn(-1f, 1f) else 0f
                     } else {
                         buffer.getShort(byteIndex).toFloat() / 32768f
                     }
+                }
+
+                fun readStereo(frame: Int, right: Boolean): Float {
+                    if (sourceChannels == 1) return readChannel(frame, 0)
+                    if (sourceChannels == 2) return readChannel(frame, if (right) 1 else 0)
+                    val front = readChannel(frame, if (right) 1 else 0)
+                    val center = readChannel(frame, 2) * 0.70710678f
+                    val lfe = if (sourceChannels > 3) readChannel(frame, 3) * 0.5f else 0f
+                    val surround = if (right) {
+                        (if (sourceChannels > 5) readChannel(frame, 5) else 0f) +
+                            (if (sourceChannels > 7) readChannel(frame, 7) else 0f)
+                    } else {
+                        (if (sourceChannels > 4) readChannel(frame, 4) else 0f) +
+                            (if (sourceChannels > 6) readChannel(frame, 6) else 0f)
+                    }
+                    return (front + center + lfe + surround * 0.5f).coerceIn(-1f, 1f)
                 }
 
                 fun flushChunk() {
@@ -240,10 +257,11 @@ class AudioTrackProcessor(
                         val gain = timeline.audioGainAt(sequenceTime)
                         var mono = 0f
                         for (channel in 0..1) {
-                            val raw = readSample(i0, channel) * (1f - fraction) + readSample(i1, channel) * fraction
+                            val raw = readStereo(i0, channel == 1) * (1f - fraction) +
+                                readStereo(i1, channel == 1) * fraction
+                            mono += raw
                             val value = (raw * gain).coerceIn(-1f, 1f)
                             chunkPcm[written++] = (value * 32767f).roundToInt().toShort()
-                            mono += value
                         }
                         analyser.accept(mono * 0.5f, active = !timeline.isSilentTail(sequenceTime))
                     }
@@ -257,13 +275,16 @@ class AudioTrackProcessor(
             while (!decoderEos) {
                 if (cancelled()) throw CancellationException("İxrac ləğv edildi.")
                 var didWork = false
-                val inputIndex = decoder!!.dequeueInputBuffer(inputBufferTimeoutUs)
+                val inputIndex = if (!inputEos) {
+                    decoder!!.dequeueInputBuffer(inputBufferTimeoutUs)
+                } else MediaCodec.INFO_TRY_AGAIN_LATER
                 if (inputIndex >= 0) {
                     val input = decoder.getInputBuffer(inputIndex)
                         ?: throw IllegalStateException("Audio decoder input buffer əlçatan deyil.")
                     input.clear()
                     val size = extractor.readSampleData(input, 0)
                     if (size < 0) {
+                        inputEos = true
                         decoder.queueInputBuffer(inputIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                     } else {
                         decoder.queueInputBuffer(inputIndex, 0, size, extractor.sampleTime, 0)
@@ -313,10 +334,16 @@ class AudioTrackProcessor(
 
             while (features.size < timeline.totalFrames) features += analyser.finishFrame()
 
-            val eosIndex = encoder!!.dequeueInputBuffer(10_000)
-            if (eosIndex < 0) throw IllegalStateException("AAC encoder EOS buffer alınmadı.")
+            var eosIndex = -1
+            val inputEosDeadline = SystemClock.elapsedRealtime() + 30_000L
+            while (eosIndex < 0 && SystemClock.elapsedRealtime() < inputEosDeadline) {
+                if (cancelled()) throw CancellationException("İxrac ləğv edildi.")
+                eosIndex = encoder!!.dequeueInputBuffer(10_000)
+                if (eosIndex < 0) drainEncoder(false)
+            }
+            check(eosIndex >= 0) { "AAC encoder EOS input buffer timeout." }
             val eosPts = samplesQueued * 1_000_000L / ExactTimeline.AUDIO_SAMPLE_RATE
-            encoder.queueInputBuffer(eosIndex, 0, 0, eosPts, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+            encoder!!.queueInputBuffer(eosIndex, 0, 0, eosPts, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
             val eosDeadline = SystemClock.elapsedRealtime() + 30_000L
             while (!encoderEos && SystemClock.elapsedRealtime() < eosDeadline) {
                 drainEncoder(true)
