@@ -1497,7 +1497,10 @@ class MainActivity : Activity() {
     private fun restoreDisplayRateAfterRecording() {
         val previous = preRecordingDisplayModeId ?: return
         preRecordingDisplayModeId = null
-        window.attributes = window.attributes.apply { preferredDisplayModeId = previous }
+        window.attributes = window.attributes.apply {
+            preferredDisplayModeId = previous
+            preferredRefreshRate = 0f
+        }
     }
 
     private fun lockOrientationForRecording() {
