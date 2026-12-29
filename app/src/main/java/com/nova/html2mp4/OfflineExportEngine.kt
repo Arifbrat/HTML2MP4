@@ -241,6 +241,7 @@ class OfflineExportEngine(
         try {
             muxer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             shader.initialize(context)
+            bgReader?.initializeGl()
             codec.start()
 
             fun drain(end: Boolean) {
@@ -311,6 +312,7 @@ class OfflineExportEngine(
             return VideoStats(codec.name, choice.profile, choice.bitrate, written, pts.copyOf(min(written, pts.size)))
         } finally {
             runCatching { shader.release() }
+            runCatching { bgReader?.releaseGl() }
             egl.close()
             runCatching { codec.stop() }
             runCatching { codec.release() }
