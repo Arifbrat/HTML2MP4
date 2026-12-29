@@ -337,6 +337,7 @@ class MainActivity : Activity() {
         content.addView(startButton, LinearLayout.LayoutParams(-1, dp(54)).apply { topMargin = dp(14) })
         pageHost.addView(scroll)
         previewRenderer.updateConfig(buildConfig(false))
+        if (audioUri != null && mediaPlayer == null) runCatching { resetPreviewPlayer() }
     }
 
     private fun buildPreview(parent: LinearLayout) {
@@ -489,6 +490,7 @@ class MainActivity : Activity() {
     }
 
     private fun switchTab(tab: String) {
+        if (tab != TAB_HOME) stopPreview()
         activeTab = tab
         if (tab == TAB_HOME) renderHome() else renderFiles()
     }
@@ -527,6 +529,7 @@ class MainActivity : Activity() {
                 audioUri = uri
                 val id3 = runCatching { MediaParsers.readId3(this, uri) }.getOrNull()
                 if (!id3?.title.isNullOrBlank()) titleEdit.setText(id3?.title)
+                else titleEdit.setText(displayName(uri).substringBeforeLast('.', displayName(uri)).take(100))
                 if (!id3?.artist.isNullOrBlank()) artistEdit.setText(id3?.artist)
                 id3?.cover?.let { updateCoverBitmap(it) }
                 audioLabel.text = displayName(uri)
