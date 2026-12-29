@@ -11,6 +11,10 @@ val ciRunNumber = providers.environmentVariable("GITHUB_RUN_NUMBER")
 
 val releaseKeyStorePath = providers.environmentVariable("ANDROID_KEYSTORE_PATH").orNull
 
+if (releaseKeyStorePath.isNullOrBlank()) {
+    logger.warn("ANDROID_KEYSTORE_PATH boşdur: release variantı imzalanmayacaq. Daimi imzalı APK üçün bütün ANDROID_KEYSTORE_* dəyişənlərini konfiqurasiya edin.")
+}
+
 android {
     namespace = "com.nova.html2mp4"
     compileSdk = 35
