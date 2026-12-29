@@ -353,7 +353,8 @@ class OfflineExportEngine(
                         timeline.safeClipStartSec,
                         lyrics,
                         config.formatMode,
-                        overlays.fonts.bold
+                        overlays.fonts.bold,
+                        timeline.isIntroFrame(time)
                     )
                 } else 1
                 val transform = overlays.stageTransformAt(time, config, timeline)
