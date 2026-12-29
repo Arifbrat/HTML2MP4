@@ -174,12 +174,12 @@ class MainActivity : Activity() {
         if (::previewSurface.isInitialized) previewSurface.onResume()
         if (!receiverRegistered) {
             val filter = IntentFilter(ExportService.ACTION_STATUS)
-            if (Build.VERSION.SDK_INT >= 33) {
-                registerReceiver(statusReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-            } else {
-                @Suppress("DEPRECATION")
-                registerReceiver(statusReceiver, filter)
-            }
+            ContextCompat.registerReceiver(
+                this,
+                statusReceiver,
+                filter,
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
             receiverRegistered = true
         }
         restoreExportStatus()
