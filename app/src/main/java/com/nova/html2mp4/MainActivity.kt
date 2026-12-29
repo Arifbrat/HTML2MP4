@@ -58,7 +58,7 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-class MainActivity : Activity() {
+class MainActivity : androidx.activity.ComponentActivity() {
     private lateinit var root: LinearLayout
     private lateinit var pageHost: FrameLayout
     private lateinit var progressBox: LinearLayout
