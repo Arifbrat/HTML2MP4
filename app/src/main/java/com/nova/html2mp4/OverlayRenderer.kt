@@ -45,11 +45,11 @@ class OverlayRenderer {
     ): Bitmap {
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
-        val scale = width / 360f
+        val scale = width / 400f
         val palette = if (config.themeMode == ThemeMode.ARCTIC) AccentPalette.ARCTIC else MediaParsers.extractAccent(cover) ?: AccentPalette.ARCTIC
         val accent = Color.rgb(palette.ar[0], palette.ar[1], palette.ar[2])
         val accentBright = Color.rgb(palette.br[0], palette.br[1], palette.br[2])
-        val lrc = lyrics.isNotEmpty() && timeline.lyricsAllowed(timeSec)
+        val lrc = lyrics.isNotEmpty()
 
         if (config.fxIntroEnabled && timeSec < ExactTimeline.INTRO_DUR + ExactTimeline.INTRO_DISSOLVE_DUR) {
             drawIntro(canvas, width, height, timeSec, scale, accent, accentBright, config, cover, timeline, lyrics, eq, lrc)
@@ -91,18 +91,18 @@ class OverlayRenderer {
         val left = (w - cardW) / 2f
         val top = (h - cardH) / 2f + if (portrait) -h * .018f else 0f
         val card = RectF(left, top, left + cardW, top + cardH)
-        drawGlassCard(c, card, min(cardW, cardH) * if (portrait) .075f else .055f, accent)
+        // The matching LiquidGlassShader renders the card and crystal artwork.
 
         val inner = cardW * .032f
         val artRect = if (portrait) {
             val artW = cardW - inner * 2
-            RectF(left + inner, top + inner, left + inner + artW, top + inner + artW * .90f)
+            RectF(left + inner, top + inner, left + inner + artW, top + inner + artW / .90f)
         } else {
             val artW = cardW * .60f - inner * 2
             val artH = cardH - inner * 2
             RectF(left + inner, top + inner, left + inner + artW, top + inner + artH)
         }
-        drawCover(c, cover, artRect, accentBright)
+        // Artwork is sampled by the original GLES3 crystal-tile shader.
         val info = if (portrait) RectF(left + cardW * .068f, artRect.bottom + cardH * .055f, card.right - cardW * .068f, card.bottom - cardH * .05f)
         else RectF(artRect.right + cardW * .02f, top + cardH * .12f, card.right - cardW * .055f, card.bottom - cardH * .10f)
 
@@ -123,43 +123,39 @@ class OverlayRenderer {
         lyrics: List<LyricLine>, t: Double, timeline: ExactTimeline, eq: EqFrame,
         accent: Int, accentBright: Int
     ) {
+        // T07/W18 lyric words are rendered as perspective GLES3 quads by LiquidGlassShader.
+        // The two smoked-glass islands and the album tile are also part of that shader.
         val portrait = cfg.formatMode == VideoFormatMode.PORTRAIT_916
-        val syncTime = timeline.lyricTimeSec(t)
-        val active = lyrics.indexOfLast { it.timeSec <= syncTime }.coerceAtLeast(0)
+        val tplWidth = if (portrait) min(w * .76f, 290f * s)
+        else min(310f, max(124f, (w / s) * .235f)) * s
+        val gap = if (portrait) 12f * s else max(8f, (w / s) * .011f * s)
+        val metaHeight = 64f * s
+        val tplHeight = tplWidth + gap + metaHeight
+        val artTop: Float
+        val x: Float
         if (portrait) {
-            val zone = RectF(w * .09f, h * .16f, w * .91f, h * .58f)
-            drawLrcLine(c, lyrics.getOrNull(active - 1)?.text.orEmpty(), zone.centerX(), zone.top + 28f * s, 15f * s, Color.argb(105, 235, 245, 255))
-            drawLrcLine(c, lyrics.getOrNull(active)?.text.orEmpty(), zone.centerX(), zone.centerY(), 25f * s, white)
-            drawLrcLine(c, lyrics.getOrNull(active + 1)?.text.orEmpty(), zone.centerX(), zone.bottom - 12f * s, 15f * s, Color.argb(105, 235, 245, 255))
-            val islandW = w * .82f
-            val islandH = islandW * .30f
-            val x = (w - islandW) / 2f
-            val y = h * .67f
-            val artRect = RectF(x, y, x + islandH, y + islandH)
-            drawIsland(c, RectF(x, y, x + islandW, y + islandH), accent)
-            drawCover(c, cover, RectF(artRect.left + 5f * s, artRect.top + 5f * s, artRect.right - 5f * s, artRect.bottom - 5f * s), accentBright)
-            val metaX = artRect.right + 14f * s
-            drawMarqueeTitle(c, cfg.title, metaX, y + islandH * .42f, x + islandW - metaX - 8f * s, 18f * s)
-            p.color = muted; p.textSize = 11f * s; p.typeface = textTypeface
-            c.drawText(cfg.artist, metaX, y + islandH * .62f, p)
-            drawEq(c, x + islandW - 60f * s, y + islandH * .77f, 50f * s, 18f * s, eq, accentBright)
+            val cssH = h / s
+            val lyricH = (cssH * .16f).coerceIn(84f, 140f) * s
+            val stagePad = 36f * s
+            val stageContent = h - stagePad * 2f
+            val stageGap = (cssH * .06f).coerceIn(28f, 48f) * s
+            val estimated = lyricH + stageGap + tplHeight
+            artTop = stagePad + max(0f, (stageContent - estimated) * .5f) + lyricH + stageGap
+            x = (w - tplWidth) * .5f
         } else {
-            val lyricZone = RectF(w * .08f, h * .20f, w * .50f, h * .80f)
-            drawLrcLine(c, lyrics.getOrNull(active - 1)?.text.orEmpty(), lyricZone.centerX(), lyricZone.centerY() - 74f * s, 16f * s, Color.argb(100, 235, 245, 255))
-            drawLrcLine(c, lyrics.getOrNull(active)?.text.orEmpty(), lyricZone.centerX(), lyricZone.centerY(), 25f * s, white)
-            drawLrcLine(c, lyrics.getOrNull(active + 1)?.text.orEmpty(), lyricZone.centerX(), lyricZone.centerY() + 74f * s, 16f * s, Color.argb(100, 235, 245, 255))
-            val islandX = w * .59f
-            val islandY = h * .29f
-            val artSize = min(w * .23f, h * .40f)
-            drawIsland(c, RectF(islandX - 12f * s, islandY - 12f * s, islandX + artSize + 12f * s, islandY + artSize + 12f * s), accent)
-            drawCover(c, cover, RectF(islandX, islandY, islandX + artSize, islandY + artSize), accentBright)
-            val meta = RectF(islandX - 12f * s, islandY + artSize + 22f * s, w * .93f, islandY + artSize + 114f * s)
-            drawIsland(c, meta, accent)
-            drawMarqueeTitle(c, cfg.title, meta.left + 14f * s, meta.top + 30f * s, meta.width() - 28f * s, 16f * s)
-            p.color = muted; p.textSize = 11f * s
-            c.drawText(cfg.artist, meta.left + 14f * s, meta.top + 51f * s, p)
-            drawEq(c, meta.right - 64f * s, meta.top + 63f * s, 50f * s, 19f * s, eq, accentBright)
+            artTop = (h - tplHeight) * .5f
+            x = w * .945f - tplWidth
         }
+        val metaTop = artTop + tplWidth + gap
+        val metaLeft = x + 14f * s
+        val metaWidth = tplWidth - 28f * s
+        val titleY = metaTop + 29f * s
+        drawMarqueeTitle(c, cfg.title, metaLeft, titleY, metaWidth, if (portrait) 18f * s else 16f * s)
+        p.color = muted
+        p.textSize = if (portrait) 11f * s else 11f * s
+        p.typeface = textTypeface
+        c.drawText(cfg.artist, metaLeft, metaTop + 49f * s, p)
+        drawEq(c, x + tplWidth - 61f * s, metaTop + 42f * s, 50f * s, 18f * s, eq, accentBright)
     }
 
     private fun drawGlassCard(c: Canvas, rect: RectF, radius: Float, accent: Int) {
