@@ -455,7 +455,7 @@ class MainActivity : Activity() {
             if (uri != null) {
                 videoReader = runCatching {
                     BgVideoFrameReader(this@MainActivity, uri, 384).apply { initializeGl() }
-                }.onFailure { toast("Video fonu açıla bilmədi: " + (it.message ?: "xəta")) }.getOrNull()
+                }.onFailure { error -> runOnUiThread { toast("Video fonu açıla bilmədi: " + (error.message ?: "xəta")) } }.getOrNull()
             }
         }
 
