@@ -206,7 +206,8 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
         val inner: Float,
         val lens: Float,
         val buttonW: Float,
-        val buttonRect: RectF
+        val buttonRect: RectF,
+        val scale: Float
     )
 
     private fun capsule(width: Int, height: Int, config: ExportConfig, t: Double): Capsule {
@@ -217,6 +218,8 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
         val centerX = width * .5f
         val centerY = height * .5f - if (config.outroCta.isNotBlank()) if (portrait) 18f else 16f else 0f
         val capIn = spring(inv(.42, .94, t))
+        val endFade = 1.0 - smoother(3.28, 3.75, t)
+        val capScale = (lerp(.88, 1.0, capIn) * lerp(1.0, .97, 1.0 - endFade)).toFloat()
         val recoil = if (t in 2.28..2.54) sin(inv(2.28, 2.54, t) * PI) * 2.6 else 0.0
         val y = centerY + lerp(20.0, 0.0, capIn) .toFloat() + recoil.toFloat()
         val rect = RectF(centerX - capW * .5f, y - capH * .5f, centerX + capW * .5f, y + capH * .5f)
@@ -224,7 +227,7 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
         val inner = capH - pad * 2f
         val buttonW = if (portrait) (capW * .33f).coerceIn(88f, 134f) else 148f
         val button = RectF(rect.right - pad - buttonW, rect.top + pad, rect.right - pad, rect.bottom - pad)
-        return Capsule(rect, capH * .5f, inner, inner, buttonW, button)
+        return Capsule(rect, capH * .5f, inner, inner, buttonW, button, capScale)
     }
 
     private fun drawCapsule(canvas: Canvas, cap: Capsule, t: Double, config: ExportConfig, accent: Int, bright: Int) {
@@ -232,6 +235,10 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
         val endFade = 1.0 - smoother(3.28, 3.75, t)
         val alpha = (endFade * smoother(.38, .64, t)).toFloat()
         if (alpha <= .005f) return
+        canvas.save()
+        canvas.translate(r.centerX(), r.centerY())
+        canvas.scale(cap.scale, cap.scale)
+        canvas.translate(-r.centerX(), -r.centerY())
         val tap = when {
             t in 2.26..2.33 -> lerp(1.0, .88, exp3(inv(2.26, 2.33, t)))
             t in 2.33..2.46 -> lerp(.88, 1.0, spring(inv(2.33, 2.46, t)))
@@ -322,6 +329,7 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
         }
         canvas.restore()
         drawCaustic(canvas, r, t, accent, bright, alpha)
+        canvas.restore()
     }
 
     private fun drawLens(canvas: Canvas, cx: Float, cy: Float, diameter: Float, bright: Int, alpha: Float, t: Double) {
@@ -367,8 +375,8 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
             val p = inv(2.28 + spec[0], 2.28 + spec[0] + spec[1], t)
             if (p <= 0.0 || p >= 1.0) return@forEach
             val e = exp3(p).toFloat()
-            val rw = cap.buttonRect.width() + e * 76f
-            val rh = cap.buttonRect.height() + e * 52f
+            val rw = cap.buttonRect.width() * cap.scale + e * 76f
+            val rh = cap.buttonRect.height() * cap.scale + e * 52f
             line.color = withAlpha(accent, (1.0 - p) * spec[2])
             line.strokeWidth = (spec[3] * (1.0 - p * .65)).toFloat()
             canvas.drawRoundRect(cap.buttonRect.centerX() - rw * .5f, cap.buttonRect.centerY() - rh * .5f,
