@@ -4,23 +4,36 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Matrix
+import android.graphics.RectF
 import android.opengl.GLES30
 import android.opengl.GLUtils
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
- * Offline GLES3 compositor. The background and artwork pass is the original
- * Liquid Glass WebGL2 fragment shader ported from the supplied index.html.
+ * Offline & preview GLES3 compositor matching the supplied HTML WebGL2 shader.
+ * Shares PlayerLayout coordinates with OverlayRenderer and LrcPerspectiveRenderer,
+ * binds coverTex directly for uBgTex when no custom background is set, and renders
+ * the frosted #16 LRC glass islands via drawLrcIslands in liquid_glass.frag.
  */
 class LiquidGlassShader {
     private var sceneProgram = 0
     private var overlayProgram = 0
+    private var uOverlayLoc = -1
     private var vao = 0
     private val textures = IntArray(3) // cover=0, background=1, overlay=2
     private val sceneLocations = HashMap<String, Int>()
     private var lastCover: Bitmap? = null
+    private var lastCoverGen = -1
+    private var coverTexW = 1f
+    private var coverTexH = 1f
     private var lastBackground: Bitmap? = null
+    private var lastBgGen = -1
+    private var lastBgMaxEdge = 0
+    private var bgTexW = 1f
+    private var bgTexH = 1f
+    private var cachedAdaptivePalette: AccentPalette? = null
     private var lrcRenderer: LrcPerspectiveRenderer? = null
     private var initialized = false
 
@@ -32,6 +45,8 @@ class LiquidGlassShader {
         sceneProgram = link(VERTEX_SHADER, fragment)
         lrcRenderer = LrcPerspectiveRenderer(context).apply { initialize() }
         overlayProgram = link(VERTEX_SHADER, OVERLAY_FRAGMENT_SHADER)
+        uOverlayLoc = GLES30.glGetUniformLocation(overlayProgram, "uOverlay")
+
         val vaoIds = IntArray(1)
         GLES30.glGenVertexArrays(1, vaoIds, 0)
         vao = vaoIds[0]
@@ -39,21 +54,30 @@ class LiquidGlassShader {
         GLES30.glGenTextures(3, textures, 0)
         textures.forEachIndexed { index, texture ->
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texture)
-            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_MIRRORED_REPEAT)
-            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_MIRRORED_REPEAT)
-            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, if (index == 2) GLES30.GL_LINEAR else GLES30.GL_LINEAR_MIPMAP_LINEAR)
+            val wrap = if (index == 2) GLES30.GL_CLAMP_TO_EDGE else GLES30.GL_MIRRORED_REPEAT
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, wrap)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, wrap)
+            GLES30.glTexParameteri(
+                GLES30.GL_TEXTURE_2D,
+                GLES30.GL_TEXTURE_MIN_FILTER,
+                if (index == 2) GLES30.GL_LINEAR else GLES30.GL_LINEAR_MIPMAP_LINEAR
+            )
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
         }
+
         val names = arrayOf(
             "uRes", "uTime", "uPointer", "uPointerActive", "uPlaying", "uBass",
             "uCoverTex", "uCoverSize", "uBgTex", "uBgSize", "uAccent", "uVertical", "uLrcMode",
             "uCardRect", "uCardRad", "uArtRect", "uArtRad", "uVolRect", "uRipple", "uScale",
-            "uLrcArtRect", "uLrcArtRad", "uLrcMetaRect", "uLrcMetaRad", "uStageScale"
+            "uCssScale", "uStageScale", "uStageCenter", "uStageOffsetY", "uCardAlpha", "uCardBlur",
+            "uLrcArtRect", "uLrcArtRad", "uLrcInnerArtRect", "uLrcInnerArtRad",
+            "uLrcMetaRect", "uLrcMetaRad", "uLrcZoom"
         )
+        sceneLocations.clear()
         names.forEach { sceneLocations[it] = GLES30.glGetUniformLocation(sceneProgram, it) }
         GLES30.glUseProgram(sceneProgram)
         GLES30.glUniform1i(loc("uCoverTex"), 0)
-        GLES30.glUniform1i(loc("uBgTex"), 1)
+        GLES30.glUniform1i(loc("uBgTex"), 0)
         initialized = true
     }
 
@@ -71,7 +95,13 @@ class LiquidGlassShader {
         lrcLines: List<LyricLine> = emptyList(),
         clipStartSec: Double = 0.0,
         lyricsVisible: Boolean = true,
-        stageScale: Float = 1f
+        stageScale: Float = 1f,
+        stageOffsetYCss: Float = 0f,
+        cardAlpha: Float = 1f,
+        cardBlur: Float = 0f,
+        playingSmooth: Float = if (playing) 1f else 0f,
+        lyricRowCount: Int = 1,
+        instantLrc: Boolean = false
     ) {
         check(initialized) { "LiquidGlassShader.initialize(context) çağırılmayıb." }
         GLES30.glViewport(0, 0, width, height)
@@ -80,130 +110,140 @@ class LiquidGlassShader {
         GLES30.glClearColor(0.02f, 0.03f, 0.06f, 1f)
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
 
-        if (lastCover !== cover) {
-            uploadTexture(textures[0], cover, 1024, true)
+        val coverGen = cover.generationId
+        if (lastCover !== cover || lastCoverGen != coverGen) {
+            val dims = uploadTexture(textures[0], cover, 1024, true)
+            coverTexW = dims.first
+            coverTexH = dims.second
             lastCover = cover
+            lastCoverGen = coverGen
+            cachedAdaptivePalette = null
         }
-        if (lastBackground !== background) {
-            uploadTexture(textures[1], background, if (config.bgIsVideo) 384 else 768, true)
-            lastBackground = background
+
+        val useCustomBg = background !== cover
+        if (useCustomBg) {
+            val bgMaxEdge = if (config.bgIsVideo) 384 else 768
+            val bgGen = background.generationId
+            if (lastBackground !== background || lastBgGen != bgGen || lastBgMaxEdge != bgMaxEdge) {
+                val dims = uploadTexture(textures[1], background, bgMaxEdge, true)
+                bgTexW = dims.first
+                bgTexH = dims.second
+                lastBackground = background
+                lastBgGen = bgGen
+                lastBgMaxEdge = bgMaxEdge
+            }
         }
+
+        val palette = if (config.themeMode == ThemeMode.ARCTIC) {
+            AccentPalette.ARCTIC
+        } else {
+            cachedAdaptivePalette ?: (MediaParsers.extractAccent(cover) ?: AccentPalette.ARCTIC)
+                .also { cachedAdaptivePalette = it }
+        }
+
+        val classic = if (!hasLrc) PlayerLayout.computeClassic(width, height, config.formatMode) else null
+        val lrcLayout = if (hasLrc) PlayerLayout.computeLrc(width, height, config.formatMode, lyricRowCount) else null
+        val cssScale = classic?.cssScale ?: lrcLayout!!.cssScale
+        val stageCenterX = classic?.stageCenterX ?: lrcLayout!!.stageCenterX
+        val stageCenterY = classic?.stageCenterY ?: lrcLayout!!.stageCenterY
+        val smoothPlay = playingSmooth.coerceIn(0f, 1f)
 
         GLES30.glUseProgram(sceneProgram)
         GLES30.glBindVertexArray(vao)
-        bindSampler("uCoverTex", 0, textures[0])
-        bindSampler("uBgTex", 1, textures[1])
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textures[0])
+        GLES30.glUniform1i(loc("uCoverTex"), 0)
+
+        if (useCustomBg) {
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textures[1])
+            GLES30.glUniform1i(loc("uBgTex"), 1)
+            uniform2("uBgSize", bgTexW, bgTexH)
+        } else {
+            GLES30.glUniform1i(loc("uBgTex"), 0)
+            uniform2("uBgSize", coverTexW, coverTexH)
+        }
+
         uniform2("uRes", width.toFloat(), height.toFloat())
-        val coverRatio = min(1.0, 1024.0 / max(cover.width, cover.height))
-        uniform2("uCoverSize", max(1, (cover.width * coverRatio).toInt()).toFloat(), max(1, (cover.height * coverRatio).toInt()).toFloat())
-        val bgRatio = min(1.0, (if (config.bgIsVideo) 384.0 else 768.0) / max(background.width, background.height).toDouble())
-        uniform2("uBgSize", max(1, (background.width * bgRatio).toInt()).toFloat(), max(1, (background.height * bgRatio).toInt()).toFloat())
+        uniform2("uCoverSize", coverTexW, coverTexH)
         uniform1("uTime", timeSec.toFloat())
-        val palette = if (config.themeMode == ThemeMode.ARCTIC) AccentPalette.ARCTIC else MediaParsers.extractAccent(cover) ?: AccentPalette.ARCTIC
         GLES30.glUniform3f(loc("uAccent"), palette.vec[0], palette.vec[1], palette.vec[2])
         uniform1("uVertical", if (config.formatMode == VideoFormatMode.PORTRAIT_916) 1f else 0f)
         uniform1("uLrcMode", if (hasLrc) 1f else 0f)
-        uniform1("uPlaying", if (playing) 1f else 0f)
+        uniform1("uPlaying", smoothPlay)
         uniform1("uBass", features.bassEnergy.coerceIn(0f, 1f))
-        uniform1("uStageScale", stageScale.coerceIn(.4f, 1.1f))
         GLES30.glUniform2f(loc("uPointer"), width * 0.64f, height * 0.76f)
         uniform1("uPointerActive", 0f)
 
-        val vertical = config.formatMode == VideoFormatMode.PORTRAIT_916
-        val scale = if (vertical) width / 400f else height / 400f
-        if (!hasLrc) {
-            // Match OverlayRenderer's exact CSS cqw geometry.
-            val cardW = if (vertical) min(width * 0.90f, 440f * scale) else min(width * 0.91f, height * 2.08f * 0.82f)
-            val cardH = if (vertical) min(height * 0.94f, cardW * 1.87f) else cardW / 2.08f
-            val cardLeft = (width - cardW) * 0.5f
-            val cardTop = (height - cardH) * 0.5f - if (vertical) cardH * 0.04f else 0f
-            val cardRadius = if (vertical) min(26f * scale, max(16f * scale, cardW * 0.046f))
-                else min(30f * scale, max(12f * scale, cardW * 0.020f))
-            GLES30.glUniform4f(
-                loc("uCardRect"),
-                width * 0.5f,
-                height - (cardTop + cardH * 0.5f),
-                cardW * 0.5f,
-                cardH * 0.5f
-            )
-            uniform1("uCardRad", cardRadius)
+        uniform1("uCssScale", cssScale)
+        uniform1("uStageScale", stageScale.coerceIn(0.4f, 1.15f))
+        uniform2("uStageCenter", stageCenterX, height - stageCenterY)
+        uniform1("uStageOffsetY", -stageOffsetYCss * cssScale)
+        uniform1("uCardAlpha", cardAlpha.coerceIn(0f, 1f))
+        uniform1("uCardBlur", cardBlur.coerceIn(0f, 10f))
 
-            val artInset = cardW * if (vertical) 0.03f else 0.022f
-            val artWidth = if (vertical) cardW - artInset * 2f else cardW * 0.60f - artInset * 2f
-            val artHeight = if (vertical) artWidth / 0.90f else cardH - artInset * 2f
-            val artLeft = cardLeft + artInset
-            val artTop = cardTop + artInset
-            GLES30.glUniform4f(
-                loc("uArtRect"),
-                artLeft + artWidth * 0.5f,
-                height - (artTop + artHeight * 0.5f),
-                artWidth * 0.5f,
-                artHeight * 0.5f
-            )
-            val artRadius = if (vertical) min(26f * scale, max(16f * scale, cardW * 0.046f))
-                else min(30f * scale, max(12f * scale, cardW * 0.020f))
-            uniform1("uArtRad", artRadius)
+        if (classic != null) {
+            uniformRectGl("uCardRect", classic.cardRect, height)
+            uniform1("uCardRad", classic.cardRad)
+            uniformRectGl("uArtRect", classic.artRect, height)
+            uniform1("uArtRad", classic.artRad)
+            uniformRectGl("uVolRect", classic.volRect, height)
+            uniform1("uScale", classic.shaderScale)
 
-            val infoLeft = if (vertical) cardLeft + cardW * 0.068f else artLeft + artWidth + cardW * 0.02f
-            val infoWidth = if (vertical) cardW * 0.864f else (cardLeft + cardW - cardW * 0.054f) - infoLeft
-            val volumeHeight = 16f * scale
-            val volumeCenterYTop = cardTop + cardH - (cardW * 0.068f) - volumeHeight * 0.5f
+            // HTML fires one water ripple centered on the play button only when I-04 is disabled.
+            val rAge = (timeSec - ExactTimeline.FALLBACK_RIPPLE_START).toFloat()
+            val fireRipple = !config.fxIntroEnabled && playing && rAge in 0f..2.2f
             GLES30.glUniform4f(
-                loc("uVolRect"),
-                infoLeft + infoWidth * 0.5f,
-                height - volumeCenterYTop,
-                infoWidth * 0.5f,
-                volumeHeight * 0.5f
+                loc("uRipple"),
+                classic.playCenterX,
+                height - classic.playCenterY,
+                if (fireRipple) rAge else 0f,
+                if (fireRipple) 0.95f else 0f
             )
-            uniform1("uScale", scale)
 
+            GLES30.glUniform4f(loc("uLrcArtRect"), width * 0.5f, height * 0.5f, 1f, 1f)
+            uniform1("uLrcArtRad", 0f)
+            GLES30.glUniform4f(loc("uLrcInnerArtRect"), width * 0.5f, height * 0.5f, 1f, 1f)
+            uniform1("uLrcInnerArtRad", 0f)
+            GLES30.glUniform4f(loc("uLrcMetaRect"), width * 0.5f, height * 0.5f, 1f, 1f)
+            uniform1("uLrcMetaRad", 0f)
+            uniform1("uLrcZoom", 1.01f)
         } else {
-            uniform1("uScale", scale)
-            uniform1("uCardRad", 0f)
-            uniform1("uArtRad", 0f)
+            val lrc = lrcLayout!!
+            uniform1("uScale", cssScale)
             GLES30.glUniform4f(loc("uCardRect"), width * 0.5f, height * 0.5f, 1f, 1f)
+            uniform1("uCardRad", 0f)
             GLES30.glUniform4f(loc("uArtRect"), width * 0.5f, height * 0.5f, 1f, 1f)
+            uniform1("uArtRad", 0f)
             GLES30.glUniform4f(loc("uVolRect"), width * 0.5f, height * 0.5f, 1f, 1f)
+            GLES30.glUniform4f(loc("uRipple"), width * 0.5f, height * 0.5f, 0f, 0f)
 
-            val tplWidth = if (vertical) min(width * 0.76f, 290f * scale) else {
-                val cssWidth = width / scale
-                min(310f, max(124f, cssWidth * 0.235f)) * scale
-            }
-            val gap = if (vertical) 12f * scale else max(8f, width / scale * 0.011f * scale)
-            val metaHeight = 64f * scale
-            val tplHeight = tplWidth + gap + metaHeight
-            val artRadius = (if (vertical) 18f else 18f) * scale
-            val metaRadius = (if (vertical) 15f else 15f) * scale
-            val artX: Float
-            val artTop: Float
-            if (vertical) {
-                val cssH = height / scale
-                val lyricH = cssH.coerceAtLeast(1f).let { (it * 0.16f).coerceIn(84f, 140f) } * scale
-                val stagePad = 36f * scale
-                val stageContent = height - stagePad * 2f
-                val stageGap = (cssH * 0.06f).coerceIn(28f, 48f) * scale
-                val estimated = lyricH + stageGap + tplHeight
-                artTop = stagePad + max(0f, (stageContent - estimated) * 0.5f) + lyricH + stageGap
-                artX = width * 0.5f
-            } else {
-                artX = width * 0.945f - tplWidth * 0.5f
-                artTop = (height - tplHeight) * 0.5f
-            }
-            val artCenterTop = artTop + tplWidth * 0.5f
-            GLES30.glUniform4f(loc("uLrcArtRect"), artX, height - artCenterTop, tplWidth * 0.5f, tplWidth * 0.5f)
-            uniform1("uLrcArtRad", artRadius)
-            val metaTop = artTop + tplWidth + gap
-            GLES30.glUniform4f(loc("uLrcMetaRect"), artX, height - (metaTop + metaHeight * 0.5f), tplWidth * 0.5f, metaHeight * 0.5f)
-            uniform1("uLrcMetaRad", metaRadius)
+            uniformRectGl("uLrcArtRect", lrc.artRect, height)
+            uniform1("uLrcArtRad", lrc.artRad)
+            uniformRectGl("uLrcInnerArtRect", lrc.innerArtRect, height)
+            uniform1("uLrcInnerArtRad", lrc.innerArtRad)
+            uniformRectGl("uLrcMetaRect", lrc.metaRect, height)
+            uniform1("uLrcMetaRad", lrc.metaRad)
+            uniform1("uLrcZoom", 1.01f + smoothPlay * 0.035f)
         }
-        val rippleAge = (timeSec % 2.1).toFloat()
-        GLES30.glUniform4f(loc("uRipple"), width * 0.5f, height * 0.5f, rippleAge, if (playing && !hasLrc) 0.30f else 0f)
+
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
 
         if (hasLrc && lrcLines.isNotEmpty()) {
             lrcRenderer?.drawFrame(
-                width, height, timeSec, clipStartSec, lrcLines, config.formatMode,
-                lyricsVisible, Color.rgb(palette.ar[0], palette.ar[1], palette.ar[2])
+                width = width,
+                height = height,
+                sequenceTimeSec = timeSec,
+                clipStartSec = clipStartSec,
+                lines = lrcLines,
+                formatMode = config.formatMode,
+                visible = lyricsVisible,
+                accent = Color.rgb(palette.ar[0], palette.ar[1], palette.ar[2]),
+                lyricRowCount = lyricRowCount,
+                stageScale = stageScale,
+                stageOffsetYCss = stageOffsetYCss,
+                cardAlpha = cardAlpha,
+                instantMode = instantLrc
             )
         }
 
@@ -214,18 +254,20 @@ class LiquidGlassShader {
         GLES30.glBindVertexArray(vao)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textures[2])
-        GLES30.glUniform1i(GLES30.glGetUniformLocation(overlayProgram, "uOverlay"), 0)
+        GLES30.glUniform1i(uOverlayLoc, 0)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
         GLES30.glDisable(GLES30.GL_BLEND)
         GLES30.glBindVertexArray(0)
         check(GLES30.glGetError() == GLES30.GL_NO_ERROR) { "OpenGL frame render xətası." }
     }
 
-    private fun uploadTexture(id: Int, source: Bitmap, maxEdge: Int, mipmap: Boolean) {
-        val ratio = min(1.0, maxEdge.toDouble() / max(source.width, source.height))
-        val w = max(1, (source.width * ratio).toInt())
-        val h = max(1, (source.height * ratio).toInt())
-        val scaled = if (w != source.width || h != source.height) Bitmap.createScaledBitmap(source, w, h, true) else source
+    private fun uploadTexture(id: Int, source: Bitmap, maxEdge: Int, mipmap: Boolean): Pair<Float, Float> {
+        val ratio = min(1.0, maxEdge.toDouble() / max(source.width, source.height).coerceAtLeast(1))
+        val w = max(1, (source.width * ratio).roundToInt())
+        val h = max(1, (source.height * ratio).roundToInt())
+        val scaled = if (w != source.width || h != source.height) {
+            Bitmap.createScaledBitmap(source, w, h, true)
+        } else source
         val matrix = Matrix().apply {
             setScale(1f, -1f)
             postTranslate(0f, h.toFloat())
@@ -237,6 +279,7 @@ class LiquidGlassShader {
         if (mipmap) GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
         if (flipped !== scaled) flipped.recycle()
         if (scaled !== source) scaled.recycle()
+        return Pair(w.toFloat(), h.toFloat())
     }
 
     private fun uploadOverlay(id: Int, source: Bitmap) {
@@ -245,10 +288,17 @@ class LiquidGlassShader {
         GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, source, 0)
     }
 
-    private fun bindSampler(name: String, unit: Int, texture: Int) {
-        GLES30.glActiveTexture(GLES30.GL_TEXTURE0 + unit)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texture)
-        GLES30.glUniform1i(loc(name), unit)
+    private fun uniformRectGl(name: String, rect: RectF, screenHeight: Int) {
+        val location = loc(name)
+        if (location >= 0) {
+            GLES30.glUniform4f(
+                location,
+                rect.centerX(),
+                screenHeight - rect.centerY(),
+                rect.width() * 0.5f,
+                rect.height() * 0.5f
+            )
+        }
     }
 
     private fun loc(name: String): Int = sceneLocations[name] ?: -1
@@ -290,9 +340,17 @@ class LiquidGlassShader {
         GLES30.glDeleteProgram(overlayProgram)
         GLES30.glDeleteVertexArrays(1, intArrayOf(vao), 0)
         GLES30.glDeleteTextures(3, textures, 0)
+        sceneLocations.clear()
+        lastCover = null
+        lastCoverGen = -1
+        lastBackground = null
+        lastBgGen = -1
+        lastBgMaxEdge = 0
+        cachedAdaptivePalette = null
         initialized = false
         sceneProgram = 0
         overlayProgram = 0
+        uOverlayLoc = -1
         vao = 0
     }
 

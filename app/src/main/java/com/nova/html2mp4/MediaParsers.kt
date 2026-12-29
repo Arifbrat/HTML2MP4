@@ -4,30 +4,31 @@ import android.content.ContentResolver
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
-import android.graphics.BlurMaskFilter
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
-import android.graphics.Typeface
 import android.graphics.RadialGradient
 import android.graphics.Shader
+import android.graphics.Typeface
 import android.net.Uri
 import java.io.ByteArrayOutputStream
 import java.nio.charset.Charset
 import java.nio.charset.StandardCharsets
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.roundToInt
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.sin
+import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 data class LyricLine(val timeSec: Double, val text: String)
 data class Id3Metadata(val title: String? = null, val artist: String? = null, val cover: Bitmap? = null)
@@ -50,9 +51,11 @@ data class AccentPalette(
 object MediaParsers {
     private const val MAX_LRC_BYTES = 2 * 1024 * 1024
     private const val MAX_ID3_BYTES = 5 * 1024 * 1024
-    private val timestamp = Regex("""\[(\d{1,3}):(\d{2})([.:])(\d{1,3})]""")
-    private val inlineTimestamp = Regex("""<\d{1,3}:\d{2}[.:]\d{1,3}>""")
-    private val offsetTag = Regex("""\[offset:([+-]?\d+)]""", RegexOption.IGNORE_CASE)
+    private val timestamp = Regex("""\[(\d{1,3}):(\d{2})(?:([.:])(\d{1,3}))?]""")
+    private val inlineTimestamp = Regex("""<\d{1,3}:\d{2}(?:[.:]\d{1,3})?>""")
+    private val metaTag = Regex("""^\[[a-z]{1,8}:[^\]]*]$""", RegexOption.IGNORE_CASE)
+    private val offsetTag = Regex("""\[offset:\s*([+-]?\d+)\s*]""", RegexOption.IGNORE_CASE)
+    private val multiSpace = Regex("""\s{2,}""")
 
     fun readLrc(resolver: ContentResolver, uri: Uri): List<LyricLine> {
         val bytes = resolver.openInputStream(uri)?.use { input ->
@@ -77,25 +80,24 @@ object MediaParsers {
         val offsetMs = offsetTag.findAll(text).lastOrNull()?.groupValues?.get(1)?.toLongOrNull() ?: 0L
         val result = ArrayList<LyricLine>()
         for (rawLine in text.lineSequence()) {
+            val trimmed = rawLine.trim()
+            if (trimmed.isEmpty() || metaTag.matches(trimmed)) continue
             val stamps = timestamp.findAll(rawLine).toList()
             if (stamps.isEmpty()) continue
-            val lyric = inlineTimestamp.replace(
-                timestamp.replace(rawLine, ""),
-                ""
-            ).replace(Regex("""\[[a-zA-Z][^]]*]"""), "").trim()
+            val lyric = multiSpace.replace(
+                inlineTimestamp.replace(timestamp.replace(rawLine, ""), ""),
+                " "
+            ).trim()
             if (lyric.isEmpty()) continue
             for (match in stamps) {
                 val minutes = match.groupValues[1].toLongOrNull() ?: continue
                 val seconds = match.groupValues[2].toLongOrNull() ?: continue
-                val fraction = match.groupValues[4].toLongOrNull() ?: 0L
-                val fractionSec = when {
-                    match.groupValues[3] == ":" -> fraction / 1000.0
-                    match.groupValues[4].length == 1 -> fraction / 10.0
-                    match.groupValues[4].length == 2 -> fraction / 100.0
-                    else -> fraction / 1000.0
+                val fracStr = match.groupValues[4]
+                val fractionSec = if (fracStr.isEmpty()) 0.0 else {
+                    (fracStr.toLongOrNull() ?: 0L) / 10.0.pow(fracStr.length)
                 }
-                val time = (minutes * 60.0) + seconds + fractionSec + offsetMs / 1000.0
-                if (time >= 0.0) result += LyricLine(time, lyric)
+                val time = max(0.0, (minutes * 60.0) + seconds + fractionSec + offsetMs / 1000.0)
+                result += LyricLine(time, lyric)
             }
         }
         return result.sortedBy { it.timeSec }
@@ -103,16 +105,16 @@ object MediaParsers {
 
     private fun decodeText(bytes: ByteArray): String {
         if (bytes.size >= 2 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte()) {
-            return String(bytes, 2, bytes.size - 2, StandardCharsets.UTF_16LE)
+            return String(bytes, 2, bytes.size - 2, StandardCharsets.UTF_16LE).removePrefix("\uFEFF")
         }
         if (bytes.size >= 2 && bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte()) {
-            return String(bytes, 2, bytes.size - 2, StandardCharsets.UTF_16BE)
+            return String(bytes, 2, bytes.size - 2, StandardCharsets.UTF_16BE).removePrefix("\uFEFF")
         }
-        val utf8 = String(bytes, StandardCharsets.UTF_8)
+        val utf8 = String(bytes, StandardCharsets.UTF_8).removePrefix("\uFEFF")
         if ('\uFFFD' in utf8) {
-            return runCatching { String(bytes, Charset.forName("windows-1254")) }.getOrDefault(utf8)
+            return runCatching { String(bytes, Charset.forName("windows-1254")).removePrefix("\uFEFF") }.getOrDefault(utf8)
         }
-        return utf8.removePrefix("\uFEFF")
+        return utf8
     }
 
     fun readId3(context: Context, uri: Uri): Id3Metadata {
@@ -144,12 +146,20 @@ object MediaParsers {
         if (major == 3 && tagFlags and 0x80 != 0) body = deUnsynchronise(body)
 
         var p = 0
+        if (tagFlags and 0x40 != 0) {
+            if (p + 4 > body.size) return Id3Metadata()
+            val ext = if (major == 4) synchsafeInt(body, p) else int32(body, p)
+            val step = if (major == 4) ext else ext + 4
+            if (step < 0 || p + step > body.size) return Id3Metadata()
+            p += step
+        }
+
         var title: String? = null
         var artist: String? = null
         var cover: Bitmap? = null
         while (p + 10 <= body.size) {
+            if (body[p] == 0.toByte()) break
             val id = String(body, p, 4, StandardCharsets.ISO_8859_1)
-            if (id.all { it == '\u0000' }) break
             val rawSize = if (major == 4) synchsafeInt(body, p + 4) else int32(body, p + 4)
             if (rawSize <= 0 || rawSize > body.size - p - 10) break
             val frameFlags = ((body[p + 8].toInt() and 0xFF) shl 8) or (body[p + 9].toInt() and 0xFF)
@@ -160,8 +170,8 @@ object MediaParsers {
                 frame = frame.copyOfRange(4, frame.size)
             }
             when (id) {
-                "TIT2" -> if (title.isNullOrBlank() && frame.isNotEmpty()) title = decodeId3Text(frame)
-                "TPE1" -> if (artist.isNullOrBlank() && frame.isNotEmpty()) artist = decodeId3Text(frame)
+                "TIT2" -> if (title.isNullOrBlank() && frame.size > 1) title = decodeId3Text(frame)
+                "TPE1" -> if (artist.isNullOrBlank() && frame.size > 1) artist = decodeId3Text(frame)
                 "APIC" -> if (cover == null) cover = parseApic(frame)
             }
         }
@@ -173,7 +183,7 @@ object MediaParsers {
         val encoding = frame[0].toInt() and 0xFF
         var p = 1
         while (p < frame.size && frame[p] != 0.toByte()) p++
-        var mime = String(frame, 1, (p - 1).coerceAtLeast(0), StandardCharsets.ISO_8859_1).lowercase()
+        var mime = String(frame, 1, (p - 1).coerceAtLeast(0), StandardCharsets.ISO_8859_1).trim().lowercase()
         p = (p + 1).coerceAtMost(frame.size)
         if (p >= frame.size) return null
         p++ // picture type
@@ -214,15 +224,25 @@ object MediaParsers {
     private fun decodeId3Text(data: ByteArray): String {
         if (data.isEmpty()) return ""
         val encoding = data[0].toInt() and 0xFF
-        val payload = data.copyOfRange(1, data.size)
+        var payload = data.copyOfRange(1, data.size)
         val charset = when (encoding) {
             0 -> StandardCharsets.ISO_8859_1
-            1 -> if (payload.size >= 2 && payload[0] == 0xFE.toByte() && payload[1] == 0xFF.toByte()) StandardCharsets.UTF_16BE else StandardCharsets.UTF_16LE
-            2 -> StandardCharsets.UTF_16BE
+            1 -> {
+                val isBe = payload.size >= 2 && payload[0] == 0xFE.toByte() && payload[1] == 0xFF.toByte()
+                val hasBom = isBe || (payload.size >= 2 && payload[0] == 0xFF.toByte() && payload[1] == 0xFE.toByte())
+                if (hasBom) payload = payload.copyOfRange(2, payload.size)
+                if (isBe) StandardCharsets.UTF_16BE else StandardCharsets.UTF_16LE
+            }
+            2 -> {
+                if (payload.size >= 2 && payload[0] == 0xFE.toByte() && payload[1] == 0xFF.toByte()) {
+                    payload = payload.copyOfRange(2, payload.size)
+                }
+                StandardCharsets.UTF_16BE
+            }
             3 -> StandardCharsets.UTF_8
             else -> StandardCharsets.ISO_8859_1
         }
-        return String(payload, charset).trim('\u0000', ' ', '\n', '\r')
+        return String(payload, charset).replace("\u0000", "").trim()
     }
 
     private fun deUnsynchronise(source: ByteArray): ByteArray {
@@ -318,6 +338,72 @@ object MediaParsers {
         return intArrayOf(channel(h + 1.0 / 3.0), channel(h), channel(h - 1.0 / 3.0))
     }
 
+    private data class GradStop(val pos: Float, val pr: Float, val pg: Float, val pb: Float, val a: Float)
+
+    private fun stop(pos: Float, r: Int, g: Int, b: Int, a: Float): GradStop =
+        GradStop(pos, (r / 255f) * a, (g / 255f) * a, (b / 255f) * a, a)
+
+    /** Exact HTML Canvas 2D two-circle radial gradient (circle 0 inside circle 1) with premultiplied SRC_OVER. */
+    private fun blendTwoCircleRadial(
+        pixels: IntArray,
+        size: Int,
+        x0: Double,
+        y0: Double,
+        r0: Double,
+        x1: Double,
+        y1: Double,
+        r1: Double,
+        stops: Array<GradStop>
+    ) {
+        val dx = x1 - x0
+        val dy = y1 - y0
+        val dr = r1 - r0
+        val a = dx * dx + dy * dy - dr * dr
+        if (a >= -1e-6) return
+        val invA = 1.0 / a
+        for (y in 0 until size) {
+            val oy = y + 0.5 - y0
+            val oy2 = oy * oy
+            val rowOffset = y * size
+            for (x in 0 until size) {
+                val ox = x + 0.5 - x0
+                val b = -(ox * dx + oy * dy + r0 * dr)
+                val c = ox * ox + oy2 - r0 * r0
+                val disc = b * b - a * c
+                val rawT = if (disc <= 0.0) 0.0 else (-b - sqrt(disc)) * invA
+                val t = rawT.coerceIn(0.0, 1.0).toFloat()
+
+                var pr = stops[stops.lastIndex].pr
+                var pg = stops[stops.lastIndex].pg
+                var pb = stops[stops.lastIndex].pb
+                var sa = stops[stops.lastIndex].a
+                if (t <= stops[0].pos) {
+                    pr = stops[0].pr; pg = stops[0].pg; pb = stops[0].pb; sa = stops[0].a
+                } else {
+                    for (i in 0 until stops.lastIndex) {
+                        val s0 = stops[i]
+                        val s1 = stops[i + 1]
+                        if (t <= s1.pos) {
+                            val u = (t - s0.pos) / max(1e-6f, s1.pos - s0.pos)
+                            pr = s0.pr + (s1.pr - s0.pr) * u
+                            pg = s0.pg + (s1.pg - s0.pg) * u
+                            pb = s0.pb + (s1.pb - s0.pb) * u
+                            sa = s0.a + (s1.a - s0.a) * u
+                            break
+                        }
+                    }
+                }
+                if (sa <= 0.0005f) continue
+                val dst = pixels[rowOffset + x]
+                val invSa = 1f - sa
+                val r = ((pr * 255f) + ((dst shr 16) and 0xFF) * invSa).roundToInt().coerceIn(0, 255)
+                val g = ((pg * 255f) + ((dst shr 8) and 0xFF) * invSa).roundToInt().coerceIn(0, 255)
+                val bl = ((pb * 255f) + (dst and 0xFF) * invSa).roundToInt().coerceIn(0, 255)
+                pixels[rowOffset + x] = (0xFF shl 24) or (r shl 16) or (g shl 8) or bl
+            }
+        }
+    }
+
     fun createDefaultCover(
         size: Int = 1024,
         lightTypeface: Typeface = Typeface.create("sans-serif-light", Typeface.NORMAL),
@@ -337,28 +423,42 @@ object MediaParsers {
         )
         paint.shader = base
         canvas.drawRect(0f, 0f, edge.toFloat(), edge.toFloat(), paint)
-
-        // Approximate the HTML two-circle radial gradient with a broad field plus
-        // a smaller offset core, preserving its teal focus and falloff.
-        paint.shader = RadialGradient(
-            edge * .18f, edge * .46f, edge * .48f,
-            intArrayOf(Color.argb(0, 64, 218, 214), Color.argb(173, 64, 218, 214), Color.argb(87, 18, 118, 136), Color.argb(0, 6, 20, 28)),
-            floatArrayOf(0f, .12f, .45f, 1f), Shader.TileMode.CLAMP
-        )
-        canvas.drawRect(0f, 0f, edge.toFloat(), edge.toFloat(), paint)
-        paint.shader = RadialGradient(
-            edge * .56f, edge * .50f, edge * .40f,
-            intArrayOf(Color.argb(0, 244, 158, 108), Color.argb(158, 244, 158, 108), Color.argb(82, 198, 98, 84), Color.argb(0, 18, 12, 26)),
-            floatArrayOf(0f, .12f, .40f, 1f), Shader.TileMode.CLAMP
-        )
-        canvas.drawRect(0f, 0f, edge.toFloat(), edge.toFloat(), paint)
-        paint.shader = RadialGradient(
-            edge * .84f, edge * .28f, edge * .42f,
-            intArrayOf(Color.argb(0, 104, 96, 192), Color.argb(112, 104, 96, 192), Color.argb(56, 46, 56, 128), Color.argb(0, 6, 10, 22)),
-            floatArrayOf(0f, .06f, .55f, 1f), Shader.TileMode.CLAMP
-        )
-        canvas.drawRect(0f, 0f, edge.toFloat(), edge.toFloat(), paint)
         paint.shader = null
+
+        val pixels = IntArray(edge * edge)
+        bitmap.getPixels(pixels, 0, edge, 0, 0, edge, edge)
+        // Exact HTML two-circle radial glows (zero center hole)
+        blendTwoCircleRadial(
+            pixels, edge,
+            edge * 0.14, edge * 0.44, 18.0,
+            edge * 0.18, edge * 0.46, edge * 0.48,
+            arrayOf(
+                stop(0.0f, 64, 218, 214, 0.68f),
+                stop(0.45f, 18, 118, 136, 0.34f),
+                stop(1.0f, 6, 20, 28, 0.0f)
+            )
+        )
+        blendTwoCircleRadial(
+            pixels, edge,
+            edge * 0.56, edge * 0.52, 20.0,
+            edge * 0.56, edge * 0.50, edge * 0.40,
+            arrayOf(
+                stop(0.0f, 244, 158, 108, 0.62f),
+                stop(0.40f, 198, 98, 84, 0.32f),
+                stop(1.0f, 18, 12, 26, 0.0f)
+            )
+        )
+        blendTwoCircleRadial(
+            pixels, edge,
+            edge * 0.86, edge * 0.24, 12.0,
+            edge * 0.84, edge * 0.28, edge * 0.42,
+            arrayOf(
+                stop(0.0f, 104, 96, 192, 0.44f),
+                stop(0.55f, 46, 56, 128, 0.22f),
+                stop(1.0f, 6, 10, 22, 0.0f)
+            )
+        )
+        bitmap.setPixels(pixels, 0, edge, 0, 0, edge, edge)
 
         var seed = 4207L
         fun random(): Double {
@@ -431,13 +531,19 @@ object MediaParsers {
         }
         canvas.restore()
 
-        paint.shader = RadialGradient(
-            edge * .50f, edge * .50f, edge * .76f,
-            intArrayOf(Color.TRANSPARENT, Color.argb(184, 2, 5, 12)),
-            floatArrayOf(.18f, 1f), Shader.TileMode.CLAMP
+        // Exact HTML two-circle vignette
+        bitmap.getPixels(pixels, 0, edge, 0, 0, edge, edge)
+        blendTwoCircleRadial(
+            pixels, edge,
+            edge * 0.50, edge * 0.44, edge * 0.14,
+            edge * 0.50, edge * 0.50, edge * 0.76,
+            arrayOf(
+                stop(0.0f, 0, 0, 0, 0.0f),
+                stop(1.0f, 2, 5, 12, 0.72f)
+            )
         )
-        canvas.drawRect(0f, 0f, edge.toFloat(), edge.toFloat(), paint)
-        paint.shader = null
+        bitmap.setPixels(pixels, 0, edge, 0, 0, edge, edge)
+
         paint.color = Color.argb(235, 245, 250, 255)
         paint.textAlign = Paint.Align.LEFT
         paint.textSize = 44f
@@ -450,7 +556,6 @@ object MediaParsers {
         drawSpacedText(canvas, paint, "ECHOES", edge * .870f, 14f, edge * .5f)
         paint.clearShadowLayer()
 
-        val pixels = IntArray(edge * edge)
         bitmap.getPixels(pixels, 0, edge, 0, 0, edge, edge)
         for (i in pixels.indices) {
             val pixel = pixels[i]

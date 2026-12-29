@@ -9,35 +9,520 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
-import android.graphics.RadialGradient
-import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
-import android.graphics.Typeface
-import kotlin.math.PI
-import kotlin.math.abs
-import kotlin.math.cos
+import android.text.TextPaint
+import android.text.TextUtils
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.sin
+
+/**
+ * Single source of truth for HTML CSS geometry scaled from logical CSS pixels
+ * (min(w, h) / 360f) into export/preview pixel coordinates.
+ */
+internal object PlayerLayout {
+    data class ClassicLayout(
+        val cssScale: Float,
+        val shaderScale: Float,
+        val portrait: Boolean,
+        val cardRect: RectF,
+        val cardRad: Float,
+        val artRect: RectF,
+        val artRad: Float,
+        val volRect: RectF,
+        val stageCenterX: Float,
+        val stageCenterY: Float,
+        val infoLeft: Float,
+        val infoRight: Float,
+        val contentTop: Float,
+        val titleSize: Float,
+        val titleLineH: Float,
+        val titleRowH: Float,
+        val titleRowGap: Float,
+        val eqPillW: Float,
+        val eqPillH: Float,
+        val eqPillPadX: Float,
+        val eqBarW: Float,
+        val eqBarGap: Float,
+        val artistTop: Float,
+        val artistSize: Float,
+        val artistLineH: Float,
+        val seekWrapTop: Float,
+        val seekWrapFlowH: Float,
+        val seekTrackH: Float,
+        val timeMarginTop: Float,
+        val timeSize: Float,
+        val timeLineH: Float,
+        val transportCenterY: Float,
+        val primaryRadius: Float,
+        val skipRadius: Float,
+        val transportGap: Float,
+        val volPadX: Float,
+        val volGap: Float,
+        val volTrackH: Float,
+        val muteBtnW: Float,
+        val muteBtnH: Float,
+        val volMaxBtnW: Float,
+        val volMaxBtnH: Float,
+        val playCenterX: Float,
+        val playCenterY: Float
+    )
+
+    data class LrcLayout(
+        val cssScale: Float,
+        val portrait: Boolean,
+        val artRect: RectF,
+        val artRad: Float,
+        val innerArtRect: RectF,
+        val innerArtRad: Float,
+        val metaRect: RectF,
+        val metaRad: Float,
+        val metaPadX: Float,
+        val metaPadY: Float,
+        val metaGap: Float,
+        val titleSize: Float,
+        val titleLineH: Float,
+        val artistMarginTop: Float,
+        val artistSize: Float,
+        val artistLineH: Float,
+        val eqPillW: Float,
+        val eqPillH: Float,
+        val eqPillPadX: Float,
+        val eqBarW: Float,
+        val eqBarGap: Float,
+        val lyricZoneLeft: Float,
+        val lyricZoneWidth: Float,
+        val lyricCenterX: Float,
+        val lyricCenterY: Float,
+        val lyricFontPx: Float,
+        val lyricLineHeight: Float,
+        val portalRect: RectF,
+        val portalRad: Float,
+        val stageCenterX: Float,
+        val stageCenterY: Float
+    )
+
+    fun cssScale(width: Int, height: Int): Float = min(width, height) / 360f
+
+    fun computeClassic(width: Int, height: Int, formatMode: VideoFormatMode): ClassicLayout {
+        val s = cssScale(width, height).coerceAtLeast(0.01f)
+        val cssW = width / s
+        val cssH = height / s
+        val portrait = formatMode == VideoFormatMode.PORTRAIT_916
+
+        if (portrait) {
+            val stageW = min(cssW, cssH * 9f / 16f)
+            val stageInnerW = stageW * 0.89f // padding: 0 5.5%
+            val cardW = min(stageInnerW * 0.90f, min(440f, (cssH - 28f) * 0.62f))
+            val cqw = cardW / 100f
+
+            val artMargin = 3f * cqw
+            val artW = cardW - 2f * artMargin
+            val artH = artW / 0.90f
+
+            val infoPadTop = 6.2f * cqw
+            val infoPadSide = 6.8f * cqw
+            val infoPadBottom = 6.8f * cqw
+            val titleSize = 6.2f * cqw
+            val titleLineH = titleSize * 1.22f
+            val titleRowGap = 3.2f * cqw
+            val eqPillH = (5.6f * cqw).coerceIn(21f, 27f)
+            val eqPillPadX = (2.2f * cqw).coerceIn(8f, 11f)
+            val eqBarW = (0.62f * cqw).coerceIn(2.2f, 2.9f)
+            val eqBarGap = (0.65f * cqw).coerceIn(2.4f, 3.5f)
+            val eqPillW = eqPillPadX * 2f + eqBarW * 5f + eqBarGap * 4f
+            val titleRowH = max(titleLineH, eqPillH)
+
+            val artistMarginTop = 0.8f * cqw
+            val artistSize = 3.5f * cqw
+            val artistLineH = artistSize * 1.2f
+            val trackHeaderMB = 5.8f * cqw
+
+            val seekTrackH = if (cssW <= 560f) 8f else 9f
+            val seekWrapFlowH = 12f // min-height 28px + margin -8px 0
+            val timeMarginTop = 1.6f * cqw
+            val timeSize = 2.7f * cqw
+            val timeLineH = timeSize * 1.15f
+            val timelineMB = 4.6f * cqw
+
+            val primarySize = 15.5f * cqw
+            val skipSize = 11f * cqw
+            val transportGap = 8.6f * cqw
+            val transportMB = 6.6f * cqw
+
+            val volH = 11.8f * cqw
+            val volPadX = 4.6f * cqw
+            val volGap = 3.2f * cqw
+            val volTrackH = if (cssW <= 560f) 7f else 8f
+            val muteBtnW = 4.2f * cqw
+            val muteBtnH = 4.2f * cqw
+            val volMaxBtnW = 4.9f * cqw
+            val volMaxBtnH = 4.2f * cqw
+
+            val infoH = infoPadTop + titleRowH + artistMarginTop + artistLineH + trackHeaderMB +
+                seekWrapFlowH + timeMarginTop + timeLineH + timelineMB +
+                primarySize + transportMB + volH + infoPadBottom
+            val cardH = artMargin + artH + infoH
+            val cardLeft = (cssW - cardW) * 0.5f
+            val cardTop = (cssH - cardH) * 0.5f - cardH * 0.04f
+
+            val cardRad = (6.2f * cqw).coerceIn(22f, 34f)
+            val artRad = (4.6f * cqw).coerceIn(16f, 26f)
+            val infoLeft = cardLeft + infoPadSide
+            val infoRight = cardLeft + cardW - infoPadSide
+            val contentTop = cardTop + artMargin + artH + infoPadTop
+            val artistTop = contentTop + titleRowH + artistMarginTop
+            val seekWrapTop = artistTop + artistLineH + trackHeaderMB
+            val transportCenterY = seekWrapTop + seekWrapFlowH + timeMarginTop + timeLineH + timelineMB + primarySize * 0.5f
+            val volTop = transportCenterY + primarySize * 0.5f + transportMB
+            val playCenterX = (infoLeft + infoRight) * 0.5f
+            val shaderScale = ((cardW * s) / 480f).coerceIn(0.42f, 2.2f)
+
+            return ClassicLayout(
+                cssScale = s,
+                shaderScale = shaderScale,
+                portrait = true,
+                cardRect = RectF(cardLeft * s, cardTop * s, (cardLeft + cardW) * s, (cardTop + cardH) * s),
+                cardRad = cardRad * s,
+                artRect = RectF((cardLeft + artMargin) * s, (cardTop + artMargin) * s, (cardLeft + artMargin + artW) * s, (cardTop + artMargin + artH) * s),
+                artRad = artRad * s,
+                volRect = RectF(infoLeft * s, volTop * s, infoRight * s, (volTop + volH) * s),
+                stageCenterX = (cardLeft + cardW * 0.5f) * s,
+                stageCenterY = (cardTop + cardH * 0.5f) * s,
+                infoLeft = infoLeft * s,
+                infoRight = infoRight * s,
+                contentTop = contentTop * s,
+                titleSize = titleSize * s,
+                titleLineH = titleLineH * s,
+                titleRowH = titleRowH * s,
+                titleRowGap = titleRowGap * s,
+                eqPillW = eqPillW * s,
+                eqPillH = eqPillH * s,
+                eqPillPadX = eqPillPadX * s,
+                eqBarW = eqBarW * s,
+                eqBarGap = eqBarGap * s,
+                artistTop = artistTop * s,
+                artistSize = artistSize * s,
+                artistLineH = artistLineH * s,
+                seekWrapTop = seekWrapTop * s,
+                seekWrapFlowH = seekWrapFlowH * s,
+                seekTrackH = seekTrackH * s,
+                timeMarginTop = timeMarginTop * s,
+                timeSize = timeSize * s,
+                timeLineH = timeLineH * s,
+                transportCenterY = transportCenterY * s,
+                primaryRadius = (primarySize * 0.5f) * s,
+                skipRadius = (skipSize * 0.5f) * s,
+                transportGap = transportGap * s,
+                volPadX = volPadX * s,
+                volGap = volGap * s,
+                volTrackH = volTrackH * s,
+                muteBtnW = muteBtnW * s,
+                muteBtnH = muteBtnH * s,
+                volMaxBtnW = volMaxBtnW * s,
+                volMaxBtnH = volMaxBtnH * s,
+                playCenterX = playCenterX * s,
+                playCenterY = transportCenterY * s
+            )
+        }
+
+        // Landscape 16:9: LEFT 60% = .info, RIGHT 40% = .art-panel
+        val stageW = min(cssW, cssH * 16f / 9f)
+        val stageInnerW = stageW * 0.91f // padding: 0 4.5%
+        val cardW = min(stageInnerW, min(1420f, (cssH - 24f) * 2.08f))
+        val cardH = cardW / 2.08f
+        val cqw = cardW / 100f
+        val cardLeft = (cssW - cardW) * 0.5f
+        val cardTop = (cssH - cardH) * 0.5f
+        val cardRad = (2.75f * cqw).coerceIn(18f, 40f)
+
+        val artMargin = 2.2f * cqw
+        val colSplitX = cardLeft + cardW * 0.60f
+        val artLeft = colSplitX + artMargin
+        val artRight = cardLeft + cardW - artMargin
+        val artTop = cardTop + artMargin
+        val artBottom = cardTop + cardH - artMargin
+        val artRad = (2.0f * cqw).coerceIn(12f, 30f)
+
+        val infoPadSide = if (cssW <= 560f) 4.4f * cqw else 5.4f * cqw
+        val infoLeft = cardLeft + infoPadSide
+        val infoRight = colSplitX - infoPadSide
+
+        val titleSize = 3.5f * cqw
+        val titleLineH = titleSize * 1.22f
+        val titleRowGap = 1.4f * cqw
+        val eqPillH = (2.3f * cqw).coerceIn(19f, 27f)
+        val eqPillPadX = (0.78f * cqw).coerceIn(6.5f, 10.5f)
+        val eqBarW = (0.22f * cqw).coerceIn(2.1f, 2.8f)
+        val eqBarGap = (0.26f * cqw).coerceIn(2.2f, 3.5f)
+        val eqPillW = eqPillPadX * 2f + eqBarW * 5f + eqBarGap * 4f
+        val titleRowH = max(titleLineH, eqPillH)
+
+        val artistMarginTop = 0.35f * cqw
+        val artistSize = 1.54f * cqw
+        val artistLineH = artistSize * 1.2f
+        val trackHeaderMB = 4.1f * cqw
+
+        val seekTrackH = if (cssW <= 560f) 8f else 9f
+        val seekWrapFlowH = 12f
+        val timeMarginTop = 0.65f * cqw
+        val timeSize = 1.12f * cqw
+        val timeLineH = timeSize * 1.15f
+        val timelineMB = 2.55f * cqw
+
+        val primarySize = 6.4f * cqw
+        val skipSize = 4.5f * cqw
+        val transportGap = 4.2f * cqw
+        val transportMB = 4.35f * cqw
+
+        val volH = 5.2f * cqw
+        val volPadX = 2.05f * cqw
+        val volGap = 1.5f * cqw
+        val volTrackH = if (cssW <= 560f) 7f else 8f
+        val muteBtnW = 1.75f * cqw
+        val muteBtnH = 1.75f * cqw
+        val volMaxBtnW = 2.05f * cqw
+        val volMaxBtnH = 1.75f * cqw
+
+        val infoContentH = titleRowH + artistMarginTop + artistLineH + trackHeaderMB +
+            seekWrapFlowH + timeMarginTop + timeLineH + timelineMB +
+            primarySize + transportMB + volH
+        val contentTop = cardTop + (cardH - infoContentH) * 0.5f
+        val artistTop = contentTop + titleRowH + artistMarginTop
+        val seekWrapTop = artistTop + artistLineH + trackHeaderMB
+        val transportCenterY = seekWrapTop + seekWrapFlowH + timeMarginTop + timeLineH + timelineMB + primarySize * 0.5f
+        val volTop = transportCenterY + primarySize * 0.5f + transportMB
+        val playCenterX = (infoLeft + infoRight) * 0.5f
+        val shaderScale = ((cardW * s) / 1100f).coerceIn(0.42f, 2.2f)
+
+        return ClassicLayout(
+            cssScale = s,
+            shaderScale = shaderScale,
+            portrait = false,
+            cardRect = RectF(cardLeft * s, cardTop * s, (cardLeft + cardW) * s, (cardTop + cardH) * s),
+            cardRad = cardRad * s,
+            artRect = RectF(artLeft * s, artTop * s, artRight * s, artBottom * s),
+            artRad = artRad * s,
+            volRect = RectF(infoLeft * s, volTop * s, infoRight * s, (volTop + volH) * s),
+            stageCenterX = width * 0.5f,
+            stageCenterY = height * 0.5f,
+            infoLeft = infoLeft * s,
+            infoRight = infoRight * s,
+            contentTop = contentTop * s,
+            titleSize = titleSize * s,
+            titleLineH = titleLineH * s,
+            titleRowH = titleRowH * s,
+            titleRowGap = titleRowGap * s,
+            eqPillW = eqPillW * s,
+            eqPillH = eqPillH * s,
+            eqPillPadX = eqPillPadX * s,
+            eqBarW = eqBarW * s,
+            eqBarGap = eqBarGap * s,
+            artistTop = artistTop * s,
+            artistSize = artistSize * s,
+            artistLineH = artistLineH * s,
+            seekWrapTop = seekWrapTop * s,
+            seekWrapFlowH = seekWrapFlowH * s,
+            seekTrackH = seekTrackH * s,
+            timeMarginTop = timeMarginTop * s,
+            timeSize = timeSize * s,
+            timeLineH = timeLineH * s,
+            transportCenterY = transportCenterY * s,
+            primaryRadius = (primarySize * 0.5f) * s,
+            skipRadius = (skipSize * 0.5f) * s,
+            transportGap = transportGap * s,
+            volPadX = volPadX * s,
+            volGap = volGap * s,
+            volTrackH = volTrackH * s,
+            muteBtnW = muteBtnW * s,
+            muteBtnH = muteBtnH * s,
+            volMaxBtnW = volMaxBtnW * s,
+            volMaxBtnH = volMaxBtnH * s,
+            playCenterX = playCenterX * s,
+            playCenterY = transportCenterY * s
+        )
+    }
+
+    fun computeLrc(
+        width: Int,
+        height: Int,
+        formatMode: VideoFormatMode,
+        lyricRowCount: Int = 1
+    ): LrcLayout {
+        val s = cssScale(width, height).coerceAtLeast(0.01f)
+        val cssW = width / s
+        val cssH = height / s
+        val portrait = formatMode == VideoFormatMode.PORTRAIT_916
+
+        val artOuterRad = (cssW * 0.024f).coerceIn(18f, 28f)
+        val artPad = (cssW * 0.006f).coerceIn(5f, 8f)
+        val artInnerRad = (cssW * 0.019f).coerceIn(13f, 21f)
+        val metaRad = (cssW * 0.019f).coerceIn(15f, 22f)
+        val metaPadY = (cssW * 0.011f).coerceIn(9f, 14f)
+        val metaPadX = (cssW * 0.013f).coerceIn(11f, 16f)
+        val metaGap = 10f
+        val eqPillH = 22f
+        val eqPillPadX = 8f
+        val eqBarW = (cssW * 0.0022f).coerceIn(2.1f, 2.8f)
+        val eqBarGap = (cssW * 0.0026f).coerceIn(2.2f, 3.5f)
+        val eqPillW = eqPillPadX * 2f + eqBarW * 5f + eqBarGap * 4f
+
+        if (portrait) {
+            val stageW = min(cssW, cssH * 9f / 16f)
+            val stageH = min(cssH, cssW * 16f / 9f)
+            val stagePadX = stageW * 0.07f
+            val stagePadY = 36f
+            val stageGap = (cssH * 0.06f).coerceIn(28f, 48f)
+            val innerW = stageW - stagePadX * 2f
+            val tplW = min(innerW * 0.76f, 290f)
+            val tplGap = 12f
+            val titleSize = 16f
+            val titleLineH = titleSize * 1.22f
+            val artistSize = 12.5f
+            val artistLineH = artistSize * 1.22f
+            val artistMarginTop = 2f
+            val metaH = metaPadY * 2f + max(titleLineH + artistMarginTop + artistLineH, eqPillH)
+            val fontPx = (cssW * 0.061f).coerceIn(23f, 34f)
+            val lineHeight = fontPx * 1.25f
+            val minLyricH = (cssH * 0.16f).coerceIn(84f, 140f)
+            val lyricZoneH = max(minLyricH, max(1, lyricRowCount) * lineHeight + 0.28f * fontPx)
+            val tplH = tplW + tplGap + metaH
+            val totalH = lyricZoneH + stageGap + tplH
+            val topY = (cssH - stageH) * 0.5f + stagePadY + ((stageH - stagePadY * 2f) - totalH) * 0.5f
+            val artLeft = (cssW - tplW) * 0.5f
+            val artTop = topY + lyricZoneH + stageGap
+            val metaTop = artTop + tplW + tplGap
+            val portalW = stageW * 0.80f
+            val portalH = stageH * 0.58f
+
+            return LrcLayout(
+                cssScale = s,
+                portrait = true,
+                artRect = RectF(artLeft * s, artTop * s, (artLeft + tplW) * s, (artTop + tplW) * s),
+                artRad = artOuterRad * s,
+                innerArtRect = RectF(
+                    (artLeft + artPad) * s, (artTop + artPad) * s,
+                    (artLeft + tplW - artPad) * s, (artTop + tplW - artPad) * s
+                ),
+                innerArtRad = artInnerRad * s,
+                metaRect = RectF(artLeft * s, metaTop * s, (artLeft + tplW) * s, (metaTop + metaH) * s),
+                metaRad = metaRad * s,
+                metaPadX = metaPadX * s,
+                metaPadY = metaPadY * s,
+                metaGap = metaGap * s,
+                titleSize = titleSize * s,
+                titleLineH = titleLineH * s,
+                artistMarginTop = artistMarginTop * s,
+                artistSize = artistSize * s,
+                artistLineH = artistLineH * s,
+                eqPillW = eqPillW * s,
+                eqPillH = eqPillH * s,
+                eqPillPadX = eqPillPadX * s,
+                eqBarW = eqBarW * s,
+                eqBarGap = eqBarGap * s,
+                lyricZoneLeft = ((cssW - innerW) * 0.5f) * s,
+                lyricZoneWidth = innerW * s,
+                lyricCenterX = width * 0.5f,
+                lyricCenterY = (topY + lyricZoneH * 0.5f) * s,
+                lyricFontPx = fontPx * s,
+                lyricLineHeight = lineHeight * s,
+                portalRect = RectF(
+                    (cssW * 0.5f - portalW * 0.5f) * s,
+                    (cssH * 0.5f - portalH * 0.5f) * s,
+                    (cssW * 0.5f + portalW * 0.5f) * s,
+                    (cssH * 0.5f + portalH * 0.5f) * s
+                ),
+                portalRad = 28f * s,
+                stageCenterX = width * 0.5f,
+                stageCenterY = height * 0.5f
+            )
+        }
+
+        // Landscape 16:9
+        val stageW = min(cssW, cssH * 16f / 9f)
+        val stageH = min(cssH, cssW * 9f / 16f)
+        val stageLeft = (cssW - stageW) * 0.5f
+        val stagePadX = stageW * 0.055f
+        val stageGap = (cssW * 0.05f).coerceIn(22f, 76f)
+        val innerW = stageW - stagePadX * 2f
+        val tplW = (cssW * 0.235f).coerceIn(124f, 310f)
+        val tplGap = (cssW * 0.011f).coerceIn(8f, 13f)
+        val titleSize = (cssW * 0.013f).coerceIn(11f, 16.5f)
+        val titleLineH = titleSize * 1.22f
+        val artistSize = (cssW * 0.010f).coerceIn(9f, 12.5f)
+        val artistLineH = artistSize * 1.22f
+        val artistMarginTop = 2f
+        val metaH = metaPadY * 2f + max(titleLineH + artistMarginTop + artistLineH, eqPillH)
+        val tplH = tplW + tplGap + metaH
+        val artLeft = stageLeft + stageW - stagePadX - tplW
+        val artTop = (cssH - tplH) * 0.5f
+        val metaTop = artTop + tplW + tplGap
+        val fontPx = (cssW * 0.041f).coerceIn(18f, 58f)
+        val lineHeight = fontPx * 1.25f
+        val lyricZoneLeft = stageLeft + stagePadX
+        val lyricZoneWidth = max(40f, innerW - tplW - stageGap)
+        val portalW = stageW * 0.80f
+        val portalH = stageH * 0.64f
+
+        return LrcLayout(
+            cssScale = s,
+            portrait = false,
+            artRect = RectF(artLeft * s, artTop * s, (artLeft + tplW) * s, (artTop + tplW) * s),
+            artRad = artOuterRad * s,
+            innerArtRect = RectF(
+                (artLeft + artPad) * s, (artTop + artPad) * s,
+                (artLeft + tplW - artPad) * s, (artTop + tplW - artPad) * s
+            ),
+            innerArtRad = artInnerRad * s,
+            metaRect = RectF(artLeft * s, metaTop * s, (artLeft + tplW) * s, (metaTop + metaH) * s),
+            metaRad = metaRad * s,
+            metaPadX = metaPadX * s,
+            metaPadY = metaPadY * s,
+            metaGap = metaGap * s,
+            titleSize = titleSize * s,
+            titleLineH = titleLineH * s,
+            artistMarginTop = artistMarginTop * s,
+            artistSize = artistSize * s,
+            artistLineH = artistLineH * s,
+            eqPillW = eqPillW * s,
+            eqPillH = eqPillH * s,
+            eqPillPadX = eqPillPadX * s,
+            eqBarW = eqBarW * s,
+            eqBarGap = eqBarGap * s,
+            lyricZoneLeft = lyricZoneLeft * s,
+            lyricZoneWidth = lyricZoneWidth * s,
+            lyricCenterX = (lyricZoneLeft + lyricZoneWidth * 0.5f) * s,
+            lyricCenterY = height * 0.5f,
+            lyricFontPx = fontPx * s,
+            lyricLineHeight = lineHeight * s,
+            portalRect = RectF(
+                (cssW * 0.5f - portalW * 0.5f) * s,
+                (cssH * 0.5f - portalH * 0.5f) * s,
+                (cssW * 0.5f + portalW * 0.5f) * s,
+                (cssH * 0.5f + portalH * 0.5f) * s
+            ),
+            portalRad = 28f * s,
+            stageCenterX = width * 0.5f,
+            stageCenterY = height * 0.5f
+        )
+    }
+}
 
 /**
  * Software overlay renderer shared by preview and offline export.
- * Coordinates are derived from the same 9:16 / 16:9 CSS reference proportions.
+ * All geometry comes from PlayerLayout; FX layers are rendered onto an isolated
+ * transparent bitmap and composited over the live player exactly like HTML #fxCanvas.
  */
 class OverlayRenderer(context: Context) {
-    private val fonts = InterFonts.load(context)
+    val fonts: InterTypefaceSet = InterFonts.load(context)
     private val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private val white = Color.rgb(247, 251, 255)
-    private val muted = Color.argb(190, 232, 240, 248)
-    private val clearPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR) }
+    private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG)
     private val marqueeMask = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
     }
-    private val textTypeface = fonts.regular
-    private val mediumTypeface = fonts.medium
-    private val semiTypeface = fonts.semiBold
+    private val fxBitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val fxRenderer = FxOverlayRenderer(fonts)
+    private var fxBitmap: Bitmap? = null
 
     fun renderFrame(
         width: Int,
@@ -47,512 +532,805 @@ class OverlayRenderer(context: Context) {
         timeline: ExactTimeline,
         cover: Bitmap,
         lyrics: List<LyricLine>,
-        eq: EqFrame
+        eq: EqFrame,
+        lyricRowCount: Int = 1,
+        showLiveIdle: Boolean = false
     ): Bitmap {
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
-        val scale = if (config.formatMode == VideoFormatMode.PORTRAIT_916) width / 400f else height / 400f
-        val palette = if (config.themeMode == ThemeMode.ARCTIC) AccentPalette.ARCTIC else MediaParsers.extractAccent(cover) ?: AccentPalette.ARCTIC
+        val palette = if (config.themeMode == ThemeMode.ARCTIC) {
+            AccentPalette.ARCTIC
+        } else {
+            MediaParsers.extractAccent(cover) ?: AccentPalette.ARCTIC
+        }
         val accent = Color.rgb(palette.ar[0], palette.ar[1], palette.ar[2])
         val accentBright = Color.rgb(palette.br[0], palette.br[1], palette.br[2])
+        val accentCream = Color.rgb(palette.cr[0], palette.cr[1], palette.cr[2])
         val lrc = lyrics.isNotEmpty()
+        val isPlaying = if (showLiveIdle) false else !timeline.isSilentTail(timeSec)
 
-        if (config.fxIntroEnabled && timeSec < ExactTimeline.INTRO_DUR + ExactTimeline.INTRO_DISSOLVE_DUR) {
-            drawIntro(canvas, width, height, timeSec, scale, accent, accentBright, config, cover, timeline, lyrics, eq, lrc)
-        } else if (config.fxOutroEnabled && timeline.isOutroFrame(timeSec)) {
-            drawOutro(canvas, width, height, timeline.outroLocalTime(timeSec), scale, accent, accentBright, config, cover, lyrics, eq, lrc)
+        val transform = if (showLiveIdle) {
+            StageTransform()
         } else {
-            val fallbackProgress = if (!config.fxIntroEnabled && timeSec < ExactTimeline.FALLBACK_INTRO_DUR) {
-                smooth5(timeSec / ExactTimeline.FALLBACK_INTRO_DUR).toFloat()
-            } else 1f
-            val fallbackAlpha = fallbackProgress
-            val scaleIn = 0.94f + 0.06f * fallbackProgress
-            val fallbackOffset = if (!config.fxIntroEnabled) {
-                (if (config.formatMode == VideoFormatMode.PORTRAIT_916) 12f else 10f) *
-                    scale * (1f - fallbackProgress)
-            } else 0f
-            canvas.save()
-            canvas.translate(0f, fallbackOffset)
-            canvas.scale(scaleIn, scaleIn, width / 2f, height / 2f)
-            canvas.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(), (fallbackAlpha * 255).toInt())
-            drawPlayer(canvas, width, height, scale, config, cover, lyrics, timeSec, timeline, eq, lrc, accent, accentBright)
-            canvas.restore()
-            canvas.restore()
+            fxRenderer.stageTransformAt(timeSec, config, timeline.sequenceDurationSec)
+        }
+
+        val classicLayout = if (!lrc) PlayerLayout.computeClassic(width, height, config.formatMode) else null
+        val lrcLayout = if (lrc) PlayerLayout.computeLrc(width, height, config.formatMode, lyricRowCount) else null
+        val pivotX = classicLayout?.stageCenterX ?: lrcLayout!!.stageCenterX
+        val pivotY = classicLayout?.stageCenterY ?: lrcLayout!!.stageCenterY
+        val cssScale = classicLayout?.cssScale ?: lrcLayout!!.cssScale
+
+        if (transform.alpha > 0.001f) {
+            val savedLayer = if (transform.alpha < 0.999f) {
+                canvas.saveLayerAlpha(
+                    0f, 0f, width.toFloat(), height.toFloat(),
+                    (transform.alpha.coerceIn(0f, 1f) * 255f).toInt()
+                )
+            } else {
+                canvas.save()
+            }
+            canvas.translate(pivotX, pivotY + transform.offsetYCss * cssScale)
+            canvas.scale(transform.scale, transform.scale)
+            canvas.translate(-pivotX, -pivotY)
+            if (lrc) {
+                drawLrc(canvas, lrcLayout!!, config, timeSec, eq, isPlaying, accent, accentBright)
+            } else {
+                drawClassic(canvas, classicLayout!!, config, timeSec, timeline, eq, isPlaying, accent, accentBright, accentCream)
+            }
+            canvas.restoreToCount(savedLayer)
+        }
+
+        if (!showLiveIdle) {
+            if (config.fxIntroEnabled && timeSec < ExactTimeline.INTRO_DUR + ExactTimeline.INTRO_DISSOLVE_DUR) {
+                val fx = obtainFxBitmap(width, height)
+                fx.eraseColor(Color.TRANSPARENT)
+                val portalRect = classicLayout?.cardRect ?: lrcLayout!!.portalRect
+                val portalRad = classicLayout?.cardRad ?: lrcLayout!!.portalRad
+                fxRenderer.drawIntro(
+                    Canvas(fx), width, height, timeSec, config,
+                    accent, accentBright, accentCream, portalRect, portalRad
+                )
+                val dissolve = timeline.introOpacity(timeSec)
+                fxBitmapPaint.alpha = (dissolve.coerceIn(0f, 1f) * 255f).toInt()
+                canvas.drawBitmap(fx, 0f, 0f, fxBitmapPaint)
+                fxBitmapPaint.alpha = 255
+            } else if (config.fxOutroEnabled && timeline.isOutroFrame(timeSec)) {
+                val fx = obtainFxBitmap(width, height)
+                fx.eraseColor(Color.TRANSPARENT)
+                fxRenderer.drawOutro(
+                    Canvas(fx), width, height, timeline.outroLocalTime(timeSec), config,
+                    accent, accentBright, accentCream
+                )
+                fxBitmapPaint.alpha = 255
+                canvas.drawBitmap(fx, 0f, 0f, fxBitmapPaint)
+            }
         }
         return bitmap
     }
 
+    fun stageTransformAt(timeSec: Double, config: ExportConfig, timeline: ExactTimeline): StageTransform =
+        fxRenderer.stageTransformAt(timeSec, config, timeline.sequenceDurationSec)
+
     fun stageScaleAt(timeSec: Double, config: ExportConfig, timeline: ExactTimeline): Float =
         fxRenderer.stageScaleAt(timeSec, config, timeline.sequenceDurationSec)
 
-    private fun drawPlayer(
-        c: Canvas, w: Int, h: Int, s: Float, cfg: ExportConfig, cover: Bitmap,
-        lyrics: List<LyricLine>, t: Double, timeline: ExactTimeline, eq: EqFrame,
-        lrc: Boolean, accent: Int, accentBright: Int
-    ) {
-        if (lrc) drawLrc(c, w, h, s, cfg, cover, lyrics, t, timeline, eq, accent, accentBright)
-        else drawClassic(c, w, h, s, cfg, cover, t, timeline, eq, accent, accentBright)
+    fun release() {
+        fxBitmap?.recycle()
+        fxBitmap = null
+    }
+
+    private fun obtainFxBitmap(width: Int, height: Int): Bitmap {
+        val current = fxBitmap
+        if (current != null && !current.isRecycled && current.width == width && current.height == height) {
+            return current
+        }
+        current?.recycle()
+        return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { fxBitmap = it }
     }
 
     private fun drawClassic(
-        c: Canvas, w: Int, h: Int, s: Float, cfg: ExportConfig, cover: Bitmap,
-        t: Double, timeline: ExactTimeline, eq: EqFrame, accent: Int, accentBright: Int
+        c: Canvas,
+        layout: PlayerLayout.ClassicLayout,
+        cfg: ExportConfig,
+        t: Double,
+        timeline: ExactTimeline,
+        eq: EqFrame,
+        playing: Boolean,
+        accent: Int,
+        accentBright: Int,
+        accentCream: Int
     ) {
-        val portrait = cfg.formatMode == VideoFormatMode.PORTRAIT_916
-        val cardW = if (portrait) min(w * .90f, 440f * s) else min(w * .91f, h * 2.08f * .82f)
-        val cardH = if (portrait) min(h * .94f, cardW * 1.87f) else cardW / 2.08f
-        val left = (w - cardW) * .5f
-        val top = (h - cardH) * .5f - if (portrait) cardH * .04f else 0f
-        val card = RectF(left, top, left + cardW, top + cardH)
-        val unit = cardW / 100f
+        val s = layout.cssScale
+        val infoWidth = layout.infoRight - layout.infoLeft
 
-        // Exact CSS art-panel geometry: 3cqw inset and 1 / 0.90 portrait aspect.
-        val artInset = cardW * if (portrait) .03f else .022f
-        val artRect = if (portrait) {
-            val artW = cardW - artInset * 2f
-            RectF(left + artInset, top + artInset, left + artInset + artW, top + artInset + artW / .90f)
-        } else {
-            val artW = cardW * .60f - artInset * 2f
-            val artH = cardH - artInset * 2f
-            RectF(left + artInset, top + artInset, left + artInset + artW, top + artInset + artH)
-        }
-
-        // CSS .info is a vertical stack. Portrait uses cqw padding; landscape
-        // centers the same stack in the 40% column.
-        val info = if (portrait) {
-            RectF(left + cardW * .068f, artRect.bottom, card.right - cardW * .068f, card.bottom)
-        } else {
-            RectF(artRect.right + cardW * .02f, top, card.right - cardW * .054f, top + cardH)
-        }
-        val titleSize = unit * if (portrait) 6.2f else 3.5f
-        val artistSize = unit * if (portrait) 3.5f else 1.54f
-        val titleLine = titleSize * 1.22f
-        val artistMargin = unit * if (portrait) .8f else .35f
-        val artistLine = artistSize * 1.2f
-        val headerMargin = unit * if (portrait) 5.8f else 4.1f
-        val timeFont = unit * if (portrait) 2.7f else 1.12f
-        val timeMargin = unit * if (portrait) 1.6f else .65f
-        val timelineMargin = unit * if (portrait) 4.6f else 1.9f
-        val transportMargin = unit * if (portrait) 6.6f else 3.1f
-        val primaryRadius = if (portrait) unit * 7.75f else unit * 3.2f
-        val volumeHeight = 16f * s
-        val topPad = if (portrait) unit * 6.2f else 0f
-
-        val contentHeight = topPad + titleLine + artistMargin + artistLine + headerMargin +
-            28f * s + timeMargin + timeFont * 1.15f + timelineMargin +
-            primaryRadius * 2f + transportMargin + volumeHeight +
-            if (portrait) unit * 6.8f else 0f
-        val contentTop = if (portrait) info.top + topPad else info.centerY() - contentHeight * .5f
-        val titleBaseline = contentTop + titleSize * .94f
+        // Title marquee (strictly bounded before EQ pill)
+        val eqLeft = layout.infoRight - layout.eqPillW
+        val titleMaxW = max(10f, eqLeft - layout.titleRowGap - layout.infoLeft)
+        val titleCenterY = layout.contentTop + layout.titleRowH * 0.5f
         drawMarqueeTitle(
-            c, cfg.title, info.left, titleBaseline, info.width(), titleSize,
-            t, if (portrait) .095 else .095
+            c = c,
+            title = cfg.title,
+            x = layout.infoLeft,
+            centerY = titleCenterY,
+            maxWidth = titleMaxW,
+            size = layout.titleSize,
+            cssScale = s,
+            timeSec = t,
+            isLrc = false,
+            letterSpacing = -0.035f,
+            withShadow = true
         )
-        p.color = muted
-        p.typeface = textTypeface
-        p.textSize = artistSize
-        val artistBaseline = contentTop + titleLine + artistMargin + artistSize * .93f
-        c.drawText(cfg.artist, info.left, artistBaseline, p)
 
-        val eqWidth = cardW * if (portrait) .105f else .050f
-        val eqHeight = unit * if (portrait) 5.6f else 2.3f
-        val titleCenterY = contentTop + titleSize * .48f
-        drawEq(c, info.right - eqWidth, titleCenterY - eqHeight * .5f, eqWidth, eqHeight, eq, accentBright)
+        // EQ pill centered vertically on title row
+        val eqTop = titleCenterY - layout.eqPillH * 0.5f
+        drawEqPill(
+            c, eqLeft, eqTop,
+            layout.eqPillW, layout.eqPillH, layout.eqPillPadX, layout.eqBarW, layout.eqBarGap,
+            s, eq, playing, accent, accentBright
+        )
 
-        val headerEnd = contentTop + titleLine + artistMargin + artistLine + headerMargin
-        val seekY = headerEnd + (28f * s - 6f * s) * .5f
-        drawSeek(c, info.left, seekY, info.width(), t, timeline, s, accentBright, unit, timeFont)
-        val transportCenterY = seekY + 28f * s + timeMargin + timeFont * 1.15f +
-            timelineMargin + primaryRadius
+        // Artist name (Inter Medium 500, -0.015em, ellipsized)
+        textPaint.reset()
+        textPaint.isAntiAlias = true
+        textPaint.isSubpixelText = true
+        textPaint.typeface = fonts.medium
+        textPaint.textSize = layout.artistSize
+        textPaint.letterSpacing = -0.015f
+        textPaint.color = Color.argb(209, 236, 242, 248) // rgba(236,242,248,.82)
+        val artistDisplay = TextUtils.ellipsize(cfg.artist, textPaint, infoWidth, TextUtils.TruncateAt.END).toString()
+        val artistFm = textPaint.fontMetrics
+        val artistBaseline = (layout.artistTop + layout.artistLineH * 0.5f) - (artistFm.ascent + artistFm.descent) * 0.5f
+        c.drawText(artistDisplay, layout.infoLeft, artistBaseline, textPaint)
+        textPaint.letterSpacing = 0f
+
+        // Recessed glass groove seekbar + tabular timestamps
+        val seekCenterY = layout.seekWrapTop + layout.seekWrapFlowH * 0.5f
+        drawSeek(
+            c = c,
+            x = layout.infoLeft,
+            centerY = seekCenterY,
+            width = infoWidth,
+            trackHeight = layout.seekTrackH,
+            wrapBottom = layout.seekWrapTop + layout.seekWrapFlowH,
+            current = t,
+            timeline = timeline,
+            s = s,
+            accent = accent,
+            accentBright = accentBright,
+            timeMarginTop = layout.timeMarginTop,
+            timeSize = layout.timeSize,
+            timeLineH = layout.timeLineH
+        )
+
+        // Symmetric 3-button transport row
         drawTransport(
-            c, info.centerX(), transportCenterY, s, accentBright, t,
-            !timeline.isSilentTail(t), portrait, if (cfg.fxIntroEnabled) 0.0 else 1.27,
-            unit
+            c = c,
+            cx = layout.playCenterX,
+            cy = layout.transportCenterY,
+            primaryRadius = layout.primaryRadius,
+            skipRadius = layout.skipRadius,
+            gap = layout.transportGap,
+            s = s,
+            accent = accent,
+            accentBright = accentBright,
+            bassEnergy = eq.bassEnergy,
+            time = t,
+            playing = playing,
+            rippleStartSec = if (cfg.fxIntroEnabled) Double.MAX_VALUE else ExactTimeline.FALLBACK_RIPPLE_START
         )
-        val volumeCenterY = transportCenterY + primaryRadius + transportMargin + volumeHeight * .5f
-        drawVolume(c, info.left, volumeCenterY, info.width(), cfg.volume, s, accentBright, volumeHeight)
+
+        // Volume pill controls (glass pill body itself is rendered by liquid_glass.frag)
+        drawVolume(
+            c = c,
+            rect = layout.volRect,
+            padX = layout.volPadX,
+            gap = layout.volGap,
+            trackHeight = layout.volTrackH,
+            muteW = layout.muteBtnW,
+            muteH = layout.muteBtnH,
+            maxW = layout.volMaxBtnW,
+            maxH = layout.volMaxBtnH,
+            volume = cfg.volume,
+            s = s,
+            accentBright = accentBright,
+            accentCream = accentCream
+        )
     }
 
     private fun drawLrc(
-        c: Canvas, w: Int, h: Int, s: Float, cfg: ExportConfig, cover: Bitmap,
-        lyrics: List<LyricLine>, t: Double, timeline: ExactTimeline, eq: EqFrame,
-        accent: Int, accentBright: Int
+        c: Canvas,
+        layout: PlayerLayout.LrcLayout,
+        cfg: ExportConfig,
+        t: Double,
+        eq: EqFrame,
+        playing: Boolean,
+        accent: Int,
+        accentBright: Int
     ) {
-        // T07/W18 lyric words are rendered as perspective GLES3 quads by LiquidGlassShader.
-        // The two smoked-glass islands and the album tile are also part of that shader.
-        val portrait = cfg.formatMode == VideoFormatMode.PORTRAIT_916
-        val tplWidth = if (portrait) min(w * .76f, 290f * s)
-        else min(310f, max(124f, (w / s) * .235f)) * s
-        val gap = if (portrait) 12f * s else max(8f, (w / s) * .011f * s)
-        val metaHeight = 64f * s
-        val tplHeight = tplWidth + gap + metaHeight
-        val artTop: Float
-        val x: Float
-        if (portrait) {
-            val cssH = h / s
-            val lyricH = (cssH * .16f).coerceIn(84f, 140f) * s
-            val stagePad = 36f * s
-            val stageContent = h - stagePad * 2f
-            val stageGap = (cssH * .06f).coerceIn(28f, 48f) * s
-            val estimated = lyricH + stageGap + tplHeight
-            artTop = stagePad + max(0f, (stageContent - estimated) * .5f) + lyricH + stageGap
-            x = (w - tplWidth) * .5f
-        } else {
-            artTop = (h - tplHeight) * .5f
-            x = w * .945f - tplWidth
-        }
-        val metaTop = artTop + tplWidth + gap
-        val metaLeft = x + 14f * s
-        val metaWidth = tplWidth - 28f * s
-        val titleY = metaTop + 29f * s
-        drawMarqueeTitle(c, cfg.title, metaLeft, titleY, metaWidth, if (portrait) 18f * s else 16f * s, t, .16)
-        p.color = muted
-        p.textSize = if (portrait) 11f * s else 11f * s
-        p.typeface = textTypeface
-        c.drawText(cfg.artist, metaLeft, metaTop + 49f * s, p)
-        drawEq(c, x + tplWidth - 61f * s, metaTop + 42f * s, 50f * s, 18f * s, eq, accentBright)
-    }
+        val s = layout.cssScale
+        val innerLeft = layout.metaRect.left + layout.metaPadX
+        val innerRight = layout.metaRect.right - layout.metaPadX
+        val eqLeft = innerRight - layout.eqPillW
+        val textMaxW = max(10f, eqLeft - layout.metaGap - innerLeft)
 
-    private fun drawGlassCard(c: Canvas, rect: RectF, radius: Float, accent: Int) {
-        p.shader = null; p.style = Paint.Style.FILL
-        p.color = Color.argb(45, 10, 16, 28)
-        p.setShadowLayer(42f, 0f, 22f, Color.argb(170, 0, 0, 0))
-        c.drawRoundRect(rect, radius, radius, p)
-        p.clearShadowLayer()
-        p.color = Color.argb(76, 18, 28, 44)
-        c.drawRoundRect(rect, radius, radius, p)
-        p.style = Paint.Style.STROKE; p.strokeWidth = max(1f, rect.width() * .0014f)
-        p.shader = LinearGradient(rect.left, rect.top, rect.right, rect.bottom,
-            intArrayOf(Color.argb(180, 245, 251, 255), Color.argb(36, Color.red(accent), Color.green(accent), Color.blue(accent)), Color.argb(64, 225, 245, 255)), null, Shader.TileMode.CLAMP)
-        c.drawRoundRect(rect, radius, radius, p)
-        p.shader = null; p.style = Paint.Style.FILL
-    }
+        val textBlockH = layout.titleLineH + layout.artistMarginTop + layout.artistLineH
+        val metaCenterY = layout.metaRect.centerY()
+        val titleTop = metaCenterY - textBlockH * 0.5f
+        val titleCenterY = titleTop + layout.titleLineH * 0.5f
 
-    private fun drawIsland(c: Canvas, rect: RectF, accent: Int) {
-        p.style = Paint.Style.FILL
-        p.color = Color.argb(88, 12, 20, 34)
-        p.setShadowLayer(18f, 0f, 8f, Color.argb(120, 0, 0, 0))
-        c.drawRoundRect(rect, rect.height() * .16f, rect.height() * .16f, p)
-        p.clearShadowLayer()
-        p.style = Paint.Style.STROKE; p.strokeWidth = 1.2f
-        p.color = Color.argb(100, 220, 243, 255)
-        c.drawRoundRect(rect, rect.height() * .16f, rect.height() * .16f, p)
-        p.style = Paint.Style.FILL
-    }
+        drawMarqueeTitle(
+            c = c,
+            title = cfg.title,
+            x = innerLeft,
+            centerY = titleCenterY,
+            maxWidth = textMaxW,
+            size = layout.titleSize,
+            cssScale = s,
+            timeSec = t,
+            isLrc = true,
+            letterSpacing = -0.025f,
+            withShadow = false
+        )
 
-    private fun drawCover(c: Canvas, cover: Bitmap, rect: RectF, accent: Int) {
-        val save = c.save()
-        val path = Path().apply { addRoundRect(rect, rect.width() * .055f, rect.width() * .055f, Path.Direction.CW) }
-        c.clipPath(path)
-        val ratio = max(rect.width() / cover.width, rect.height() / cover.height)
-        val bw = cover.width * ratio; val bh = cover.height * ratio
-        val src = RectF((bw - rect.width()) * .5f, (bh - rect.height()) * .5f, (bw + rect.width()) * .5f, (bh + rect.height()) * .5f)
-        c.drawBitmap(cover, Rect(src.left.toInt(), src.top.toInt(), src.right.toInt(), src.bottom.toInt()), rect, p)
-        c.restoreToCount(save)
-        p.style = Paint.Style.STROKE; p.strokeWidth = max(1f, rect.width() * .003f)
-        p.color = Color.argb(110, 235, 250, 255)
-        c.drawRoundRect(rect, rect.width() * .055f, rect.width() * .055f, p)
-        p.style = Paint.Style.FILL
+        textPaint.reset()
+        textPaint.isAntiAlias = true
+        textPaint.isSubpixelText = true
+        textPaint.typeface = fonts.regular
+        textPaint.textSize = layout.artistSize
+        textPaint.color = Color.argb(189, 232, 240, 248) // var(--muted) rgba(232,240,248,.74)
+        val artistDisplay = TextUtils.ellipsize(cfg.artist, textPaint, textMaxW, TextUtils.TruncateAt.END).toString()
+        val artistFm = textPaint.fontMetrics
+        val artistCenterY = titleTop + layout.titleLineH + layout.artistMarginTop + layout.artistLineH * 0.5f
+        val artistBaseline = artistCenterY - (artistFm.ascent + artistFm.descent) * 0.5f
+        c.drawText(artistDisplay, innerLeft, artistBaseline, textPaint)
+
+        drawEqPill(
+            c, eqLeft, metaCenterY - layout.eqPillH * 0.5f,
+            layout.eqPillW, layout.eqPillH, layout.eqPillPadX, layout.eqBarW, layout.eqBarGap,
+            s, eq, playing, accent, accentBright
+        )
     }
 
     private fun drawMarqueeTitle(
         c: Canvas,
         title: String,
         x: Float,
-        y: Float,
+        centerY: Float,
         maxWidth: Float,
         size: Float,
+        cssScale: Float,
         timeSec: Double,
-        speedFactor: Double
+        isLrc: Boolean,
+        letterSpacing: Float,
+        withShadow: Boolean
     ) {
-        val clean = title.ifBlank { "Midnight Echoes" }
-        p.color = white
-        p.typeface = semiTypeface
+        val clean = title.trim().ifEmpty { "Midnight Echoes" }
+        p.reset()
+        p.isAntiAlias = true
+        p.isSubpixelText = true
+        p.color = Color.WHITE
+        p.typeface = fonts.bold
         p.textSize = size
+        p.letterSpacing = letterSpacing
         p.textAlign = Paint.Align.LEFT
+        if (withShadow) {
+            p.setShadowLayer(18f * cssScale * 0.55f, 0f, 2f * cssScale, Color.argb(82, 0, 0, 0))
+        }
+        val fm = p.fontMetrics
+        val baseline = centerY - (fm.ascent + fm.descent) * 0.5f
         val textWidth = p.measureText(clean)
-        if (textWidth <= maxWidth + 2f) {
-            c.drawText(clean, x, y, p)
+        if (textWidth <= maxWidth + 2f * cssScale) {
+            c.drawText(clean, x, baseline, p)
+            p.clearShadowLayer()
+            p.letterSpacing = 0f
             return
         }
 
-        val scale = size / if (speedFactor < .12) 27f else 18f
-        val cssWidth = maxWidth / scale.coerceAtLeast(.1f)
-        val cssGap = (cssWidth * .032f).coerceIn(28f, 48f)
-        val gap = cssGap * scale
-        val distance = textWidth + gap
-        val speedCss = (cssWidth * speedFactor.toFloat()).coerceIn(
-            if (speedFactor < .12) 26f else 24f,
-            if (speedFactor < .12) 44f else 40f
-        )
-        val speed = speedCss * scale
-        val duration = distance / speed.coerceAtLeast(1f)
-        val cycle = 6.0 + duration
+        val cssMaxW = maxWidth / max(cssScale, 0.01f)
+        val gapCss = if (isLrc) (cssMaxW * 0.04f).coerceIn(24f, 42f) else (cssMaxW * 0.032f).coerceIn(28f, 48f)
+        val gap = gapCss * cssScale
+        val dist = textWidth + gap
+        val speedCss = if (isLrc) (cssMaxW * 0.16f).coerceIn(24f, 40f) else (cssMaxW * 0.095f).coerceIn(26f, 44f)
+        val speed = speedCss * cssScale
+        val dur = dist / max(speed, 1f)
+        val cycle = 6.0 + dur
         val phase = ((timeSec % cycle) + cycle) % cycle
         val offset = when {
             phase < 3.0 -> 0f
-            phase < 3.0 + duration -> ((phase - 3.0) * speed).toFloat().coerceIn(0f, distance)
-            else -> distance
+            phase < 3.0 + dur -> ((phase - 3.0) * speed).toFloat().coerceIn(0f, dist)
+            else -> dist
         }
-        val top = y - size * 1.22f
-        val bottom = y + size * .42f
-        val layer = c.saveLayer(x, top, x + maxWidth, bottom, null)
-        c.clipRect(x, top, x + maxWidth, bottom)
-        c.drawText(clean, x - offset, y, p)
-        c.drawText(clean, x + distance - offset, y, p)
+        val scrolling = phase >= 3.12 && phase < 3.0 + dur
+        val layerTop = baseline + fm.ascent - 6f * cssScale
+        val layerBottom = baseline + fm.descent + 6f * cssScale
+        val layer = c.saveLayer(x, layerTop, x + maxWidth, layerBottom, null)
+        c.clipRect(x, layerTop, x + maxWidth, layerBottom)
+        c.drawText(clean, x - offset, baseline, p)
+        c.drawText(clean, x + dist - offset, baseline, p)
+        p.clearShadowLayer()
+        p.letterSpacing = 0f
 
-        val scrolling = phase >= 3.0 && phase < 3.0 + duration
-        val leftOpaque = if (scrolling) .035f else 0f
-        val maskGradient = LinearGradient(
+        val leftStop = if (scrolling) (if (isLrc) 0.05f else 0.035f) else 0f
+        val rightStop = if (isLrc) 0.91f else 0.93f
+        marqueeMask.shader = LinearGradient(
             x, 0f, x + maxWidth, 0f,
             intArrayOf(Color.TRANSPARENT, Color.BLACK, Color.BLACK, Color.TRANSPARENT),
-            floatArrayOf(0f, leftOpaque, .93f, 1f),
+            floatArrayOf(0f, leftStop, rightStop, 1f),
             Shader.TileMode.CLAMP
         )
-        marqueeMask.shader = maskGradient
-        c.drawRect(x, top, x + maxWidth, bottom, marqueeMask)
+        c.drawRect(x, layerTop, x + maxWidth, layerBottom, marqueeMask)
         marqueeMask.shader = null
         c.restoreToCount(layer)
     }
 
-    private fun drawLrcLine(c: Canvas, text: String, x: Float, y: Float, size: Float, color: Int) {
-        if (text.isBlank()) return
-        p.color = color; p.textAlign = Paint.Align.CENTER; p.typeface = mediumTypeface; p.textSize = size
-        val maxW = c.width * .78f
-        val display = fitText(text, maxW, p)
-        c.drawText(display, x, y, p)
-        p.textAlign = Paint.Align.LEFT
-    }
+    private fun drawEqPill(
+        c: Canvas,
+        x: Float,
+        y: Float,
+        w: Float,
+        h: Float,
+        padX: Float,
+        barW: Float,
+        barGap: Float,
+        s: Float,
+        eq: EqFrame,
+        playing: Boolean,
+        accent: Int,
+        accentBright: Int
+    ) {
+        val rect = RectF(x, y, x + w, y + h)
+        val radius = h * 0.5f
 
-    private fun fitText(text: String, maxWidth: Float, paint: Paint): String {
-        if (paint.measureText(text) <= maxWidth) return text
-        var end = text.length
-        while (end > 1 && paint.measureText(text.substring(0, end) + "…") > maxWidth) end--
-        return text.substring(0, end) + "…"
-    }
+        p.reset()
+        p.isAntiAlias = true
+        p.style = Paint.Style.FILL
+        p.color = Color.argb(12, 255, 255, 255) // rgba(255,255,255,.045)
+        if (playing) {
+            p.setShadowLayer(8.5f * s, 0f, 0f, withAlpha(accent, 0.28))
+        }
+        c.drawRoundRect(rect, radius, radius, p)
+        p.clearShadowLayer()
 
-    private fun drawEq(c: Canvas, x: Float, y: Float, w: Float, h: Float, eq: EqFrame, accent: Int) {
-        val barW = w / 9f
+        // Hairline glass border
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = max(0.8f, s)
+        p.color = if (playing) withAlpha(accentBright, 0.46) else Color.argb(66, 255, 255, 255)
+        c.drawRoundRect(rect, radius, radius, p)
+
+        // Top specular inset line
+        val insetRect = RectF(rect.left + s, rect.top + s, rect.right - s, rect.bottom - s)
+        p.shader = LinearGradient(
+            0f, insetRect.top, 0f, insetRect.top + 3f * s,
+            intArrayOf(Color.argb(if (playing) 71 else 66, 255, 255, 255), Color.TRANSPARENT),
+            null,
+            Shader.TileMode.CLAMP
+        )
+        c.drawRoundRect(insetRect, radius, radius, p)
+        p.shader = null
+        p.style = Paint.Style.FILL
+
+        // 5 symmetrical vertically centered bars with vertical gradient
+        val innerH = h * 0.66f
+        val cy = y + h * 0.5f
+        val totalBarsW = barW * 5f + barGap * 4f
+        var bx = x + (w - totalBarsW) * 0.5f
+        val barTopRef = cy - innerH * 0.5f
+        val barBotRef = cy + innerH * 0.5f
         for (i in 0 until 5) {
-            val bh = max(h * .18f, h * eq.bars[i].coerceIn(.08f, 1f))
-            p.color = Color.argb(85, 180, 222, 245)
-            c.drawRoundRect(x + i * barW * 1.8f, y + h - bh, x + i * barW * 1.8f + barW, y + h, barW * .5f, barW * .5f, p)
-            p.color = accent
-            p.setShadowLayer(7f, 0f, 0f, accent)
-            c.drawRoundRect(x + i * barW * 1.8f, y + h - bh, x + i * barW * 1.8f + barW, y + h, barW * .5f, barW * .5f, p)
+            val level = eq.bars.getOrElse(i) { 0.24f }.coerceIn(0.08f, 1f)
+            val bh = max(2f * s, innerH * level)
+            val barRect = RectF(bx, cy - bh * 0.5f, bx + barW, cy + bh * 0.5f)
+            p.shader = LinearGradient(
+                0f, barTopRef, 0f, barBotRef,
+                intArrayOf(accentBright, accent),
+                null,
+                Shader.TileMode.CLAMP
+            )
+            p.setShadowLayer(4f * s, 0f, 0f, withAlpha(accent, 0.52))
+            c.drawRoundRect(barRect, barW * 0.5f, barW * 0.5f, p)
             p.clearShadowLayer()
+            p.shader = null
+            bx += barW + barGap
         }
     }
 
     private fun drawSeek(
         c: Canvas,
         x: Float,
-        y: Float,
+        centerY: Float,
         width: Float,
+        trackHeight: Float,
+        wrapBottom: Float,
         current: Double,
         timeline: ExactTimeline,
         s: Float,
         accent: Int,
-        unit: Float,
-        timeFont: Float
+        accentBright: Int,
+        timeMarginTop: Float,
+        timeSize: Float,
+        timeLineH: Float
     ) {
-        val barH = 5f * s
-        p.color = Color.argb(80, 220, 238, 255)
-        c.drawRoundRect(x, y, x + width, y + barH, barH, barH, p)
-        val progress = (current / max(.01, timeline.sequenceDurationSec)).toFloat().coerceIn(0f, 1f)
-        p.color = accent
-        c.drawRoundRect(x, y, x + width * progress, y + barH, barH, barH, p)
-        p.color = white
-        p.textSize = timeFont
-        p.typeface = textTypeface
-        val textY = y + barH + unit * 1.6f + timeFont * .88f
-        c.drawText(formatTime(timeline.safeClipStartSec + current), x, textY, p)
+        val top = centerY - trackHeight * 0.5f
+        val trackRect = RectF(x, top, x + width, top + trackHeight)
+        val radius = trackHeight * 0.5f
+
+        val ratio = if (timeline.trackDurationSec > 0.0) {
+            ((timeline.safeClipStartSec + current) / timeline.trackDurationSec).toFloat().coerceIn(0f, 1f)
+        } else {
+            (current / max(0.01, timeline.sequenceDurationSec)).toFloat().coerceIn(0f, 1f)
+        }
+
+        drawRecessedGroove(
+            c, trackRect, radius, ratio, s,
+            accent, accentBright, withAlpha(accent, 0.34), 5.5f * s
+        )
+
+        // Timestamps with tabular numerals
+        p.reset()
+        p.isAntiAlias = true
+        p.isSubpixelText = true
+        p.typeface = fonts.regular
+        p.fontFeatureSettings = "tnum"
+        p.textSize = timeSize
+        p.color = Color.argb(204, 232, 238, 246) // rgba(232,238,246,.80)
+        val fm = p.fontMetrics
+        val baseline = (wrapBottom + timeMarginTop + timeLineH * 0.5f) - (fm.ascent + fm.descent) * 0.5f
+
+        p.textAlign = Paint.Align.LEFT
+        c.drawText(formatTime(timeline.safeClipStartSec + current), x, baseline, p)
+
         val remaining = max(0.0, timeline.trackDurationSec - (timeline.safeClipStartSec + current))
         val remainingText = if (remaining <= 0.0) "-0:00" else "-" + formatTime(remaining)
-        val tw = p.measureText(remainingText)
-        c.drawText(remainingText, x + width - tw, textY, p)
+        p.textAlign = Paint.Align.RIGHT
+        c.drawText(remainingText, x + width, baseline, p)
+        p.textAlign = Paint.Align.LEFT
+        p.fontFeatureSettings = null
+    }
+
+    private fun drawRecessedGroove(
+        c: Canvas,
+        trackRect: RectF,
+        radius: Float,
+        ratio: Float,
+        s: Float,
+        startColor: Int,
+        endColor: Int,
+        glowColor: Int,
+        glowRadius: Float
+    ) {
+        // Subtle 1px bottom outer lip highlight: 0 1px 0 rgba(255,255,255,.06)
+        p.reset()
+        p.isAntiAlias = true
+        p.style = Paint.Style.FILL
+        p.color = Color.argb(15, 255, 255, 255)
+        c.drawRoundRect(
+            trackRect.left, trackRect.top + s,
+            trackRect.right, trackRect.bottom + s,
+            radius, radius, p
+        )
+
+        // Groove background rgba(0,0,0,.46)
+        p.color = Color.argb(117, 0, 0, 0)
+        c.drawRoundRect(trackRect, radius, radius, p)
+
+        // Clip inner shadow & fill inside groove
+        val clip = Path().apply { addRoundRect(trackRect, radius, radius, Path.Direction.CW) }
+        c.save()
+        c.clipPath(clip)
+
+        // Inset top shadow rgba(0,0,0,.68)
+        p.shader = LinearGradient(
+            0f, trackRect.top, 0f, trackRect.top + max(3f * s, trackRect.height() * 0.55f),
+            intArrayOf(Color.argb(173, 0, 0, 0), Color.TRANSPARENT),
+            null,
+            Shader.TileMode.CLAMP
+        )
+        c.drawRect(trackRect, p)
+        p.shader = null
+
+        val pad = 1.5f * s
+        val innerLeft = trackRect.left + pad
+        val innerTop = trackRect.top + pad
+        val innerRight = trackRect.right - pad
+        val innerBottom = trackRect.bottom - pad
+        val innerW = max(0f, innerRight - innerLeft)
+        val innerH = max(1f, innerBottom - innerTop)
+        val fillW = innerW * ratio.coerceIn(0f, 1f)
+        if (fillW > 0.5f) {
+            val fillRect = RectF(innerLeft, innerTop, innerLeft + fillW, innerBottom)
+            val fillRad = innerH * 0.5f
+            p.shader = LinearGradient(
+                fillRect.left, 0f, fillRect.right, 0f,
+                intArrayOf(startColor, endColor),
+                null,
+                Shader.TileMode.CLAMP
+            )
+            p.setShadowLayer(glowRadius, 0f, 0f, glowColor)
+            c.drawRoundRect(fillRect, fillRad, fillRad, p)
+            p.clearShadowLayer()
+            p.shader = null
+        }
+        c.restore()
+
+        // Groove border 1px solid rgba(255,255,255,.13)
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = max(0.8f, s)
+        p.color = Color.argb(33, 255, 255, 255)
+        c.drawRoundRect(trackRect, radius, radius, p)
+        p.style = Paint.Style.FILL
     }
 
     private fun drawTransport(
         c: Canvas,
         cx: Float,
         cy: Float,
+        primaryRadius: Float,
+        skipRadius: Float,
+        gap: Float,
         s: Float,
         accent: Int,
+        accentBright: Int,
+        bassEnergy: Float,
         time: Double,
         playing: Boolean,
-        portrait: Boolean,
-        rippleStartSec: Double,
-        unit: Float
+        rippleStartSec: Double
     ) {
-        val primaryRadius = if (portrait) unit * 7.75f else unit * 3.2f
-        val skipRadius = if (portrait) unit * 5.5f else unit * 2.25f
-        val centerOffset = if (portrait) unit * 21.85f else unit * 9.65f
+        val centerOffset = primaryRadius + gap + skipRadius
         val leftX = cx - centerOffset
         val rightX = cx + centerOffset
+        val beat = bassEnergy.coerceIn(0f, 1f)
 
         fun drawSkip(center: Float, next: Boolean) {
+            p.reset()
+            p.isAntiAlias = true
             p.style = Paint.Style.FILL
-            p.color = Color.argb(14, 255, 255, 255)
+            p.color = Color.argb(10, 255, 255, 255) // rgba(255,255,255,.04)
             c.drawCircle(center, cy, skipRadius, p)
+
             p.style = Paint.Style.STROKE
-            p.strokeWidth = max(1f, s)
-            p.color = Color.argb(if (playing) 104 else 66, Color.red(accent), Color.green(accent), Color.blue(accent))
+            p.strokeWidth = max(0.8f, s)
+            p.color = if (playing) withAlpha(accentBright, 0.38) else Color.argb(66, 255, 255, 255)
             c.drawCircle(center, cy, skipRadius, p)
+
+            // inset 0 1px 0 rgba(255,255,255,.26)
+            p.shader = LinearGradient(
+                0f, cy - skipRadius, 0f, cy - skipRadius * 0.35f,
+                intArrayOf(Color.argb(66, 255, 255, 255), Color.TRANSPARENT),
+                null, Shader.TileMode.CLAMP
+            )
+            c.drawCircle(center, cy, max(1f, skipRadius - s), p)
+            p.shader = null
             p.style = Paint.Style.FILL
-            p.color = white
-            val sign = if (next) 1f else -1f
-            val barX = center + sign * skipRadius * .46f
-            c.drawRoundRect(barX - 1.0f * s, cy - skipRadius * .36f, barX + 1.0f * s, cy + skipRadius * .36f, s, s, p)
-            val path = Path()
-            if (next) {
-                path.moveTo(center - skipRadius * .46f, cy - skipRadius * .43f)
-                path.lineTo(center + skipRadius * .24f, cy)
-                path.lineTo(center - skipRadius * .46f, cy + skipRadius * .43f)
+
+            // Exact HTML SVG skip icon (45% of button diameter, viewBox 24x24)
+            val iconSize = skipRadius * 2f * 0.45f
+            val u = iconSize / 24f
+            p.color = Color.argb(240, 246, 251, 255)
+            c.save()
+            c.translate(center - iconSize * 0.5f, cy - iconSize * 0.5f)
+            c.scale(u, u)
+            if (!next) {
+                c.drawRoundRect(5f, 5.5f, 7f, 18.5f, 1f, 1f, p)
+                val tri = Path().apply {
+                    moveTo(18.2f, 6.1f)
+                    quadTo(19.7f, 5.8f, 19.7f, 6.95f)
+                    lineTo(19.7f, 17.05f)
+                    quadTo(19.7f, 18.2f, 18.2f, 17.9f)
+                    lineTo(9.8f, 12.85f)
+                    quadTo(8.9f, 12.0f, 9.8f, 11.15f)
+                    close()
+                }
+                c.drawPath(tri, p)
             } else {
-                path.moveTo(center + skipRadius * .46f, cy - skipRadius * .43f)
-                path.lineTo(center - skipRadius * .24f, cy)
-                path.lineTo(center + skipRadius * .46f, cy + skipRadius * .43f)
+                c.drawRoundRect(17f, 5.5f, 19f, 18.5f, 1f, 1f, p)
+                val tri = Path().apply {
+                    moveTo(5.8f, 6.1f)
+                    quadTo(4.3f, 5.8f, 4.3f, 6.95f)
+                    lineTo(4.3f, 17.05f)
+                    quadTo(4.3f, 18.2f, 5.8f, 17.9f)
+                    lineTo(14.2f, 12.85f)
+                    quadTo(15.1f, 12.0f, 14.2f, 11.15f)
+                    close()
+                }
+                c.drawPath(tri, p)
             }
-            path.close()
-            c.drawPath(path, p)
+            c.restore()
         }
 
         drawSkip(leftX, false)
         drawSkip(rightX, true)
 
+        // Primary play/pause button
+        p.reset()
+        p.isAntiAlias = true
         p.style = Paint.Style.FILL
-        p.color = Color.argb(if (playing) 20 else 38, 255, 255, 255)
-        c.drawCircle(cx, cy, primaryRadius, p)
-        p.style = Paint.Style.STROKE
-        p.strokeWidth = max(1f, 1.1f * s)
-        p.color = Color.argb(if (playing) 178 else 118, Color.red(accent), Color.green(accent), Color.blue(accent))
-        c.drawCircle(cx, cy, primaryRadius, p)
-        p.style = Paint.Style.FILL
-
+        p.color = if (playing) withAlpha(accent, 0.07) else Color.argb(12, 255, 255, 255)
         if (playing) {
-            val rippleTime = max(0.0, time - rippleStartSec)
+            val glowRad = (20f + beat * 20f) * s * 0.55f
+            p.setShadowLayer(glowRad, 0f, 0f, withAlpha(accent, 0.22 + beat * 0.28))
+        }
+        c.drawCircle(cx, cy, primaryRadius, p)
+        p.clearShadowLayer()
+
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = max(0.8f, s)
+        p.color = if (playing) withAlpha(accentBright, 0.64) else Color.argb(74, 255, 255, 255)
+        c.drawCircle(cx, cy, primaryRadius, p)
+
+        // inset 0 1px 0 rgba(255,255,255,.30/.34)
+        p.shader = LinearGradient(
+            0f, cy - primaryRadius, 0f, cy - primaryRadius * 0.35f,
+            intArrayOf(Color.argb(if (playing) 87 else 77, 255, 255, 255), Color.TRANSPARENT),
+            null, Shader.TileMode.CLAMP
+        )
+        c.drawCircle(cx, cy, max(1f, primaryRadius - s), p)
+        p.shader = null
+
+        // Staggered 2.1s ease-out rippleOut rings
+        if (playing && time >= rippleStartSec) {
+            val rippleTime = time - rippleStartSec
             for (delay in doubleArrayOf(0.0, 1.05)) {
-                val phase = ((rippleTime - delay) % 2.1 + 2.1) % 2.1
-                val visible = if (phase < 1.85) (1.0 - phase / 1.85).coerceIn(0.0, 1.0) else 0.0
-                if (visible > .005) {
-                    val progress = (phase / 1.85).coerceIn(0.0, 1.0)
+                val local = ((rippleTime - delay) % 2.1 + 2.1) % 2.1
+                val progress = local / 2.1
+                val eased = ExactTimeline.cubicBezier(progress, 0.0, 0.0, 0.58, 1.0)
+                val alphaFactor = if (progress < 0.12) {
+                    (progress / 0.12) * 0.66
+                } else {
+                    (1.0 - (progress - 0.12) / 0.88) * 0.66
+                }
+                val finalAlpha = alphaFactor * 0.64
+                if (finalAlpha > 0.004) {
                     p.style = Paint.Style.STROKE
-                    p.strokeWidth = max(.8f, 1.15f * s * (1.0 - progress).toFloat())
-                    p.color = Color.argb((150 * visible).toInt(), Color.red(accent), Color.green(accent), Color.blue(accent))
-                    c.drawCircle(cx, cy, primaryRadius * (1.0f + .58f * progress.toFloat()), p)
+                    p.strokeWidth = max(0.8f, 1.2f * s)
+                    p.color = withAlpha(accentBright, finalAlpha)
+                    c.drawCircle(cx, cy, (primaryRadius + s) * (1f + 0.58f * eased.toFloat()), p)
                 }
             }
         }
 
+        // Exact HTML SVG play/pause glyph (42% of button diameter, viewBox 24x24)
+        val iconSize = primaryRadius * 2f * 0.42f
+        val u = iconSize / 24f
         p.style = Paint.Style.FILL
-        p.color = white
+        p.color = if (playing) Color.rgb(242, 251, 255) else Color.rgb(246, 251, 255)
+        c.save()
+        c.translate(cx - iconSize * 0.5f, cy - iconSize * 0.5f)
+        c.scale(u, u)
         if (playing) {
-            val barW = 4.8f * s
-            val barH = 15.8f * s
-            c.drawRoundRect(cx - 7.2f * s, cy - barH * .5f, cx - 7.2f * s + barW, cy + barH * .5f, 2f * s, 2f * s, p)
-            c.drawRoundRect(cx + 2.4f * s, cy - barH * .5f, cx + 2.4f * s + barW, cy + barH * .5f, 2f * s, 2f * s, p)
+            c.drawRoundRect(7.6f, 5.8f, 10.7f, 18.2f, 1.5f, 1.5f, p)
+            c.drawRoundRect(13.3f, 5.8f, 16.4f, 18.2f, 1.5f, 1.5f, p)
         } else {
-            val path = Path().apply {
-                moveTo(cx - 5.4f * s, cy - 9.4f * s)
-                lineTo(cx + 9.0f * s, cy)
-                lineTo(cx - 5.4f * s, cy + 9.4f * s)
+            val playPath = Path().apply {
+                moveTo(8.9f, 6.3f)
+                cubicTo(8.9f, 5.3f, 10.0f, 4.7f, 10.8f, 5.3f)
+                lineTo(19.4f, 11.0f)
+                cubicTo(20.1f, 11.5f, 20.1f, 12.5f, 19.4f, 13.0f)
+                lineTo(10.8f, 18.7f)
+                cubicTo(10.0f, 19.3f, 8.9f, 18.7f, 8.9f, 17.7f)
                 close()
             }
-            c.drawPath(path, p)
+            c.drawPath(playPath, p)
         }
+        c.restore()
     }
 
     private fun drawVolume(
         c: Canvas,
-        x: Float,
-        y: Float,
-        width: Float,
+        rect: RectF,
+        padX: Float,
+        gap: Float,
+        trackHeight: Float,
+        muteW: Float,
+        muteH: Float,
+        maxW: Float,
+        maxH: Float,
         volume: Float,
         s: Float,
-        accent: Int,
-        pillHeight: Float
+        accentBright: Int,
+        accentCream: Int
     ) {
-        val rect = RectF(x, y - pillHeight * .5f, x + width, y + pillHeight * .5f)
-        p.color = Color.argb(52, 210, 231, 255)
-        c.drawRoundRect(rect, rect.height() * .5f, rect.height() * .5f, p)
-        p.style = Paint.Style.STROKE
-        p.strokeWidth = max(.8f, s)
-        p.color = Color.argb(66, 235, 246, 255)
-        c.drawRoundRect(rect, rect.height() * .5f, rect.height() * .5f, p)
-        p.style = Paint.Style.FILL
+        val v = volume.coerceIn(0f, 1f)
+        val muted = v <= 0.0001f
+        val cy = rect.centerY()
+        val iconColor = Color.argb(230, 240, 245, 250) // rgba(240,245,250,.90)
+        val iconAlpha = if (muted) 0.42 else 1.0
 
-        val speaker = Path().apply {
-            moveTo(x + 5f * s, y - 2.7f * s)
-            lineTo(x + 8f * s, y - 2.7f * s)
-            lineTo(x + 11.2f * s, y - 5.1f * s)
-            lineTo(x + 11.2f * s, y + 5.1f * s)
-            lineTo(x + 8f * s, y + 2.7f * s)
-            lineTo(x + 5f * s, y + 2.7f * s)
+        // Left mute speaker SVG (viewBox 24x24)
+        val muteLeft = rect.left + padX
+        c.save()
+        c.translate(muteLeft, cy - muteH * 0.5f)
+        c.scale(muteW / 24f, muteH / 24f)
+        p.reset()
+        p.isAntiAlias = true
+        p.style = Paint.Style.FILL
+        p.color = withAlpha(iconColor, iconAlpha)
+        val muteSpeaker = Path().apply {
+            moveTo(15f, 5f)
+            lineTo(10.5f, 9f)
+            lineTo(7.5f, 9f)
+            lineTo(7.5f, 15f)
+            lineTo(10.5f, 15f)
+            lineTo(15f, 19f)
             close()
         }
-        p.color = muted
-        c.drawPath(speaker, p)
-        val barLeft = x + 17f * s
-        val barRight = rect.right - 24f * s
-        val barTop = y - 1.5f * s
-        val barBottom = y + 1.5f * s
-        val groove = RectF(barLeft, barTop, max(barLeft, barRight), barBottom)
-        p.color = Color.argb(90, 235, 245, 255)
-        c.drawRoundRect(groove, 2f * s, 2f * s, p)
-        p.color = accent
-        val amount = groove.width() * volume.coerceIn(0f, 1f)
-        c.drawRoundRect(RectF(groove.left, groove.top, groove.left + amount, groove.bottom), 2f * s, 2f * s, p)
-        p.style = Paint.Style.STROKE
-        p.strokeWidth = max(.8f, .95f * s)
-        p.color = muted
-        val waveX = rect.right - 13f * s
-        c.drawArc(waveX - 3.6f * s, y - 4.4f * s, waveX + 3.6f * s, y + 4.4f * s, -56f, 112f, false, p)
+        c.drawPath(muteSpeaker, p)
+        if (muted) {
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = 2.1f
+            p.strokeCap = Paint.Cap.ROUND
+            c.drawLine(5.5f, 5.5f, 18.5f, 18.5f, p)
+        }
+        c.restore()
+
+        // Right max-volume speaker + 3 waves SVG (viewBox 28x24)
+        val maxLeft = rect.right - padX - maxW
+        c.save()
+        c.translate(maxLeft, cy - maxH * 0.5f)
+        c.scale(maxW / 28f, maxH / 24f)
+        p.reset()
+        p.isAntiAlias = true
         p.style = Paint.Style.FILL
-    }
-
-    private fun drawIntro(
-        c: Canvas, w: Int, h: Int, t: Double, s: Float, accent: Int, accentBright: Int,
-        cfg: ExportConfig, cover: Bitmap, timeline: ExactTimeline, lyrics: List<LyricLine>, eq: EqFrame, lrc: Boolean
-    ) {
-        fxRenderer.drawIntro(c, w, h, t, cfg, accent, accentBright, lrc) { stage ->
-            drawPlayer(stage, w, h, s, cfg, cover, lyrics, t, timeline, eq, lrc, accent, accentBright)
+        p.color = withAlpha(iconColor, iconAlpha)
+        val rightSpeaker = Path().apply {
+            moveTo(3f, 10.5f)
+            lineTo(3f, 13.5f)
+            cubicTo(3f, 14.3284f, 3.67157f, 15f, 4.5f, 15f)
+            lineTo(7f, 15f)
+            lineTo(11.5f, 18.5f)
+            lineTo(11.5f, 5.5f)
+            lineTo(7f, 9f)
+            lineTo(4.5f, 9f)
+            cubicTo(3.67157f, 9f, 3f, 9.67157f, 3f, 10.5f)
+            close()
         }
-    }
+        c.drawPath(rightSpeaker, p)
 
-    private fun drawOutro(
-        c: Canvas, w: Int, h: Int, t: Double, s: Float, accent: Int, accentBright: Int,
-        cfg: ExportConfig, cover: Bitmap, lyrics: List<LyricLine>, eq: EqFrame, lrc: Boolean
-    ) {
-        val timeline = ExactTimelineForOutro(cfg, t)
-        fxRenderer.drawOutro(c, w, h, t, cfg, accent, accentBright) { stage ->
-            drawPlayer(stage, w, h, s, cfg, cover, lyrics, t, timeline, eq, lrc, accent, accentBright)
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = 2f
+        p.strokeCap = Paint.Cap.ROUND
+        p.strokeJoin = Paint.Join.ROUND
+
+        val w1 = Path().apply {
+            moveTo(14.5f, 9.5f)
+            cubicTo(15.1f, 10.2f, 15.5f, 11.1f, 15.5f, 12f)
+            cubicTo(15.5f, 12.9f, 15.1f, 13.8f, 14.5f, 14.5f)
         }
-    }
+        p.color = withAlpha(iconColor, iconAlpha * if (v > 0f) 1.0 else 0.26)
+        c.drawPath(w1, p)
 
-    private fun ExactTimelineForOutro(cfg: ExportConfig, t: Double): ExactTimeline =
-        ExactTimeline(cfg, max(0.0, cfg.clipStartSec + t + ExactTimeline.OUTRO_DUR))
+        val w2 = Path().apply {
+            moveTo(17.5f, 7.5f)
+            cubicTo(18.7f, 8.7f, 19.5f, 10.3f, 19.5f, 12f)
+            cubicTo(19.5f, 13.7f, 18.7f, 15.3f, 17.5f, 16.5f)
+        }
+        p.color = withAlpha(iconColor, iconAlpha * if (v >= 0.33f) 1.0 else 0.26)
+        c.drawPath(w2, p)
+
+        val w3 = Path().apply {
+            moveTo(20.5f, 5.5f)
+            cubicTo(22.3f, 7.1f, 23.5f, 9.4f, 23.5f, 12f)
+            cubicTo(23.5f, 14.6f, 22.3f, 16.9f, 20.5f, 18.5f)
+        }
+        p.color = withAlpha(iconColor, iconAlpha * if (v >= 0.66f) 1.0 else 0.26)
+        c.drawPath(w3, p)
+        c.restore()
+
+        // Recessed groove volume slider
+        val trackLeft = muteLeft + muteW + gap
+        val trackRight = max(trackLeft, maxLeft - gap)
+        val trackRect = RectF(trackLeft, cy - trackHeight * 0.5f, trackRight, cy + trackHeight * 0.5f)
+        drawRecessedGroove(
+            c, trackRect, trackHeight * 0.5f, v, s,
+            accentBright, accentCream, withAlpha(accentBright, 0.28), 5f * s
+        )
+    }
 
     private fun formatTime(sec: Double): String {
         val whole = sec.coerceAtLeast(0.0).toInt()
         return "%d:%02d".format(whole / 60, whole % 60)
     }
 
-    private fun smooth5(t: Double): Double {
-        val x = t.coerceIn(0.0, 1.0)
-        return x * x * x * (x * (x * 6.0 - 15.0) + 10.0)
-    }
-
-    private fun smoothExp(t: Float): Float {
-        val x = t.coerceIn(0f, 1f)
-        if (x == 0f || x == 1f) return x
-        return if (x < .5f) Math.pow(2.0, (20 * x - 10).toDouble()).toFloat() * .5f
-        else (2.0 - Math.pow(2.0, (-20 * x + 10).toDouble()) * .5).toFloat()
-    }
-
-    private fun smoothSpring(t: Float): Float {
-        val x = t.coerceIn(0f, 1f)
-        if (x == 0f || x == 1f) return x
-        return (Math.pow(2.0, -9.2 * x) * sin((x * 9.2 - .75) * (2.0 * PI / 3.0)) * (1.0 - x * x) + 1.0).toFloat()
-    }
+    private fun withAlpha(color: Int, alpha: Double): Int =
+        Color.argb((alpha.coerceIn(0.0, 1.0) * 255.0).toInt(), Color.red(color), Color.green(color), Color.blue(color))
 }

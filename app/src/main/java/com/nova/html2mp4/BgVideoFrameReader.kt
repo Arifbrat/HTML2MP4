@@ -4,22 +4,23 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Matrix
+import android.graphics.SurfaceTexture
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
-import android.graphics.SurfaceTexture
 import android.net.Uri
 import android.opengl.GLES11Ext
 import android.opengl.GLES30
 import android.os.Handler
-import android.os.Looper
+import android.os.HandlerThread
 import android.os.SystemClock
 import android.view.Surface
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -29,8 +30,8 @@ import kotlin.math.roundToInt
  * MediaExtractor -> MediaCodec -> SurfaceTexture/OES -> 384px GLES3 FBO.
  *
  * A bounded MediaMetadataRetriever path remains as the compatibility fallback.
- * Call initializeGl() only after the export EGL context is current, and releaseGl()
- * before that context is destroyed.
+ * Call initializeGl() only after the export/preview EGL context is current, and
+ * releaseGl() before that context is destroyed.
  */
 class BgVideoFrameReader(
     context: Context,
@@ -46,13 +47,19 @@ class BgVideoFrameReader(
     private var decoder: MediaCodec? = null
     private var decoderSurface: Surface? = null
     private var surfaceTexture: SurfaceTexture? = null
+    private var frameThread: HandlerThread? = null
     private var externalTexture = 0
     private var fboTexture = 0
     private var framebuffer = 0
     private var program = 0
     private var vao = 0
+    private var uVideoLoc = -1
+    private var uTransformLoc = -1
+    private var uRotationLoc = -1
     private var fboWidth = 1
     private var fboHeight = 1
+    private var pixelBuffer: ByteBuffer? = null
+    private var argbBuffer: IntArray? = null
     private val transform = FloatArray(16)
     private val frameLock = Object()
     @Volatile private var frameAvailable = false
@@ -109,14 +116,20 @@ class BgVideoFrameReader(
             GLES30.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
             GLES30.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
 
-            val videoWidth = extractorFormat.getIntegerOrNull(MediaFormat.KEY_WIDTH) ?: 384
-            val videoHeight = extractorFormat.getIntegerOrNull(MediaFormat.KEY_HEIGHT) ?: 384
+            val videoWidth = extractorFormat.getIntegerOrNull(MediaFormat.KEY_WIDTH) ?: maxEdge
+            val videoHeight = extractorFormat.getIntegerOrNull(MediaFormat.KEY_HEIGHT) ?: maxEdge
             val rotated = rotation == 90 || rotation == 270
             val sourceW = if (rotated) videoHeight else videoWidth
             val sourceH = if (rotated) videoWidth else videoHeight
             val ratio = min(1.0, maxEdge.toDouble() / max(sourceW, sourceH).coerceAtLeast(1))
             fboWidth = max(1, (sourceW * ratio).roundToInt())
             fboHeight = max(1, (sourceH * ratio).roundToInt())
+            pixelBuffer = ByteBuffer.allocateDirect(fboWidth * fboHeight * 4).order(ByteOrder.nativeOrder())
+            argbBuffer = IntArray(fboWidth * fboHeight)
+
+            val thread = HandlerThread("BgVideoFrameListener").apply { start() }
+            frameThread = thread
+            val listenerHandler = Handler(thread.looper)
 
             surfaceTexture = SurfaceTexture(externalTexture).apply {
                 setDefaultBufferSize(fboWidth, fboHeight)
@@ -125,7 +138,7 @@ class BgVideoFrameReader(
                         frameAvailable = true
                         frameLock.notifyAll()
                     }
-                }, Handler(Looper.getMainLooper()))
+                }, listenerHandler)
             }
             decoderSurface = Surface(surfaceTexture)
             codec.configure(extractorFormat, decoderSurface, null, 0)
@@ -138,20 +151,30 @@ class BgVideoFrameReader(
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_MIRRORED_REPEAT)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_MIRRORED_REPEAT)
-            GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA, fboWidth, fboHeight, 0, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, null)
+            GLES30.glTexImage2D(
+                GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA,
+                fboWidth, fboHeight, 0, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, null
+            )
 
             framebuffer = IntArray(1).also { GLES30.glGenFramebuffers(1, it, 0) }[0]
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, framebuffer)
-            GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_TEXTURE_2D, fboTexture, 0)
+            GLES30.glFramebufferTexture2D(
+                GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0,
+                GLES30.GL_TEXTURE_2D, fboTexture, 0
+            )
             check(GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER) == GLES30.GL_FRAMEBUFFER_COMPLETE) {
                 "Fon videosu üçün GLES FBO yaradıla bilmədi."
             }
             program = link(VERTEX_SHADER, FRAGMENT_SHADER)
+            uVideoLoc = GLES30.glGetUniformLocation(program, "uVideo")
+            uTransformLoc = GLES30.glGetUniformLocation(program, "uTransform")
+            uRotationLoc = GLES30.glGetUniformLocation(program, "uRotation")
+
             val vaoIds = IntArray(1)
             GLES30.glGenVertexArrays(1, vaoIds, 0)
             vao = vaoIds[0]
             GLES30.glUseProgram(program)
-            GLES30.glUniform1i(GLES30.glGetUniformLocation(program, "uVideo"), 0)
+            GLES30.glUniform1i(uVideoLoc, 0)
             glReady = true
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
         } catch (_: Throwable) {
@@ -165,7 +188,8 @@ class BgVideoFrameReader(
     fun frameAt(sequenceTimeSec: Double): Bitmap? {
         if (durationSec <= 0.0) return null
         val loopTime = ((sequenceTimeSec % durationSec) + durationSec) % durationSec
-        val slot = (kotlin.math.floor(loopTime * 30.0) / 30.0 * 1_000_000.0).toLong()
+        // Match HTML's 30 FPS background video upload cadence (33ms).
+        val slot = (floor(loopTime * 30.0) / 30.0 * 1_000_000.0).toLong()
         if (cachedSlot == slot) return cachedFrame ?: cachedFallbackFrame
 
         val glBitmap = if (glReady && !glFailed) {
@@ -194,39 +218,46 @@ class BgVideoFrameReader(
     }
 
     private fun decodeToFbo(targetUs: Long): Bitmap? {
-        val codec = decoder ?: return null
-        val source = extractor ?: return null
+        decoder ?: return null
+        extractor ?: return null
         if (targetUs < decodedUntilUs - 500_000L) resetDecoder()
         if (targetUs > decodedUntilUs) pumpTo(targetUs)
-        if (cachedFrame != null && cachedSlot == targetUs) return cachedFrame
+        if (decodedUntilUs < 0L) return null
 
         val texture = surfaceTexture ?: return null
+        val pixels = pixelBuffer ?: return null
+        val argb = argbBuffer ?: return null
         texture.getTransformMatrix(transform)
+
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, framebuffer)
         GLES30.glViewport(0, 0, fboWidth, fboHeight)
+        GLES30.glDisable(GLES30.GL_BLEND)
+        GLES30.glDisable(GLES30.GL_DEPTH_TEST)
+        GLES30.glDisable(GLES30.GL_CULL_FACE)
         GLES30.glUseProgram(program)
         GLES30.glBindVertexArray(vao)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, externalTexture)
-        GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(program, "uTransform"), 1, false, transform, 0)
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(program, "uRotation"), rotation.toFloat())
+        GLES30.glUniformMatrix4fv(uTransformLoc, 1, false, transform, 0)
+        GLES30.glUniform1f(uRotationLoc, rotation.toFloat())
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
+        GLES30.glBindVertexArray(0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, fboTexture)
         GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
         GLES30.glFinish()
         GLES30.glPixelStorei(GLES30.GL_PACK_ALIGNMENT, 1)
-        val pixels = ByteBuffer.allocateDirect(fboWidth * fboHeight * 4).order(ByteOrder.nativeOrder())
+
+        pixels.clear()
         GLES30.glReadPixels(0, 0, fboWidth, fboHeight, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, pixels)
-        val argb = IntArray(fboWidth * fboHeight)
         pixels.rewind()
         for (y in 0 until fboHeight) {
-            val targetY = fboHeight - 1 - y
+            val targetRow = (fboHeight - 1 - y) * fboWidth
             for (x in 0 until fboWidth) {
                 val r = pixels.get().toInt() and 0xff
                 val g = pixels.get().toInt() and 0xff
                 val b = pixels.get().toInt() and 0xff
                 val a = pixels.get().toInt() and 0xff
-                argb[targetY * fboWidth + x] = Color.argb(a, r, g, b)
+                argb[targetRow + x] = Color.argb(a, r, g, b)
             }
         }
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
@@ -325,6 +356,9 @@ class BgVideoFrameReader(
         inputEos = false
         outputEos = false
         decodedUntilUs = -1L
+        synchronized(frameLock) {
+            frameAvailable = false
+        }
         source.seekTo(0L, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
         codec.flush()
     }
@@ -359,8 +393,12 @@ class BgVideoFrameReader(
         decoderSurface = null
         runCatching { surfaceTexture?.release() }
         surfaceTexture = null
+        runCatching { frameThread?.quitSafely() }
+        frameThread = null
         runCatching { extractor?.release() }
         extractor = null
+        pixelBuffer = null
+        argbBuffer = null
     }
 
     fun releaseGl() {
@@ -376,6 +414,9 @@ class BgVideoFrameReader(
         framebuffer = 0
         fboTexture = 0
         externalTexture = 0
+        uVideoLoc = -1
+        uTransformLoc = -1
+        uRotationLoc = -1
         glReady = false
     }
 
@@ -427,6 +468,7 @@ class BgVideoFrameReader(
                 gl_Position = vec4(p[gl_VertexID], 0.0, 1.0);
                 vUv = p[gl_VertexID] * 0.5 + 0.5;
             }"""
+
         private const val FRAGMENT_SHADER = """#version 300 es
             #extension GL_OES_EGL_image_external_essl3 : require
             precision highp float;
@@ -436,10 +478,15 @@ class BgVideoFrameReader(
             in vec2 vUv;
             out vec4 outColor;
             void main() {
-                vec2 uv = (uTransform * vec4(vUv, 0.0, 1.0)).xy;
-                if (uRotation > 45.0 && uRotation < 135.0) uv = vec2(uv.y, 1.0 - uv.x);
-                else if (uRotation >= 135.0 && uRotation < 225.0) uv = vec2(1.0 - uv.x, 1.0 - uv.y);
-                else if (uRotation >= 225.0 && uRotation < 315.0) uv = vec2(1.0 - uv.y, uv.x);
+                vec2 uv = vUv;
+                if (uRotation > 45.0 && uRotation < 135.0) {
+                    uv = vec2(1.0 - vUv.y, vUv.x);
+                } else if (uRotation >= 135.0 && uRotation < 225.0) {
+                    uv = vec2(1.0 - vUv.x, 1.0 - vUv.y);
+                } else if (uRotation >= 225.0 && uRotation < 315.0) {
+                    uv = vec2(vUv.y, 1.0 - vUv.x);
+                }
+                uv = (uTransform * vec4(uv, 0.0, 1.0)).xy;
                 outColor = texture(uVideo, uv);
             }"""
     }

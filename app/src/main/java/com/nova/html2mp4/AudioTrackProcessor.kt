@@ -7,13 +7,12 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.net.Uri
+import android.os.SystemClock
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.CancellationException
 import kotlin.math.PI
-import kotlin.math.abs
-import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.log10
@@ -22,6 +21,7 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 data class EqFrame(
     val bars: FloatArray,
@@ -37,7 +37,8 @@ data class AudioEncodeResult(
 /**
  * Decodes one selected audio stream, converts it to 48 kHz stereo PCM16, applies
  * clip slicing and the timeline gain envelope, and streams it into an AAC-LC
- * encoder. PCM is never accumulated as a song-sized in-memory array.
+ * encoder. PCM is streamed in bounded chunks and analysed using Web Audio
+ * AnalyserNode-equivalent Blackman window FFT scaling.
  */
 class AudioTrackProcessor(
     private val context: Context,
@@ -57,11 +58,12 @@ class AudioTrackProcessor(
         var nextOutputSampleFrame = 0L
         var decoderEos = false
         var encoderEos = false
-        var sourceRate = 48_000
-        var sourceChannels = 2
+        var sourceRate = ExactTimeline.AUDIO_SAMPLE_RATE
+        var sourceChannels = ExactTimeline.AUDIO_CHANNELS
         var pcmEncoding = AudioFormat.ENCODING_PCM_16BIT
         var selectedTrack = -1
         val analyser = FrameAnalyser()
+        val chunkPcm = ShortArray(PCM_CHUNK_FRAMES * ExactTimeline.AUDIO_CHANNELS)
 
         try {
             extractor.setDataSource(context, sourceUri, null)
@@ -69,8 +71,8 @@ class AudioTrackProcessor(
                 val format = extractor.getTrackFormat(i)
                 if (format.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true) {
                     selectedTrack = i
-                    sourceRate = format.intOr(MediaFormat.KEY_SAMPLE_RATE, 48_000)
-                    sourceChannels = format.intOr(MediaFormat.KEY_CHANNEL_COUNT, 2).coerceIn(1, 8)
+                    sourceRate = format.intOr(MediaFormat.KEY_SAMPLE_RATE, ExactTimeline.AUDIO_SAMPLE_RATE)
+                    sourceChannels = format.intOr(MediaFormat.KEY_CHANNEL_COUNT, ExactTimeline.AUDIO_CHANNELS).coerceIn(1, 8)
                     break
                 }
             }
@@ -109,7 +111,7 @@ class AudioTrackProcessor(
                     val index = codec.dequeueOutputBuffer(encoderInfo, if (endOfStream) 10_000 else 0)
                     when {
                         index == MediaCodec.INFO_TRY_AGAIN_LATER -> {
-                            if (!endOfStream || ++idlePasses > 5) return
+                            if (!endOfStream || ++idlePasses > 8) return
                         }
                         index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                             check(!muxerStarted) { "AAC encoder format changed more than once." }
@@ -119,7 +121,8 @@ class AudioTrackProcessor(
                         }
                         index >= 0 -> {
                             val encoded = codec.getOutputBuffer(index)
-                            if (encoded != null && encoderInfo.size > 0) {
+                            val isConfig = encoderInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
+                            if (encoded != null && encoderInfo.size > 0 && !isConfig) {
                                 check(muxerStarted && audioTrackIndex >= 0) { "AAC muxer track is not ready." }
                                 encoded.position(encoderInfo.offset)
                                 encoded.limit(encoderInfo.offset + encoderInfo.size)
@@ -183,79 +186,67 @@ class AudioTrackProcessor(
                 val framesInBuffer = info.size / bytesPerFrame
                 if (framesInBuffer <= 0) return
 
+                val bufferEndLimit = info.offset + info.size
                 val bufferStartUs = info.presentationTimeUs
                 val bufferEndUs = bufferStartUs.toDouble() + framesInBuffer.toDouble() * 1_000_000.0 / sourceRate
-                val clipStartUs = (timeline.safeClipStartSec * 1_000_000.0).toLong()
                 if (bufferEndUs <= clipStartUs.toDouble()) return
 
-                val endOutputFrame = ceil(
-                    (bufferEndUs - clipStartUs.toDouble()) *
-                        ExactTimeline.AUDIO_SAMPLE_RATE / 1_000_000.0
-                ).toLong()
-                val estimatedFrames = min(
-                    timeline.totalAudioSamples - nextOutputSampleFrame,
-                    endOutputFrame - nextOutputSampleFrame
-                ).coerceAtLeast(1L).toInt() + 2
-                val pcm = ShortArray(estimatedFrames * 2)
+                buffer.order(ByteOrder.LITTLE_ENDIAN)
                 var written = 0
 
                 fun readSample(frame: Int, channel: Int): Float {
                     val base = info.offset + frame * bytesPerFrame
-                    if (sourceChannels == 1) {
-                        val mono = if (pcmEncoding == AudioFormat.ENCODING_PCM_FLOAT) {
-                            buffer.order(ByteOrder.LITTLE_ENDIAN).getFloat(base).coerceIn(-1f, 1f)
-                        } else {
-                            buffer.order(ByteOrder.LITTLE_ENDIAN).getShort(base).toFloat() / 32768f
-                        }
-                        return mono
-                    }
-                    val srcChannel = if (channel == 0) 0 else 1
+                    val srcChannel = if (sourceChannels == 1) 0 else if (channel == 0) 0 else 1
                     val byteIndex = base + srcChannel * bytesPerSample
+                    if (byteIndex + bytesPerSample > bufferEndLimit) return 0f
                     return if (pcmEncoding == AudioFormat.ENCODING_PCM_FLOAT) {
-                        buffer.order(ByteOrder.LITTLE_ENDIAN).getFloat(byteIndex).coerceIn(-1f, 1f)
+                        buffer.getFloat(byteIndex).coerceIn(-1f, 1f)
                     } else {
-                        buffer.order(ByteOrder.LITTLE_ENDIAN).getShort(byteIndex).toFloat() / 32768f
+                        buffer.getShort(byteIndex).toFloat() / 32768f
                     }
                 }
 
-                // Use absolute output sample timestamps. This carries the fractional resampling
-                // phase across decoder buffers and avoids per-buffer rounding gaps/duplicates.
+                fun flushChunk() {
+                    if (written > 0) {
+                        queuePcm(chunkPcm, written)
+                        features.addAll(analyser.drainFrames())
+                        onProgress(samplesQueued, timeline.totalAudioSamples)
+                        written = 0
+                    }
+                }
+
+                // Use absolute output sample timestamps so fractional resampling phase
+                // carries cleanly across decoder buffers without rounding drift.
                 while (nextOutputSampleFrame < timeline.totalAudioSamples) {
                     val sequenceTimeUs = nextOutputSampleFrame.toDouble() * 1_000_000.0 / ExactTimeline.AUDIO_SAMPLE_RATE
                     val sourceTimeUs = clipStartUs.toDouble() + sequenceTimeUs
                     if (sourceTimeUs >= bufferEndUs) break
-                    if (sourceTimeUs < bufferStartUs.toDouble()) {
-                        // A timestamp gap in the source stream is represented as digital silence.
-                        pcm[written++] = 0
-                        pcm[written++] = 0
-                        analyser.accept(0f, active = true)
-                        nextOutputSampleFrame++
-                        continue
-                    }
-                    val sourcePosition = (sourceTimeUs - bufferStartUs.toDouble()) *
-                        sourceRate / 1_000_000.0
-                    val i0 = floor(sourcePosition).toInt().coerceIn(0, framesInBuffer - 1)
-                    val i1 = min(i0 + 1, framesInBuffer - 1)
-                    val fraction = (sourcePosition - i0).toFloat().coerceIn(0f, 1f)
-                    var mono = 0f
-                    val gain = timeline.audioGainAt(nextOutputSampleFrame.toDouble() / ExactTimeline.AUDIO_SAMPLE_RATE)
-                    for (channel in 0..1) {
-                        val raw = readSample(i0, channel) * (1f - fraction) +
-                            readSample(i1, channel) * fraction
-                        val value = (raw * gain).coerceIn(-1f, 1f)
-                        pcm[written++] = (value * 32767f).roundToInt().toShort()
-                        mono += value
-                    }
-                    val sequenceTime = nextOutputSampleFrame.toDouble() / ExactTimeline.AUDIO_SAMPLE_RATE
-                    analyser.accept(mono * 0.5f, active = !timeline.isSilentTail(sequenceTime))
-                    nextOutputSampleFrame++
-                }
 
-                if (written > 0) {
-                    queuePcm(pcm, written)
-                    features.addAll(analyser.drainFrames())
-                    onProgress(samplesQueued, timeline.totalAudioSamples)
+                    if (sourceTimeUs < bufferStartUs.toDouble()) {
+                        // Timestamp gaps in the source stream become digital silence.
+                        chunkPcm[written++] = 0
+                        chunkPcm[written++] = 0
+                        analyser.accept(0f, active = true)
+                    } else {
+                        val sourcePosition = (sourceTimeUs - bufferStartUs.toDouble()) * sourceRate / 1_000_000.0
+                        val i0 = floor(sourcePosition).toInt().coerceIn(0, framesInBuffer - 1)
+                        val i1 = min(i0 + 1, framesInBuffer - 1)
+                        val fraction = (sourcePosition - i0).toFloat().coerceIn(0f, 1f)
+                        val sequenceTime = nextOutputSampleFrame.toDouble() / ExactTimeline.AUDIO_SAMPLE_RATE
+                        val gain = timeline.audioGainAt(sequenceTime)
+                        var mono = 0f
+                        for (channel in 0..1) {
+                            val raw = readSample(i0, channel) * (1f - fraction) + readSample(i1, channel) * fraction
+                            val value = (raw * gain).coerceIn(-1f, 1f)
+                            chunkPcm[written++] = (value * 32767f).roundToInt().toShort()
+                            mono += value
+                        }
+                        analyser.accept(mono * 0.5f, active = !timeline.isSilentTail(sequenceTime))
+                    }
+                    nextOutputSampleFrame++
+                    if (written >= chunkPcm.size) flushChunk()
                 }
+                flushChunk()
             }
 
             val inputBufferTimeoutUs = 10_000L
@@ -304,24 +295,29 @@ class AudioTrackProcessor(
                 if (samplesQueued >= timeline.totalAudioSamples) decoderEos = true
             }
 
-            // The selected clip can outlast the source track. Keep the visual sequence
-            // duration stable and encode the remainder as digital silence.
+            // When the clip outlasts the audio file, keep timeline duration stable with digital silence.
             while (samplesQueued < timeline.totalAudioSamples) {
                 if (cancelled()) throw CancellationException("İxrac ləğv edildi.")
-                val countFrames = min(4096L, timeline.totalAudioSamples - samplesQueued).toInt()
-                val zeros = ShortArray(countFrames * 2)
+                val countFrames = min(PCM_CHUNK_FRAMES.toLong(), timeline.totalAudioSamples - samplesQueued).toInt()
+                val sampleCount = countFrames * ExactTimeline.AUDIO_CHANNELS
+                java.util.Arrays.fill(chunkPcm, 0, sampleCount, 0.toShort())
                 repeat(countFrames) { analyser.accept(0f, active = false) }
-                queuePcm(zeros, zeros.size)
+                queuePcm(chunkPcm, sampleCount)
                 features.addAll(analyser.drainFrames())
                 onProgress(samplesQueued, timeline.totalAudioSamples)
             }
 
             while (features.size < timeline.totalFrames) features += analyser.finishFrame()
+
             val eosIndex = encoder!!.dequeueInputBuffer(10_000)
             if (eosIndex < 0) throw IllegalStateException("AAC encoder EOS buffer alınmadı.")
             val eosPts = samplesQueued * 1_000_000L / ExactTimeline.AUDIO_SAMPLE_RATE
             encoder.queueInputBuffer(eosIndex, 0, 0, eosPts, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-            while (!encoderEos) drainEncoder(true)
+            val eosDeadline = SystemClock.elapsedRealtime() + 30_000L
+            while (!encoderEos && SystemClock.elapsedRealtime() < eosDeadline) {
+                drainEncoder(true)
+            }
+            check(encoderEos) { "AAC encoder EOS vermədi." }
             check(muxerStarted) { "AAC encoder audio track yaratmadı." }
             muxer.stop()
             muxerStarted = false
@@ -339,10 +335,14 @@ class AudioTrackProcessor(
 
     private class FrameAnalyser {
         private val ring = FloatArray(256)
-        private val window = FloatArray(256) { i -> (0.5 - 0.5 * cos(2.0 * PI * i / 255.0)).toFloat() }
+        // Web Audio API AnalyserNode Blackman window (alpha = 0.16, N = 256).
+        private val window = FloatArray(256) { i ->
+            (0.42 - 0.5 * cos(2.0 * PI * i / 256.0) + 0.08 * cos(4.0 * PI * i / 256.0)).toFloat()
+        }
         private val real = FloatArray(256)
         private val imag = FloatArray(256)
-        private val smoothedSpectrum = FloatArray(129)
+        private val smoothedSpectrum = FloatArray(128)
+        private val restLevels = floatArrayOf(0.24f, 0.44f, 0.64f, 0.44f, 0.24f)
         private val levels = floatArrayOf(0.24f, 0.44f, 0.64f, 0.44f, 0.24f)
         private val average = floatArrayOf(0.25f, 0.28f, 0.35f, 0.30f, 0.18f)
         private val peaks = floatArrayOf(0.55f, 0.60f, 0.72f, 0.62f, 0.45f)
@@ -381,8 +381,7 @@ class AudioTrackProcessor(
             val dt = 1f / ExactTimeline.FPS
             if (!frameAudioActive) {
                 for (i in levels.indices) {
-                    levels[i] += (floatArrayOf(0.24f, 0.44f, 0.64f, 0.44f, 0.24f)[i] - levels[i]) *
-                        (dt * 7f).coerceIn(0f, 1f)
+                    levels[i] += (restLevels[i] - levels[i]) * (dt * 7f).coerceIn(0f, 1f)
                 }
                 bass += (0f - bass) * (dt * 6f).coerceIn(0f, 1f)
                 frameAudioActive = false
@@ -394,16 +393,17 @@ class AudioTrackProcessor(
                 imag[i] = 0f
             }
             fft(real, imag)
-            val frequency = IntArray(129)
-            var sumRaw = 0f
-            val raw = FloatArray(5)
+            val frequency = IntArray(128)
             for (i in frequency.indices) {
-                val magnitude = kotlin.math.sqrt(real[i] * real[i] + imag[i] * imag[i]) / 128f
-                // Web Audio AnalyserNode smoothingTimeConstant = 0.45.
+                // Web Audio AnalyserNode normalizes FFT magnitude by fftSize (256).
+                val magnitude = sqrt(real[i] * real[i] + imag[i] * imag[i]) / 256f
                 smoothedSpectrum[i] = magnitude * 0.55f + smoothedSpectrum[i] * 0.45f
                 val db = 20.0 * log10(max(smoothedSpectrum[i], 1e-8f).toDouble())
                 frequency[i] = (((db + 100.0) / 70.0) * 255.0).toInt().coerceIn(0, 255)
             }
+
+            var sumRaw = 0f
+            val raw = FloatArray(5)
             for (i in 0 until 5) {
                 var sum = 0f
                 for (bin in ranges[i][0]..ranges[i][1]) sum += frequency[bin] / 255f
@@ -432,7 +432,9 @@ class AudioTrackProcessor(
             val bassTarget = if (sumRaw > 0.008f) {
                 ((raw[2] - average[2] * 0.55f) /
                     max(peaks[2] - average[2] * 0.45f, 0.15f)).coerceIn(0f, 1f)
-            } else (0.4 + 0.4 * sin(elapsed * 4.5)).toFloat()
+            } else {
+                (0.4 + 0.4 * sin(elapsed * 4.5)).toFloat()
+            }
             bass += (bassTarget - bass) * (dt * 11f).coerceIn(0f, 1f)
             frameAudioActive = false
             return EqFrame(levels.copyOf(), bass)
@@ -443,7 +445,10 @@ class AudioTrackProcessor(
             var j = 0
             for (i in 1 until n) {
                 var bit = n shr 1
-                while (j and bit != 0) { j = j xor bit; bit = bit shr 1 }
+                while (j and bit != 0) {
+                    j = j xor bit
+                    bit = bit shr 1
+                }
                 j = j xor bit
                 if (i < j) {
                     val tr = re[i]; re[i] = re[j]; re[j] = tr
@@ -457,7 +462,8 @@ class AudioTrackProcessor(
                 val wLenI = sin(angle).toFloat()
                 var base = 0
                 while (base < n) {
-                    var wr = 1f; var wi = 0f
+                    var wr = 1f
+                    var wi = 0f
                     for (k in 0 until len / 2) {
                         val uR = re[base + k]
                         val uI = im[base + k]
@@ -484,4 +490,8 @@ class AudioTrackProcessor(
 
     private fun MediaFormat.intOr(key: String, fallback: Int): Int =
         if (containsKey(key)) runCatching { getInteger(key) }.getOrDefault(fallback) else fallback
+
+    companion object {
+        private const val PCM_CHUNK_FRAMES = 4096
+    }
 }

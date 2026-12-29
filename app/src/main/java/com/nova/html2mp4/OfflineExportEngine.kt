@@ -13,10 +13,10 @@ import android.media.MediaMetadataRetriever
 import android.media.MediaMuxer
 import android.net.Uri
 import android.opengl.EGL14
-import android.opengl.EGLExt
 import android.opengl.EGLConfig
-import android.opengl.EGLDisplay
 import android.opengl.EGLContext
+import android.opengl.EGLDisplay
+import android.opengl.EGLExt
 import android.opengl.EGLSurface
 import android.os.Build
 import android.os.Environment
@@ -54,7 +54,8 @@ data class ExportReport(
             append("\nKadr: ").append(frames).append(" / ").append(targetFrames)
             append("\nMüddət: ").append(String.format(Locale.US, "%.2f", durationSec)).append(" s")
             append("\nEncoder: ").append(encoderName)
-            append("\nProfil: ").append(encoderProfile).append(" · ").append(bitrate / 1_000_000.0).append(" Mbps")
+            append("\nProfil: ").append(encoderProfile).append(" · ")
+            append(String.format(Locale.US, "%.1f", bitrate / 1_000_000.0)).append(" Mbps")
             append("\nFayl: ").append(fileSizeBytes / 1024).append(" KB")
             append("\nİxrac: ").append(String.format(Locale.US, "%.1f", elapsedMs / 1000.0)).append(" san")
         }
@@ -67,7 +68,13 @@ class OfflineExportEngine(
     private val onProgress: (Int, Int, String) -> Unit
 ) {
     private data class EncoderChoice(val codec: MediaCodec, val profile: String, val bitrate: Int)
-    private data class VideoStats(val codecName: String, val profile: String, val bitrate: Int, val encodedFrames: Int, val ptsUs: LongArray)
+    private data class VideoStats(
+        val codecName: String,
+        val profile: String,
+        val bitrate: Int,
+        val encodedFrames: Int,
+        val ptsUs: LongArray
+    )
 
     private class EglOutput(inputSurface: Surface) : AutoCloseable {
         private val display: EGLDisplay = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
@@ -135,14 +142,16 @@ class OfflineExportEngine(
             } else null
             checkNotCancelled()
             val eq = audioResult?.frameFeatures ?: List(timeline.totalFrames) {
-                EqFrame(floatArrayOf(.24f, .44f, .64f, .44f, .24f), 0f)
+                EqFrame(floatArrayOf(0.24f, 0.44f, 0.64f, 0.44f, 0.24f), 0f)
             }
             onProgress(0, timeline.totalFrames, "H.264 encoder və OpenGL hazırlanır")
             val stats = encodeVideo(videoFile, config, timeline, cover, background, bgReader, lyrics, eq)
             check(stats.encodedFrames == timeline.totalFrames && stats.ptsUs.size == timeline.totalFrames) {
                 "Encoder " + stats.encodedFrames + " kadr yazdı, gözlənilən " + timeline.totalFrames + "."
             }
-            check(validateFrameTimestamps(stats.ptsUs, timeline)) { "Encoder-in MP4 PTS aralığı 60 FPS deyil; natamam fayl saxlanmadı." }
+            check(validateFrameTimestamps(stats.ptsUs, timeline)) {
+                "Encoder-in MP4 PTS aralığı 60 FPS deyil; natamam fayl saxlanmadı."
+            }
             val finalFile = if (audioResult != null) {
                 onProgress(timeline.totalFrames, timeline.totalFrames, "Audio və video MP4-də birləşdirilir")
                 muxStreams(videoFile, audioFile, joinedFile)
@@ -239,6 +248,7 @@ class OfflineExportEngine(
         var written = 0
         val pts = LongArray(timeline.totalFrames)
         val info = MediaCodec.BufferInfo()
+        val hasLrc = lyrics.isNotEmpty()
         try {
             muxer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             shader.initialize(context)
@@ -287,15 +297,53 @@ class OfflineExportEngine(
                 checkNotCancelled()
                 val time = timeline.frameTimeSec(frame)
                 val bg = bgReader?.frameAt(time) ?: background
-                val eq = eqFrames.getOrElse(frame) { eqFrames.lastOrNull() ?: EqFrame(FloatArray(5) { .24f }, 0f) }
+                val eq = eqFrames.getOrElse(frame) { eqFrames.lastOrNull() ?: EqFrame(FloatArray(5) { 0.24f }, 0f) }
+                val lyricRowCount = if (hasLrc) {
+                    LrcPerspectiveRenderer.estimateRowCount(
+                        config.outputWidth,
+                        config.outputHeight,
+                        time,
+                        timeline.safeClipStartSec,
+                        lyrics,
+                        config.formatMode,
+                        overlays.fonts.bold
+                    )
+                } else 1
+                val transform = overlays.stageTransformAt(time, config, timeline)
                 val overlay = overlays.renderFrame(
-                    config.outputWidth, config.outputHeight, time, config, timeline, cover, lyrics, eq
+                    width = config.outputWidth,
+                    height = config.outputHeight,
+                    timeSec = time,
+                    config = config,
+                    timeline = timeline,
+                    cover = cover,
+                    lyrics = lyrics,
+                    eq = eq,
+                    lyricRowCount = lyricRowCount,
+                    showLiveIdle = false
                 )
                 try {
                     shader.drawFrame(
-                        config.outputWidth, config.outputHeight, time, bg, cover, overlay, config, eq, !timeline.isSilentTail(time),
-                        lyrics.isNotEmpty(), lyrics, config.clipStartSec, timeline.lyricsAllowed(time),
-                        overlays.stageScaleAt(time, config, timeline)
+                        width = config.outputWidth,
+                        height = config.outputHeight,
+                        timeSec = time,
+                        background = bg,
+                        cover = cover,
+                        overlay = overlay,
+                        config = config,
+                        features = eq,
+                        playing = !timeline.isSilentTail(time),
+                        hasLrc = hasLrc,
+                        lrcLines = lyrics,
+                        clipStartSec = timeline.safeClipStartSec,
+                        lyricsVisible = timeline.lyricsAllowed(time),
+                        stageScale = transform.scale,
+                        stageOffsetYCss = transform.offsetYCss,
+                        cardAlpha = transform.alpha,
+                        cardBlur = transform.blurPx,
+                        playingSmooth = timeline.playingSmoothAt(time),
+                        lyricRowCount = lyricRowCount,
+                        instantLrc = false
                     )
                     egl.present(timeline.framePresentationTimeNs(frame))
                 } finally {
@@ -313,6 +361,7 @@ class OfflineExportEngine(
             muxerStarted = false
             return VideoStats(codec.name, choice.profile, choice.bitrate, written, pts.copyOf(min(written, pts.size)))
         } finally {
+            runCatching { overlays.release() }
             runCatching { shader.release() }
             runCatching { bgReader?.releaseGl() }
             egl.close()
@@ -339,10 +388,12 @@ class OfflineExportEngine(
             Triple("minimal", 0, -1)
         )
         for (info in infos) {
+            checkNotCancelled()
             val caps = runCatching { info.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC) }.getOrNull() ?: continue
             val videoCaps = caps.videoCapabilities ?: continue
             if (!runCatching { videoCaps.areSizeAndRateSupported(width, height, 60.0) }.getOrDefault(false)) continue
             for (mbit in bitrates) for (profile in profiles) {
+                checkNotCancelled()
                 val codec = runCatching { MediaCodec.createByCodecName(info.name) }.getOrNull() ?: continue
                 val bitrate = (mbit * 1_000_000).let { if (profile.first == "minimal") max(2_000_000, it / 2) else it }
                 try {

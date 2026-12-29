@@ -12,18 +12,29 @@ import android.graphics.RectF
 import android.graphics.Shader
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.floor
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
+import kotlin.math.round
 import kotlin.math.sin
 
 private const val FX_TAU = 6.283185307179586
-private fun fxFrac(value: Double): Double = value - kotlin.math.floor(value)
+private fun fxFrac(value: Double): Double = value - floor(value)
+
+data class StageTransform(
+    val scale: Float = 1f,
+    val offsetYCss: Float = 0f,
+    val alpha: Float = 1f,
+    val blurPx: Float = 0f
+)
 
 /**
  * Deterministic Android Canvas port of the supplied HTML I-04 and O-06 effects.
- * Particle locations are seeded once; every animated property is calculated from
- * the frame timestamp, so rendering the same timestamp always produces the same frame.
+ * Renders in logical CSS coordinates scaled by min(width, height) / 360f so every
+ * pixel dimension, font size, stroke, blur, and particle matches the HTML 1:1.
  */
 class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
@@ -35,52 +46,100 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
     private val clear = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
     }
+    private val screenXfer = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
 
-    private data class Particle(val x: Double, val y: Double, val phase: Double, val radius: Float, val speed: Double)
-    private data class Spark(val angle: Double, val speed: Float, val size: Float, val life: Double, val phase: Double)
+    private data class Particle(
+        val x: Double,
+        val y: Double,
+        val radius: Float,
+        val speed: Double,
+        val phase: Double,
+        val alt: Boolean
+    )
 
-    private val motes: List<Particle> = (0 until 24).map { index ->
+    private data class Spark(
+        val angle: Double,
+        val speed: Float,
+        val size: Float,
+        val life: Double,
+        val kind: Int
+    )
+
+    private data class StageBounds(
+        val x: Float,
+        val y: Float,
+        val w: Float,
+        val h: Float,
+        val cx: Float,
+        val cy: Float,
+        val isVert: Boolean
+    )
+
+    private val motes: List<Particle> = (0 until 24).map { i ->
         Particle(
-            fxFrac(sin(index * 19.31 + 1.7) * 43758.5),
-            fxFrac(sin(index * 73.13 + 3.1) * 24634.6),
-            index * 1.9,
-            (1.0 + fxFrac(sin(index * 41.7 + 5.9) * 19532.1) * 2.2).toFloat(),
-            .011 + fxFrac(sin(index * 12.3) * 9912.3) * .02
-        )
-    }
-    private val sparks: List<Spark> = (0 until 18).map { index ->
-        Spark(
-            index / 18.0 * FX_TAU + (fxFrac(sin(index * 11.7) * 43758.0) - .5) * .22,
-            (58.0 + fxFrac(sin(index * 37.9) * 24634.0) * 104.0).toFloat(),
-            (1.4 + fxFrac(sin(index * 23.1) * 19532.1) * 2.1).toFloat(),
-            .44 + fxFrac(sin(index * 17.3) * 12345.0) * .28,
-            index * .37
+            x = fxFrac(sin(i * 19.31 + 1.7) * 43758.5),
+            y = fxFrac(sin(i * 73.13 + 3.1) * 24634.6),
+            radius = (0.75 + fxFrac(sin(i * 41.7 + 5.9) * 19532.1) * 1.5).toFloat(),
+            speed = 0.011 + fxFrac(sin(i * 12.3) * 9912.3) * 0.02,
+            phase = i * 1.9,
+            alt = i % 3 == 0
         )
     }
 
-    fun stageScaleAt(timeSec: Double, config: ExportConfig, sequenceDurationSec: Double): Float {
+    private val sparks: List<Spark> = (0 until 18).map { i ->
+        Spark(
+            angle = (i / 18.0) * FX_TAU + (fxFrac(sin(i * 11.7) * 43758.0) - 0.5) * 0.22,
+            speed = (58.0 + fxFrac(sin(i * 37.9) * 24634.0) * 104.0).toFloat(),
+            size = (1.4 + fxFrac(sin(i * 23.1) * 19532.0) * 2.1).toFloat(),
+            life = 0.44 + fxFrac(sin(i * 17.3) * 12345.0) * 0.28,
+            kind = i % 3
+        )
+    }
+
+    fun stageTransformAt(
+        timeSec: Double,
+        config: ExportConfig,
+        sequenceDurationSec: Double
+    ): StageTransform {
         if (config.fxIntroEnabled && timeSec < ExactTimeline.INTRO_DUR + ExactTimeline.INTRO_DISSOLVE_DUR) {
-            return introStageScale(timeSec)
+            return StageTransform(scale = introStageScale(timeSec))
         }
         if (!config.fxIntroEnabled && timeSec < ExactTimeline.FALLBACK_INTRO_DUR) {
-            return (.94 + .06 * exp5(inv(0.0, ExactTimeline.FALLBACK_INTRO_DUR, timeSec))).toFloat()
+            val p = ExactTimeline.cubicBezier(timeSec / ExactTimeline.FALLBACK_INTRO_DUR, 0.18, 0.9, 0.26, 1.0)
+            val offsetStart = if (config.formatMode == VideoFormatMode.PORTRAIT_916) 12.0 else 10.0
+            return StageTransform(
+                scale = (0.94 + 0.06 * p).toFloat(),
+                offsetYCss = (offsetStart * (1.0 - p)).toFloat(),
+                alpha = p.toFloat(),
+                blurPx = (10.0 * (1.0 - p)).toFloat()
+            )
         }
         if (config.fxOutroEnabled) {
             val outroStart = max(0.0, sequenceDurationSec - ExactTimeline.OUTRO_DUR)
-            if (timeSec >= outroStart) return outroStageScale(timeSec - outroStart)
+            if (timeSec >= outroStart) {
+                return StageTransform(scale = outroStageScale(timeSec - outroStart))
+            }
         }
-        return 1f
+        return StageTransform()
     }
+
+    fun stageScaleAt(timeSec: Double, config: ExportConfig, sequenceDurationSec: Double): Float =
+        stageTransformAt(timeSec, config, sequenceDurationSec).scale
 
     fun introStageScale(t: Double): Float {
+        if (t >= ExactTimeline.INTRO_DUR) return 1f
         val x = inv(ExactTimeline.INTRO_OPEN_T, ExactTimeline.INTRO_DUR, t)
-        return lerp(.94, 1.0, exp5(x)).toFloat()
+        return lerp(0.94, 1.0, exp5(x)).toFloat()
     }
 
-    fun outroStageScale(localTime: Double): Float {
-        return lerp(1.0, .94, smoother(0.0, ExactTimeline.OUTRO_CLOSE_DUR, localTime)).toFloat()
-    }
+    fun outroStageScale(localTime: Double): Float =
+        lerp(1.0, 0.94, smoother(0.0, ExactTimeline.OUTRO_CLOSE_DUR, localTime)).toFloat()
 
+    /**
+     * Renders ONLY the I-04 FX overlay layer onto a clean transparent canvas.
+     * Caller composites the resulting bitmap over the live scaled player with
+     * opacity = ExactTimeline.introOpacity(timeSec).
+     */
     fun drawIntro(
         canvas: Canvas,
         width: Int,
@@ -89,69 +148,105 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
         config: ExportConfig,
         accent: Int,
         bright: Int,
-        lrcMode: Boolean,
-        drawPlayer: (Canvas) -> Unit
+        cream: Int,
+        portalRectPx: RectF,
+        portalRadiusPx: Float
     ) {
-        val dissolve = if (time <= ExactTimeline.INTRO_DUR) 1.0 else
-            (1.0 - (time - ExactTimeline.INTRO_DUR) / ExactTimeline.INTRO_DISSOLVE_DUR).coerceIn(0.0, 1.0)
-        val alpha = (dissolve * 255.0).toInt().coerceIn(0, 255)
-        canvas.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(), alpha)
+        val cssScale = min(width, height) / 360f
+        if (cssScale <= 0f) return
+        val fxW = width / cssScale
+        val fxH = height / cssScale
+        // During dissolve (2.15..2.41s), hold the final rendered intro frame at 2.15s.
+        val t = time.coerceIn(0.0, ExactTimeline.INTRO_DUR)
+        val sb = stageBounds(fxW, fxH, config.formatMode)
+        val md = min(sb.w, sb.h)
+        val cx = sb.cx
+        val cy = sb.cy
+        val energy = if (t >= ExactTimeline.INTRO_GATHER_T - 0.06) {
+            exp(-max(0.0, t - ExactTimeline.INTRO_GATHER_T) * 3.8)
+        } else 0.0
 
-        val cx = width * .5f
-        val cy = height * .5f
-        val stageW = stageWidth(width, height, config.formatMode)
-        val stageH = stageHeight(width, height, config.formatMode)
-        val minStage = min(stageW, stageH)
-        val gather = inv(0.0, ExactTimeline.INTRO_GATHER_T, time)
-        val portal = portalRect(width, height, config, lrcMode)
+        canvas.save()
+        canvas.scale(cssScale, cssScale)
 
-        drawBackdrop(canvas, width, height, time, accent, bright, .25 + .75 * smoother(.55, .92, time))
+        drawBackdrop(
+            canvas, fxW, fxH, t, accent, bright,
+            pulse(0.4, ExactTimeline.INTRO_GATHER_T, t) * 0.35 + energy * 0.90
+        )
 
-        val atmosphere = pulse(ExactTimeline.INTRO_GATHER_T - .14, ExactTimeline.INTRO_GATHER_T + .42, time)
-        if (atmosphere > .001) {
-            val radius = max(8f, minStage * (.30f + (1.0 - atmosphere) * .24f).toFloat())
+        val swellP = pulse(ExactTimeline.INTRO_GATHER_T - 0.14, ExactTimeline.INTRO_GATHER_T + 0.42, t)
+        if (swellP > 0.01) {
+            val rSw = max(8f, (md * (0.28 + (1.0 - swellP) * 0.22)).toFloat())
+            fill.xfermode = screenXfer
             fill.shader = RadialGradient(
-                cx, cy, radius,
-                intArrayOf(withAlpha(accent, atmosphere * .38), withAlpha(bright, atmosphere * .17), Color.TRANSPARENT),
-                floatArrayOf(0f, .42f, 1f), Shader.TileMode.CLAMP
+                cx, cy, rSw,
+                intArrayOf(
+                    withAlpha(accent, 0.36 * swellP),
+                    withAlpha(accent, 0.36 * swellP),
+                    withAlpha(bright, 0.18 * swellP),
+                    Color.TRANSPARENT
+                ),
+                floatArrayOf(0f, 0.08f, 0.42f, 1f),
+                Shader.TileMode.CLAMP
             )
-            fill.xfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
-            canvas.drawCircle(cx, cy, radius, fill)
+            canvas.drawCircle(cx, cy, rSw, fill)
             fill.shader = null
             fill.xfermode = null
         }
 
-        val orbFade = (1.0 - smoother(.72, 1.0, gather)) * smoother(0.0, .12, time)
-        if (orbFade > .001) {
-            drawOrbs(canvas, cx, cy, minStage, gather, orbFade, accent, bright, true)
-            drawOrbs(canvas, cx, cy, minStage, gather, orbFade, accent, bright, false)
+        val hitP = inv(0.0, ExactTimeline.INTRO_GATHER_T, t)
+        if (hitP < 0.985) {
+            val enterAl = smooth(0.0, 0.14, t)
+            val dissolve = 1.0 - smooth(0.74, 0.98, hitP)
+            drawOrbs(canvas, cx, cy, md, hitP, enterAl * dissolve, accent, bright, cream, true)
+            drawOrbs(canvas, cx, cy, md, hitP, enterAl * dissolve, accent, bright, cream, false)
         }
-        drawRings(canvas, width, height, cx, cy, minStage, time, accent, bright)
 
-        val portalProgress = expEase(inv(ExactTimeline.INTRO_OPEN_T, ExactTimeline.INTRO_DUR, time))
-        val diagonal = kotlin.math.hypot(width.toDouble(), height.toDouble())
-        val base = max(1.0, min(portal.width().toDouble(), portal.height().toDouble()))
-        val expansion = (portalProgress * diagonal / base * 1.28).toFloat()
-        val open = RectF(
-            cx - portal.width() * expansion * .5f,
-            cy - portal.height() * expansion * .5f,
-            cx + portal.width() * expansion * .5f,
-            cy + portal.height() * expansion * .5f
-        )
-        val radius = portalRadius(portal, config) * max(1f, expansion)
-        if (time >= ExactTimeline.INTRO_OPEN_T && open.width() > 1f && open.height() > 1f) {
-            val cut = Path().apply { addRoundRect(open, radius, radius, Path.Direction.CW) }
-            canvas.drawPath(cut, clear)
-            canvas.save()
-            canvas.clipPath(cut)
-            canvas.scale(introStageScale(time), introStageScale(time), cx, cy)
-            drawPlayer(canvas)
-            canvas.restore()
-            drawRim(canvas, open, radius, 1.0 - smoother(.58, 1.0, portalProgress), accent, bright)
+        drawRings(canvas, fxW, fxH, cx, cy, md, t, accent, bright)
+
+        if (t >= ExactTimeline.INTRO_OPEN_T) {
+            val op = inv(ExactTimeline.INTRO_OPEN_T, ExactTimeline.INTRO_DUR, t)
+            val prCx = portalRectPx.centerX() / cssScale
+            val prCy = portalRectPx.centerY() / cssScale
+            val prW = portalRectPx.width() / cssScale
+            val prH = portalRectPx.height() / cssScale
+            val prRad = portalRadiusPx / cssScale
+            val maxSc = hypot(fxW.toDouble(), fxH.toDouble()) / max(min(prW, prH).toDouble(), 1.0) * 1.28
+            val sc = (expEase(op) * maxSc).toFloat()
+            val pw = prW * sc
+            val ph = prH * sc
+            val px = prCx - pw * 0.5f
+            val py = prCy - ph * 0.5f
+            val prad = prRad * min(sc, 1.3f)
+            if (pw > 1f && ph > 1f) {
+                val rect = RectF(px, py, px + pw, py + ph)
+                canvas.drawRoundRect(rect, prad, prad, clear)
+                drawRim(canvas, rect, prad, 1.0 - smooth(0.58, 1.0, op), accent, bright)
+            }
         }
+
         canvas.restore()
     }
 
+    private data class Capsule(
+        val rect: RectF,
+        val radius: Float,
+        val pad: Float,
+        val innerH: Float,
+        val lensD: Float,
+        val lensCx: Float,
+        val btnW: Float,
+        val btnX: Float,
+        val btnCx: Float,
+        val capCy: Float,
+        val capSc: Float,
+        val isVert: Boolean
+    )
+
+    /**
+     * Renders ONLY the O-06 FX overlay layer onto a clean transparent canvas.
+     * Caller composites the resulting bitmap over the live scaled player.
+     */
     fun drawOutro(
         canvas: Canvas,
         width: Int,
@@ -160,523 +255,837 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
         config: ExportConfig,
         accent: Int,
         bright: Int,
-        drawPlayer: (Canvas) -> Unit
+        cream: Int
     ) {
+        val cssScale = min(width, height) / 360f
+        if (cssScale <= 0f) return
+        val fxW = width / cssScale
+        val fxH = height / cssScale
         val t = localTime.coerceIn(0.0, ExactTimeline.OUTRO_DUR)
-        val cx = width * .5f
-        val cy = height * .5f
-        val close = smoother(0.0, ExactTimeline.OUTRO_CLOSE_DUR, t)
-        val diagonal = kotlin.math.hypot(width.toDouble(), height.toDouble())
-        val irisRadius = ((1.0 - close) * diagonal * .72).toFloat()
-        drawBackdrop(canvas, width, height, t + 2.0, accent, bright, pulse(0.0, .60, t) * .45)
+        val sb = stageBounds(fxW, fxH, config.formatMode)
+        val cx = sb.cx
+        val cy = sb.cy
+        val closeP = smoother(0.0, ExactTimeline.OUTRO_CLOSE_DUR, t)
+        val endFade = 1.0 - smoother(3.28, ExactTimeline.OUTRO_DUR, t)
 
         canvas.save()
-        if (irisRadius > 1f) {
-            val iris = Path().apply { addCircle(cx, cy, irisRadius, Path.Direction.CW) }
-            canvas.clipPath(iris)
-            canvas.scale(outroStageScale(t), outroStageScale(t), cx, cy)
-            drawPlayer(canvas)
-        }
-        canvas.restore()
+        canvas.scale(cssScale, cssScale)
 
-        if (irisRadius > 1f) {
-            line.color = withAlpha(bright, .78 * (1.0 - close))
-            line.strokeWidth = 2.2f
-            line.setShadowLayer(15f, 0f, 0f, withAlpha(accent, .78 * (1.0 - close)))
-            canvas.drawCircle(cx, cy, irisRadius, line)
-            line.clearShadowLayer()
+        drawBackdrop(canvas, fxW, fxH, t + 2.0, accent, bright, pulse(0.0, 0.60, t) * 0.40)
+
+        if (closeP < 0.995) {
+            val r = ((1.0 - closeP) * hypot(fxW.toDouble(), fxH.toDouble()) * 0.72).toFloat()
+            if (r > 0.5f) {
+                canvas.drawCircle(cx, cy, r, clear)
+                val rimAlpha = smooth(0.05, 0.30, closeP) * (1.0 - smooth(0.88, 1.0, closeP))
+                if (rimAlpha > 0.005) {
+                    line.shader = null
+                    line.style = Paint.Style.STROKE
+                    line.color = withAlpha(bright, rimAlpha)
+                    line.strokeWidth = 2.4f
+                    line.setShadowLayer(16f, 0f, 0f, withAlpha(accent, 0.85 * rimAlpha))
+                    canvas.drawCircle(cx, cy, r, line)
+                    line.clearShadowLayer()
+                }
+            }
         }
 
-        val cap = capsule(width, height, config, t)
-        drawCapsule(canvas, cap, t, config, accent, bright)
-        drawRipples(canvas, cap, t, accent)
+        val cap = buildCapsule(sb, t, config)
+        drawCapsule(canvas, cap, t, config, accent, bright, cream, endFade)
+        drawRipples(canvas, cap, t, bright, endFade)
         drawSparks(canvas, cap, t, accent, bright)
-        drawCta(canvas, cap, t, config.outroCta, bright)
-        drawCursor(canvas, cap, t, accent, bright)
-        val finalFade = smoother(3.30, ExactTimeline.OUTRO_DUR, t)
-        if (finalFade > .001) {
-            fill.color = withAlpha(Color.rgb(5, 8, 15), finalFade)
-            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fill)
+        drawCta(canvas, sb, cap, t, config.outroCta, bright, endFade)
+        drawCursor(canvas, cap, t, endFade)
+
+        val blk = smoother(3.30, ExactTimeline.OUTRO_DUR, t)
+        if (blk > 0.002) {
+            fill.shader = null
+            fill.xfermode = null
+            fill.color = withAlpha(Color.rgb(5, 8, 15), blk)
+            canvas.drawRect(0f, 0f, fxW, fxH, fill)
         }
+
+        canvas.restore()
     }
 
-    private data class Capsule(
-        val rect: RectF,
-        val radius: Float,
-        val inner: Float,
-        val lens: Float,
-        val buttonW: Float,
-        val buttonRect: RectF,
-        val scale: Float
-    )
+    private fun buildCapsule(sb: StageBounds, t: Double, config: ExportConfig): Capsule {
+        val isVert = sb.isVert
+        val ctaStr = config.outroCta.trim()
+        val capIn = spring(inv(0.42, 0.94, t))
+        val endFade = 1.0 - smoother(3.28, ExactTimeline.OUTRO_DUR, t)
+        val clickT = 2.28
+        val recoilY = if (t >= clickT && t < clickT + 0.26) {
+            sin(inv(clickT, clickT + 0.26, t) * PI) * 2.6
+        } else 0.0
 
-    private fun capsule(width: Int, height: Int, config: ExportConfig, t: Double): Capsule {
-        val portrait = config.formatMode == VideoFormatMode.PORTRAIT_916
-        val stageW = stageWidth(width, height, config.formatMode)
-        val capW = if (portrait) min(stageW * .90f, 416f) else min(stageW * .64f, 580f)
-        val capH = if (portrait) (capW * .175f).coerceIn(48f, 62f) else 62f
-        val centerX = width * .5f
-        val centerY = height * .5f - if (config.outroCta.isNotBlank()) if (portrait) 18f else 16f else 0f
-        val capIn = spring(inv(.42, .94, t))
-        val endFade = 1.0 - smoother(3.28, 3.75, t)
-        val capScale = (lerp(.88, 1.0, capIn) * lerp(1.0, .97, 1.0 - endFade)).toFloat()
-        val recoil = if (t in 2.28..2.54) sin(inv(2.28, 2.54, t) * PI) * 2.6 else 0.0
-        val y = centerY + lerp(20.0, 0.0, capIn) .toFloat() + recoil.toFloat()
-        val rect = RectF(centerX - capW * .5f, y - capH * .5f, centerX + capW * .5f, y + capH * .5f)
-        val pad = max(5f, capH * .115f)
-        val inner = capH - pad * 2f
-        val buttonW = if (portrait) (capW * .33f).coerceIn(88f, 134f) else 148f
-        val button = RectF(rect.right - pad - buttonW, rect.top + pad, rect.right - pad, rect.bottom - pad)
-        return Capsule(rect, capH * .5f, inner, inner, buttonW, button, capScale)
+        val capW = if (isVert) min(sb.w * 0.90f, 416f) else min(sb.w * 0.64f, 580f)
+        val capH = if (isVert) (capW * 0.175f).coerceIn(48f, 62f) else 62f
+        val pad = max(5f, round(capH * 0.115f))
+        val innerH = capH - pad * 2f
+        val lensD = innerH
+        val btnW = if (isVert) (capW * 0.33f).coerceIn(88f, 134f) else 148f
+        val capCy = sb.cy - (if (ctaStr.isNotEmpty()) if (isVert) 18f else 16f else 0f) +
+            lerp(20.0, 0.0, capIn).toFloat() + recoilY.toFloat()
+        val capX = sb.cx - capW * 0.5f
+        val capY = capCy - capH * 0.5f
+        val capRad = capH * 0.5f
+        val capSc = (lerp(0.88, 1.0, capIn) * lerp(1.0, 0.97, 1.0 - endFade)).toFloat()
+        val lensCx = capX + pad + lensD * 0.5f
+        val btnX = capX + capW - pad - btnW
+        val btnCx = btnX + btnW * 0.5f
+
+        return Capsule(
+            rect = RectF(capX, capY, capX + capW, capY + capH),
+            radius = capRad,
+            pad = pad,
+            innerH = innerH,
+            lensD = lensD,
+            lensCx = lensCx,
+            btnW = btnW,
+            btnX = btnX,
+            btnCx = btnCx,
+            capCy = capCy,
+            capSc = capSc,
+            isVert = isVert
+        )
     }
 
-    private fun drawCapsule(canvas: Canvas, cap: Capsule, t: Double, config: ExportConfig, accent: Int, bright: Int) {
-        val r = cap.rect
-        val endFade = 1.0 - smoother(3.28, 3.75, t)
-        val alpha = (endFade * smoother(.38, .64, t)).toFloat()
-        if (alpha <= .005f) return
-        canvas.save()
-        canvas.translate(r.centerX(), r.centerY())
-        canvas.scale(cap.scale, cap.scale)
-        canvas.translate(-r.centerX(), -r.centerY())
-        val tap = when {
-            t in 2.26..2.33 -> lerp(1.0, .88, exp3(inv(2.26, 2.33, t)))
-            t in 2.33..2.46 -> lerp(.88, 1.0, spring(inv(2.33, 2.46, t)))
+    private fun drawCapsule(
+        canvas: Canvas,
+        cap: Capsule,
+        t: Double,
+        config: ExportConfig,
+        accent: Int,
+        bright: Int,
+        cream: Int,
+        endFade: Double
+    ) {
+        val capAl = smooth(0.40, 0.64, t) * endFade
+        if (capAl <= 0.01) return
+
+        val handle = config.outroHandle.trim().ifEmpty { "@midnight.vibes" }
+        val followLbl = config.outroBtn.trim().ifEmpty { "İzlə" }
+        val doneLbl = config.outroDoneBtn.trim().ifEmpty { "İzlənildi" }
+        val clickT = 2.28
+        val btnTap = when {
+            t >= clickT - 0.02 && t < clickT + 0.06 -> lerp(1.0, 0.88, exp3(inv(clickT - 0.02, clickT + 0.06, t)))
+            t >= clickT + 0.06 && t < clickT + 0.34 -> lerp(0.88, 1.0, spring(inv(clickT + 0.06, clickT + 0.34, t)))
             else -> 1.0
         }
-        val click = 2.28
-        val morph = smoother(click, click + .22, t)
-        val schedules = typingTimes(config.outroHandle.ifBlank { "@midnight.vibes" })
-        val typed = schedules.count { t >= it }
-        val flash = typed > 0 && t - schedules[typed - 1] < .15 && typed < config.outroHandle.length
+        val hoverP = if (t >= 2.14 && t < clickT) smooth(2.14, 2.25, t) else 0.0
+        val btnMorph = smooth(clickT, clickT + 0.22, t)
+
+        val keyTimes = typingTimes(handle)
+        val typedCount = keyTimes.count { t >= it }
+        val done = typedCount >= handle.length
+        val lastKeyT = if (typedCount > 0) keyTimes[typedCount - 1] else 0.0
+        val sinceKey = t - lastKeyT
+        val typingFlash = sinceKey < 0.16 && !done
+        val caretGlow = if (done) {
+            if (sin((t - lastKeyT) * 6.4) > -0.15) 0.94 else 0.08
+        } else {
+            if (sinceKey < 0.14) 1.0 else 0.72
+        }
+
+        val r = cap.rect
+        val cx = r.centerX()
+        val capCy = cap.capCy
+        val capW = r.width()
+        val capH = r.height()
+        val capRad = cap.radius
 
         canvas.save()
-        canvas.scale(tap.toFloat(), tap.toFloat(), r.centerX(), r.centerY())
+        canvas.translate(cx, capCy)
+        canvas.scale(cap.capSc, cap.capSc)
+        canvas.translate(-cx, -capCy)
+
+        // Capsule aura
+        fill.shader = RadialGradient(
+            cx, capCy, capW * 0.68f,
+            intArrayOf(
+                withAlpha(accent, (0.24 + btnMorph * 0.12) * capAl),
+                withAlpha(accent, (0.24 + btnMorph * 0.12) * capAl),
+                Color.TRANSPARENT
+            ),
+            floatArrayOf(0f, (capH * 0.3f) / (capW * 0.68f), 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(cx - capW * 0.8f, capCy - capH * 1.4f, cx + capW * 0.8f, capCy + capH * 1.4f, fill)
+        fill.shader = null
+
+        // Main capsule background with shadow
         fill.shader = LinearGradient(
             r.left, r.top, r.right, r.bottom,
-            intArrayOf(Color.argb((225 * alpha).toInt(), 25, 36, 52), Color.argb((232 * alpha).toInt(), 10, 16, 28)),
-            null, Shader.TileMode.CLAMP
+            intArrayOf(
+                withAlpha(Color.rgb(26, 35, 50), 0.88 * capAl),
+                withAlpha(Color.rgb(11, 16, 28), 0.90 * capAl),
+                withAlpha(accent, 0.24 * capAl)
+            ),
+            floatArrayOf(0f, 0.55f, 1f),
+            Shader.TileMode.CLAMP
         )
-        fill.setShadowLayer(30f, 0f, 13f, Color.argb((160 * alpha).toInt(), 0, 0, 0))
-        canvas.drawRoundRect(r, cap.radius, cap.radius, fill)
+        fill.setShadowLayer(34f, 0f, 14f, withAlpha(Color.BLACK, 0.62 * capAl))
+        canvas.drawRoundRect(r, capRad, capRad, fill)
         fill.shader = null
         fill.clearShadowLayer()
-        fill.shader = LinearGradient(0f, r.top, 0f, r.top + r.height() * .42f,
-            intArrayOf(Color.argb((48 * alpha).toInt(), 255, 255, 255), Color.TRANSPARENT),
-            null, Shader.TileMode.CLAMP)
-        canvas.drawRect(r.left, r.top, r.right, r.top + r.height() * .42f, fill)
+
+        // Top gloss + caustic sweep strictly clipped inside capsule
+        val capClip = Path().apply { addRoundRect(r, capRad, capRad, Path.Direction.CW) }
+        canvas.save()
+        canvas.clipPath(capClip)
+        fill.shader = LinearGradient(
+            0f, r.top, 0f, r.top + capH * 0.45f,
+            intArrayOf(withAlpha(Color.WHITE, 0.16 * capAl), Color.TRANSPARENT),
+            null,
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(r.left, r.top, r.right, r.top + capH * 0.45f, fill)
         fill.shader = null
-        line.shader = LinearGradient(r.left, r.top, r.right, r.bottom,
-            intArrayOf(withAlpha(bright, .54 * alpha), withAlpha(accent, .20 * alpha), withAlpha(bright, .30 * alpha)),
-            null, Shader.TileMode.CLAMP)
+        drawCaustic(canvas, r, capCy, t, cream, capAl)
+        canvas.restore()
+
+        // Capsule rim stroke
+        line.style = Paint.Style.STROKE
         line.strokeWidth = 1.25f
-        canvas.drawRoundRect(r, cap.radius, cap.radius, line)
+        line.shader = LinearGradient(
+            r.left, r.top, r.right, r.bottom,
+            intArrayOf(
+                if (typingFlash) withAlpha(cream, 0.85 * capAl) else withAlpha(Color.WHITE, 0.44 * capAl),
+                withAlpha(bright, (if (typingFlash) 0.65 else 0.24) * capAl),
+                withAlpha(Color.WHITE, 0.18 * capAl)
+            ),
+            floatArrayOf(0f, 0.5f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRoundRect(r, capRad, capRad, line)
         line.shader = null
 
-        drawLens(canvas, r.left + cap.lens * .5f + r.height() * .115f, r.centerY(), cap.lens, bright, alpha, t)
+        // Search lens
+        drawLens(canvas, cap.lensCx, capCy, cap.lensD, bright, capAl, typingFlash)
 
-        val handle = config.outroHandle.ifBlank { "@midnight.vibes" }
-        fill.typeface = fonts.semiBold
-        val textLeft = r.left + cap.lens + 24f
-        val available = cap.buttonRect.left - textLeft - 8f
-        fill.textSize = fitFont(handle, available, 18f, 10.5f)
-        fill.color = withAlpha(Color.rgb(248, 251, 255), alpha.toDouble())
+        // Typewriter handle
+        val txtStartX = r.left + cap.pad + cap.lensD + if (cap.isVert) 9f else 13f
+        val maxTW = (cap.btnX - if (cap.isVert) 8f else 12f) - txtStartX
+        fill.typeface = fonts.bold
         fill.textAlign = Paint.Align.LEFT
-        var x = textLeft
-        for (index in 0 until min(typed, handle.length)) {
-            val char = handle[index].toString()
-            val local = exp5(inv(schedules[index], schedules[index] + .07, t))
-            fill.color = withAlpha(if (char == "@") bright else Color.rgb(248, 251, 255), alpha * local)
-            canvas.drawText(char, x, r.centerY() + fill.textSize * .34f, fill)
-            x += fill.measureText(char)
+        val hPx = fitFont(handle, maxTW, if (cap.isVert) 16f else 19f, 9.2f)
+        fill.textSize = hPx
+        val fm = fill.fontMetrics
+        val textCenterOffset = -(fm.ascent + fm.descent) * 0.5f
+        var runX = txtStartX
+        for (i in 0 until min(typedCount, handle.length)) {
+            val ch = handle[i].toString()
+            val cw = fill.measureText(ch)
+            val pop = exp5(((t - keyTimes[i]) / 0.065).coerceIn(0.0, 1.0))
+            fill.color = withAlpha(
+                if (handle[i] == '@') bright else Color.rgb(248, 252, 255),
+                capAl * pop
+            )
+            canvas.drawText(ch, runX, capCy + textCenterOffset + lerp(4.5, 0.0, pop).toFloat() + 0.5f, fill)
+            runX += cw
         }
-        if (t >= .70) {
-            fill.color = withAlpha(bright, alpha * if (flash) 1.0 else if (sin(t * 6.2) > -.12) .94 else .12)
-            fill.setShadowLayer(if (flash) 12f else 6f, 0f, 0f, withAlpha(accent, .9))
-            canvas.drawRoundRect(x + 2f, r.centerY() - fill.textSize * .48f, x + 4f, r.centerY() + fill.textSize * .48f, 1f, 1f, fill)
+        if (t >= 0.70) {
+            val chH = hPx * 1.02f
+            fill.color = withAlpha(if (typingFlash) Color.WHITE else bright, capAl * caretGlow)
+            fill.setShadowLayer(
+                if (typingFlash) 14f else 8f, 0f, 0f,
+                withAlpha(accent, 0.95 * capAl * caretGlow)
+            )
+            canvas.drawRoundRect(
+                runX + 2.2f, capCy - chH * 0.5f,
+                runX + 4.4f, capCy + chH * 0.5f,
+                1.1f, 1.1f, fill
+            )
             fill.clearShadowLayer()
         }
 
-        val button = cap.buttonRect
-        fill.shader = LinearGradient(button.left, button.top, button.right, button.bottom,
-            intArrayOf(withAlpha(accent, alpha * (1.0 - morph)), withAlpha(bright, alpha * (1.0 - morph))),
-            null, Shader.TileMode.CLAMP)
-        canvas.drawRoundRect(button, button.height() * .5f, button.height() * .5f, fill)
-        fill.shader = null
-        if (morph > .001) {
-            fill.color = withAlpha(accent, alpha * morph * .30)
-            canvas.drawRoundRect(button, button.height() * .5f, button.height() * .5f, fill)
-            line.color = withAlpha(bright, alpha * morph)
-            line.strokeWidth = 1.5f
-            line.setShadowLayer(10f, 0f, 0f, withAlpha(bright, alpha * morph * .45))
-            canvas.drawRoundRect(button, button.height() * .5f, button.height() * .5f, line)
+        // Action button
+        val btnScale = (btnTap * (1.0 + hoverP * 0.03)).toFloat()
+        canvas.save()
+        canvas.translate(cap.btnCx, capCy)
+        canvas.scale(btnScale, btnScale)
+        val bx0 = -cap.btnW * 0.5f
+        val by0 = -cap.innerH * 0.5f
+        val bRad = cap.innerH * 0.5f
+        val bRect = RectF(bx0, by0, bx0 + cap.btnW, by0 + cap.innerH)
+
+        if (btnMorph < 0.99) {
+            fill.shader = LinearGradient(
+                bRect.left, bRect.top, bRect.right, bRect.bottom,
+                intArrayOf(
+                    withAlpha(accent, capAl * (1.0 - btnMorph) * (0.96 + hoverP * 0.04)),
+                    withAlpha(bright, capAl * (1.0 - btnMorph) * 0.96)
+                ),
+                null, Shader.TileMode.CLAMP
+            )
+            fill.setShadowLayer(
+                18f, 0f, 0f,
+                withAlpha(accent, capAl * (0.45 + hoverP * 0.25) * (1.0 - btnMorph))
+            )
+            canvas.drawRoundRect(bRect, bRad, bRad, fill)
+            fill.shader = null
+            fill.clearShadowLayer()
+        }
+        if (btnMorph > 0.01) {
+            fill.color = withAlpha(accent, capAl * 0.24 * btnMorph)
+            canvas.drawRoundRect(bRect, bRad, bRad, fill)
+            line.strokeWidth = 1.55f
+            line.color = withAlpha(bright, capAl * 0.92 * btnMorph)
+            line.setShadowLayer(12f, 0f, 0f, withAlpha(bright, capAl * 0.45 * btnMorph))
+            canvas.drawRoundRect(bRect, bRad, bRad, line)
             line.clearShadowLayer()
         }
-        fill.typeface = fonts.bold
-        fill.textAlign = Paint.Align.CENTER
-        if (morph < 1.0) {
-            fill.textSize = fitFont(config.outroBtn, button.width() - 12f, 14f, 9f)
-            fill.color = withAlpha(Color.rgb(5, 20, 30), alpha * (1.0 - morph))
-            canvas.drawText("+ " + config.outroBtn, button.centerX(), button.centerY() + fill.textSize * .34f, fill)
-        }
-        if (morph > .001) {
-            fill.textSize = fitFont(config.outroDoneBtn, button.width() - 26f, 13f, 8.5f)
-            fill.color = withAlpha(Color.WHITE, alpha * morph)
-            val checkWidth = 10f
-            drawCheck(canvas, button.centerX() - fill.measureText(config.outroDoneBtn) * .5f - 8f,
-                button.centerY(), checkWidth, inv(click + .03, click + .26, t), bright)
-            canvas.drawText(config.outroDoneBtn, button.centerX() + 1f, button.centerY() + fill.textSize * .34f, fill)
-        }
-        canvas.restore()
-        drawCaustic(canvas, r, t, accent, bright, alpha)
-        canvas.restore()
-    }
-
-    private fun drawLens(canvas: Canvas, cx: Float, cy: Float, diameter: Float, bright: Int, alpha: Float, t: Double) {
-        fill.color = withAlpha(Color.WHITE, alpha * .045)
-        canvas.drawCircle(cx, cy, diameter * .5f, fill)
-        line.color = withAlpha(bright, alpha * .30)
         line.strokeWidth = 1f
-        canvas.drawCircle(cx, cy, diameter * .5f, line)
-        val rad = diameter * .30f
-        val pulse = 1f + .035f * sin(t * 9.0).toFloat()
-        canvas.save()
-        canvas.scale(pulse, pulse, cx, cy)
-        line.color = withAlpha(bright, alpha * .95)
-        line.strokeWidth = max(1.4f, diameter * .065f)
-        canvas.drawCircle(cx - rad * .12f, cy - rad * .12f, rad, line)
-        canvas.drawLine(cx + rad * .54f, cy + rad * .54f, cx + rad * 1.18f, cy + rad * 1.18f, line)
+        line.color = withAlpha(Color.WHITE, capAl * lerp(0.36, 0.16, btnMorph))
+        canvas.drawRoundRect(bRect, bRad, bRad, line)
+
+        fill.typeface = fonts.bold
+        if (btnMorph < 0.99) {
+            val preTxt = "+ $followLbl"
+            fill.textAlign = Paint.Align.CENTER
+            fill.textSize = fitFont(preTxt, cap.btnW - 14f, if (cap.isVert) 12.4f else 14f, 8.8f)
+            val preFm = fill.fontMetrics
+            val preOffset = -(preFm.ascent + preFm.descent) * 0.5f
+            fill.color = withAlpha(Color.rgb(4, 18, 27), min(1.0, capAl) * (1.0 - btnMorph))
+            canvas.drawText(preTxt, 0f, preOffset + lerp(0.0, -7.0, btnMorph).toFloat() + 0.5f, fill)
+        }
+        if (btnMorph > 0.01) {
+            val doneAlpha = min(1.0, capAl) * btnMorph
+            fill.textSize = fitFont(doneLbl, cap.btnW - 26f, if (cap.isVert) 11.8f else 13.5f, 8.6f)
+            val doneFm = fill.fontMetrics
+            val doneOffset = -(doneFm.ascent + doneFm.descent) * 0.5f
+            val tw = fill.measureText(doneLbl) + 16f
+            val sy = lerp(7.0, 0.0, btnMorph).toFloat()
+            drawCheck(
+                canvas,
+                -tw * 0.5f + 4.5f,
+                sy,
+                if (cap.isVert) 8.8f else 10.5f,
+                inv(clickT + 0.03, clickT + 0.26, t),
+                withAlpha(cream, doneAlpha)
+            )
+            fill.textAlign = Paint.Align.LEFT
+            fill.color = withAlpha(Color.rgb(246, 252, 255), doneAlpha)
+            canvas.drawText(doneLbl, -tw * 0.5f + 16f, sy + doneOffset + 0.5f, fill)
+        }
+
+        canvas.restore()
         canvas.restore()
     }
 
-    private fun drawCaustic(canvas: Canvas, rect: RectF, t: Double, accent: Int, bright: Int, alpha: Float) {
-        val progress = inv(2.60, 3.16, t)
-        if (progress <= 0.0 || progress >= 1.0) return
-        val center = lerp(rect.left - 90.0, rect.right + 90.0, exp3(progress)).toFloat()
-        val width = 50f
-        fill.shader = LinearGradient(center - width, 0f, center + width, 0f,
-            intArrayOf(Color.TRANSPARENT, withAlpha(bright, alpha * .28), withAlpha(accent, alpha * .14), Color.TRANSPARENT),
-            floatArrayOf(0f, .44f, .6f, 1f), Shader.TileMode.CLAMP)
-        canvas.save()
-        val clip = Path().apply { addRoundRect(rect, rect.height() * .5f, rect.height() * .5f, Path.Direction.CW) }
-        canvas.clipPath(clip)
-        canvas.skew(-.28f, 0f)
-        canvas.drawRect(center - width, rect.top, center + width, rect.bottom, fill)
-        canvas.restore()
+    private fun drawLens(
+        canvas: Canvas,
+        cx: Float,
+        cy: Float,
+        diameter: Float,
+        bright: Int,
+        alpha: Double,
+        typingFlash: Boolean
+    ) {
+        val lR = diameter * 0.5f
         fill.shader = null
+        fill.color = withAlpha(Color.WHITE, 0.07 * alpha)
+        canvas.drawCircle(cx, cy, lR, fill)
+        line.strokeWidth = 1f
+        line.color = withAlpha(bright, (if (typingFlash) 0.62 else 0.28) * alpha)
+        canvas.drawCircle(cx, cy, lR, line)
+
+        val icS = if (typingFlash) 1.12f else 1.0f
+        val mr = lR * 0.31f
+        canvas.save()
+        canvas.translate(cx, cy)
+        canvas.scale(icS, icS)
+        line.strokeWidth = max(1.8f, lR * 0.105f)
+        line.color = withAlpha(bright, 0.96 * alpha)
+        canvas.drawCircle(-mr * 0.25f, -mr * 0.25f, mr, line)
+        canvas.drawLine(mr * 0.45f, mr * 0.45f, mr * 1.12f, mr * 1.12f, line)
+        canvas.restore()
     }
 
-    private fun drawRipples(canvas: Canvas, cap: Capsule, t: Double, accent: Int) {
+    private fun drawCaustic(
+        canvas: Canvas,
+        rect: RectF,
+        capCy: Float,
+        t: Double,
+        cream: Int,
+        alpha: Double
+    ) {
+        val caustP = inv(2.60, 3.16, t)
+        if (caustP <= 0.0 || caustP >= 1.0) return
+        val sx = lerp(rect.left - 90.0, rect.right + 90.0, expInOut(caustP)).toFloat()
+        val capH = rect.height()
+        canvas.save()
+        canvas.translate(sx, capCy)
+        canvas.skew(-0.32f, 0f)
+        fill.shader = LinearGradient(
+            -44f, 0f, 44f, 0f,
+            intArrayOf(Color.TRANSPARENT, withAlpha(cream, 0.34 * alpha), Color.TRANSPARENT),
+            floatArrayOf(0f, 0.5f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(-44f, -capH, 44f, capH, fill)
+        fill.shader = null
+        canvas.restore()
+    }
+
+    private fun drawRipples(canvas: Canvas, cap: Capsule, t: Double, bright: Int, endFade: Double) {
+        val clickT = 2.28
+        if (t < clickT) return
         val specs = arrayOf(
-            doubleArrayOf(0.0, .54, .95, 2.2),
-            doubleArrayOf(.09, .64, .65, 1.5)
+            doubleArrayOf(0.0, 0.54, 0.95, 2.2),
+            doubleArrayOf(0.09, 0.64, 0.65, 1.5)
         )
         specs.forEach { spec ->
-            val p = inv(2.28 + spec[0], 2.28 + spec[0] + spec[1], t)
+            val p = inv(clickT + spec[0], clickT + spec[0] + spec[1], t)
             if (p <= 0.0 || p >= 1.0) return@forEach
             val e = exp3(p).toFloat()
-            val rw = cap.buttonRect.width() * cap.scale + e * 76f
-            val rh = cap.buttonRect.height() * cap.scale + e * 52f
-            line.color = withAlpha(accent, (1.0 - p) * spec[2])
-            line.strokeWidth = (spec[3] * (1.0 - p * .65)).toFloat()
-            canvas.drawRoundRect(cap.buttonRect.centerX() - rw * .5f, cap.buttonRect.centerY() - rh * .5f,
-                cap.buttonRect.centerX() + rw * .5f, cap.buttonRect.centerY() + rh * .5f,
-                rh * .5f, rh * .5f, line)
+            val rw = cap.btnW * cap.capSc + e * 76f
+            val rh = cap.innerH * cap.capSc + e * 52f
+            line.shader = null
+            line.color = withAlpha(bright, (1.0 - p) * spec[2] * endFade)
+            line.strokeWidth = (spec[3] * (1.0 - p * 0.65)).toFloat()
+            canvas.drawRoundRect(
+                cap.btnCx - rw * 0.5f, cap.capCy - rh * 0.5f,
+                cap.btnCx + rw * 0.5f, cap.capCy + rh * 0.5f,
+                rh * 0.5f, rh * 0.5f, line
+            )
         }
     }
 
     private fun drawSparks(canvas: Canvas, cap: Capsule, t: Double, accent: Int, bright: Int) {
         val age = t - 2.28
-        if (age <= 0.0 || age >= .85) return
+        if (age <= 0.0 || age >= 0.85) return
+        fill.shader = null
         sparks.forEach { item ->
             if (age >= item.life) return@forEach
-            val p = age / item.life
-            val distance = exp3(p) * item.speed
-            val x = cap.buttonRect.centerX() + cos(item.angle).toFloat() * (cap.buttonRect.width() * .22f + distance.toFloat())
-            val y = cap.buttonRect.centerY() + sin(item.angle).toFloat() * (cap.buttonRect.height() * .34f + distance.toFloat() * .72f) + (age * age * 76.0).toFloat()
-            val color = if (item.phase.toInt() % 3 == 0) Color.WHITE else if (item.phase.toInt() % 3 == 1) bright else accent
-            fill.color = withAlpha(color, (1.0 - p).pow(1.6))
-            fill.setShadowLayer(7f, 0f, 0f, withAlpha(color, (1.0 - p) * .65))
-            canvas.drawCircle(x, y, max(.5f, item.size * (1f - p.toFloat() * .55f)), fill)
+            val u = age / item.life
+            val d = exp3(u) * item.speed
+            val x = cap.btnCx + cos(item.angle).toFloat() * (cap.btnW * 0.22f + d.toFloat())
+            val y = cap.capCy + sin(item.angle).toFloat() * (cap.innerH * 0.34f + d.toFloat() * 0.72f) +
+                (age * age * 76.0).toFloat()
+            val al = (1.0 - u).pow(1.6)
+            val rad = max(0.5f, item.size * (1f - u.toFloat() * 0.55f))
+            val color = when (item.kind) {
+                0 -> Color.WHITE
+                1 -> bright
+                else -> accent
+            }
+            fill.color = withAlpha(color, al)
+            fill.setShadowLayer(7f, 0f, 0f, withAlpha(color, al * 0.75))
+            canvas.drawCircle(x, y, rad, fill)
             fill.clearShadowLayer()
         }
     }
 
-    private fun drawCta(canvas: Canvas, cap: Capsule, t: Double, text: String, bright: Int) {
-        if (text.isBlank()) return
-        val alpha = smoother(1.48, 1.88, t) * (1.0 - smoother(3.28, 3.75, t))
-        if (alpha <= .001) return
-        fill.color = withAlpha(Color.rgb(232, 244, 255), alpha)
-        fill.typeface = fonts.medium
+    private fun drawCta(
+        canvas: Canvas,
+        sb: StageBounds,
+        cap: Capsule,
+        t: Double,
+        text: String,
+        bright: Int,
+        endFade: Double
+    ) {
+        val clean = text.trim()
+        if (clean.isEmpty() || t < 1.48) return
+        val cIn = exp5(inv(1.48, 2.02, t))
+        val cAl = smooth(1.48, 1.88, t) * endFade
+        if (cAl <= 0.01) return
+
+        val cx = sb.cx
+        val maxW = min(sb.w * 0.88f, cap.rect.width() + 18f)
+        fill.typeface = fonts.semiBold
         fill.textAlign = Paint.Align.CENTER
-        fill.textSize = 13.5f
-        val maxWidth = cap.rect.width() + 18f
-        fill.textSize = fitFont(text, maxWidth, 13.5f, 10.5f)
-        val rows = wrap(text, maxWidth, fill)
-        val top = cap.rect.bottom + 31f
-        val reveal = exp5(inv(1.48, 2.02, t)).toFloat()
-        val barW = min(cap.rect.width() * .34f, 112f) * reveal
-        line.shader = LinearGradient(cap.rect.centerX() - barW * .5f, top - 16f, cap.rect.centerX() + barW * .5f, top - 16f,
-            intArrayOf(Color.TRANSPARENT, withAlpha(bright, alpha * .48), Color.TRANSPARENT), null, Shader.TileMode.CLAMP)
-        line.strokeWidth = 1.2f
-        canvas.drawLine(cap.rect.centerX() - barW * .5f, top - 16f, cap.rect.centerX() + barW * .5f, top - 16f, line)
-        line.shader = null
-        rows.forEachIndexed { i, row -> canvas.drawText(row, cap.rect.centerX(), top + i * fill.textSize * 1.4f, fill) }
+        var fPx = if (sb.isVert) 13.5f else 14.5f
+        var lines: List<String> = emptyList()
+        while (fPx >= 10.5f) {
+            fill.textSize = fPx
+            lines = wrap(clean, maxW, fill)
+            val widest = lines.maxOfOrNull { fill.measureText(it) } ?: 0f
+            if (widest <= maxW) break
+            fPx -= 0.6f
+        }
+        fPx = max(10.5f, fPx)
+        fill.textSize = fPx
+
+        val baseY = cap.capCy + cap.rect.height() * 0.5f + 32f + lerp(12.0, 0.0, cIn).toFloat()
+        val dw = min(cap.rect.width() * 0.34f, 112f) * cIn.toFloat()
+        fill.shader = LinearGradient(
+            cx - dw * 0.5f, baseY - 17f, cx + dw * 0.5f, baseY - 17f,
+            intArrayOf(Color.TRANSPARENT, withAlpha(bright, 0.45 * cAl), Color.TRANSPARENT),
+            floatArrayOf(0f, 0.5f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(cx - dw * 0.5f, baseY - 17f, cx + dw * 0.5f, baseY - 15.8f, fill)
+        fill.shader = null
+
+        val fm = fill.fontMetrics
+        val middleOffset = -(fm.ascent + fm.descent) * 0.5f
+        fill.color = withAlpha(Color.rgb(234, 244, 254), 0.92 * cAl)
+        fill.setShadowLayer(12f, 0f, 0f, withAlpha(Color.BLACK, 0.65 * cAl))
+        lines.forEachIndexed { idx, row ->
+            canvas.drawText(row, cx, baseY + idx * (fPx * 1.42f) + middleOffset, fill)
+        }
+        fill.clearShadowLayer()
         fill.textAlign = Paint.Align.LEFT
     }
 
-    private fun drawCursor(canvas: Canvas, cap: Capsule, t: Double, accent: Int, bright: Int) {
-        val alpha = smoother(1.86, 2.02, t) * (1.0 - smoother(2.90, 3.16, t))
-        if (alpha <= .005) return
-        val startX = cap.buttonRect.centerX() + 50f
-        val startY = cap.buttonRect.centerY() + 102f
-        val endX = cap.buttonRect.centerX() + 8f
-        val endY = cap.buttonRect.centerY() + 4f
+    private fun drawCursor(canvas: Canvas, cap: Capsule, t: Double, endFade: Double) {
+        val curAl = smooth(1.86, 2.02, t) * (1.0 - smooth(2.90, 3.16, t)) * endFade
+        if (curAl <= 0.01) return
+        val clickT = 2.28
+        val sx = cap.btnCx + 50f
+        val sy = cap.capCy + 102f
+        val tx = cap.btnCx + 9f
+        val ty = cap.capCy + 4f
         val x: Double
         val y: Double
         if (t < 2.22) {
-            val p = expInOut(inv(1.86, 2.22, t))
-            val q = 1.0 - p
-            x = q.pow(3) * startX + 3*q*q*p*(startX-14) + 3*q*p*p*(endX+22) + p.pow(3)*endX
-            y = q.pow(3) * startY + 3*q*q*p*(startY-46) + 3*q*p*p*(endY+24) + p.pow(3)*endY
+            val u = expInOut(inv(1.86, 2.22, t))
+            val iu = 1.0 - u
+            x = iu * iu * iu * sx + 3 * iu * iu * u * (sx - 14) + 3 * iu * u * u * (tx + 22) + u * u * u * tx
+            y = iu * iu * iu * sy + 3 * iu * iu * u * (sy - 46) + 3 * iu * u * u * (ty + 24) + u * u * u * ty
         } else {
-            val p = exp3(inv(2.74, 3.16, t))
-            x = lerp(endX.toDouble(), endX + 44.0, p)
-            y = lerp(endY.toDouble(), endY + 58.0, p)
+            val ex = expIn3(inv(2.74, 3.16, t))
+            x = lerp(tx.toDouble(), tx + 44.0, ex)
+            y = lerp(ty.toDouble(), ty + 58.0, ex)
         }
-        val press = when {
-            t in 2.26..2.33 -> lerp(1.0, .78, exp3(inv(2.26, 2.33, t)))
-            t in 2.33..2.46 -> lerp(.78, 1.0, spring(inv(2.33, 2.46, t)))
+        val cSc = when {
+            t >= clickT - 0.02 && t < clickT + 0.05 -> lerp(1.0, 0.78, exp3(inv(clickT - 0.02, clickT + 0.05, t)))
+            t >= clickT + 0.05 && t < clickT + 0.18 -> lerp(0.78, 1.0, spring(inv(clickT + 0.05, clickT + 0.18, t)))
             else -> 1.0
         }.toFloat()
+
         canvas.save()
         canvas.translate(x.toFloat(), y.toFloat())
-        canvas.scale(press, press)
+        canvas.scale(cSc, cSc)
         val path = Path().apply {
             moveTo(0f, 0f); lineTo(0f, 20f); lineTo(5f, 15.6f); lineTo(8.5f, 23.2f)
             lineTo(11.4f, 21.8f); lineTo(8.1f, 14.4f); lineTo(14.2f, 14.4f); close()
         }
-        fill.color = withAlpha(Color.WHITE, alpha)
-        fill.setShadowLayer(12f, 0f, 4f, Color.argb(140, 0, 0, 0))
+        fill.shader = null
+        fill.color = withAlpha(Color.rgb(248, 252, 255), curAl)
+        fill.setShadowLayer(12f, 0f, 4f, withAlpha(Color.BLACK, 0.58 * curAl))
         canvas.drawPath(path, fill)
         fill.clearShadowLayer()
-        line.color = withAlpha(Color.rgb(5, 11, 23), alpha)
-        line.strokeWidth = 1.4f
+        line.shader = null
+        line.color = withAlpha(Color.rgb(6, 12, 24), 0.88 * curAl)
+        line.strokeWidth = 1.45f
         canvas.drawPath(path, line)
         canvas.restore()
     }
 
-    private fun drawOrbs(canvas: Canvas, cx: Float, cy: Float, dimension: Float, progress: Double, alpha: Double,
-                         accent: Int, bright: Int, back: Boolean) {
+    private fun drawOrbs(
+        canvas: Canvas,
+        cx: Float,
+        cy: Float,
+        dimension: Float,
+        progress: Double,
+        alpha: Double,
+        accent: Int,
+        bright: Int,
+        cream: Int,
+        back: Boolean
+    ) {
+        val col = if (back) accent else bright
+        val r0 = if (back) 4.4 else 5.8
+        val r1 = if (back) 2.0 else 2.6
+        val lw = if (back) 2.5 else 3.7
+        val op = if (back) 0.68 else 0.96
+        val al = alpha * op
+        if (al <= 0.01) return
+
         for (i in 0 until 6) {
             val startPhase = if (back) FX_TAU / 12.0 else 0.0
             val direction = if (back) -1.0 else 1.0
             fun point(p: Double): Pair<Float, Float> {
-                val radius = dimension * (if (back) .49f else .59f) * if (p < .16) exp3(p / .16).toFloat() else
-                    (1.0 - expIn3((p - .16) / .84)).toFloat()
-                val angle = i / 6.0 * FX_TAU + startPhase + direction * expInOut(p) * if (back) 1.85 else 2.25
+                val maxR = dimension * if (back) 0.50f else 0.60f
+                val radius = maxR * if (p < 0.16) {
+                    lerp(0.85, 1.0, exp3(p / 0.16)).toFloat()
+                } else {
+                    (1.0 - expIn3((p - 0.16) / 0.84)).toFloat()
+                }
+                val angle = (i / 6.0) * FX_TAU + startPhase + direction * expInOut(p) * if (back) 1.85 else 2.25
                 return Pair(cx + cos(angle).toFloat() * radius, cy + sin(angle).toFloat() * radius)
             }
-            val tailP = max(0.0, progress - (.05 + .21 * sin(progress * PI)))
+
+            val tailP = max(0.0, progress - (0.05 + 0.21 * sin(progress * PI)))
             val tail = point(tailP)
             val head = point(progress)
-            if (progress > .015) {
+            if (progress > 0.015) {
                 val path = Path()
                 for (step in 0..14) {
                     val pt = point(lerp(tailP, progress, step / 14.0))
                     if (step == 0) path.moveTo(pt.first, pt.second) else path.lineTo(pt.first, pt.second)
                 }
-                line.shader = LinearGradient(tail.first, tail.second, head.first, head.second,
-                    intArrayOf(Color.TRANSPARENT, withAlpha(accent, alpha * .4), withAlpha(if (back) accent else bright, alpha * .9)),
-                    null, Shader.TileMode.CLAMP)
-                line.strokeWidth = (if (back) 2.5f else 3.7f) * (1f - progress.toFloat() * .52f)
+                line.shader = LinearGradient(
+                    tail.first, tail.second, head.first, head.second,
+                    intArrayOf(Color.TRANSPARENT, withAlpha(accent, al * 0.42), withAlpha(col, al * 0.90)),
+                    floatArrayOf(0f, 0.55f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                line.strokeWidth = lerp(lw, lw * 0.48, progress).toFloat()
                 canvas.drawPath(path, line)
                 line.shader = null
             }
-            val radius = (if (back) 4.2 else 5.6).toFloat() * (1f - progress.toFloat() * .52f)
-            fill.shader = RadialGradient(head.first, head.second, radius * 3f,
-                intArrayOf(withAlpha(if (back) accent else bright, alpha * .55), withAlpha(accent, alpha * .14), Color.TRANSPARENT),
-                null, Shader.TileMode.CLAMP)
-            canvas.drawCircle(head.first, head.second, radius * 3f, fill)
+
+            val orbR = max(0.8f, lerp(r0, r1, expIn3(progress)).toFloat())
+            fill.shader = RadialGradient(
+                head.first, head.second, orbR * 3.0f,
+                intArrayOf(withAlpha(col, al * 0.55), withAlpha(accent, al * 0.16), Color.TRANSPARENT),
+                floatArrayOf(0f, 0.5f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            canvas.drawCircle(head.first, head.second, orbR * 3.0f, fill)
             fill.shader = null
-            fill.color = withAlpha(if (back) accent else bright, alpha)
-            canvas.drawCircle(head.first, head.second, max(.7f, radius), fill)
+            fill.color = withAlpha(col, al * 0.98)
+            canvas.drawCircle(head.first, head.second, orbR, fill)
+            fill.color = withAlpha(cream, al * if (back) 0.35 else 0.65)
+            canvas.drawCircle(head.first - orbR * 0.22f, head.second - orbR * 0.22f, orbR * 0.42f, fill)
         }
     }
 
-    private fun drawRings(canvas: Canvas, width: Int, height: Int, cx: Float, cy: Float, dimension: Float,
-                          t: Double, accent: Int, bright: Int) {
-        val definitions = arrayOf(
-            doubleArrayOf(-.06, .98, 3.4, .92),
-            doubleArrayOf(.08, 1.02, 2.2, .80),
-            doubleArrayOf(.14, 1.12, 9.0, .26),
-            doubleArrayOf(.25, 1.08, 1.4, .68)
+    private fun drawRings(
+        canvas: Canvas,
+        width: Float,
+        height: Float,
+        cx: Float,
+        cy: Float,
+        dimension: Float,
+        t: Double,
+        accent: Int,
+        bright: Int
+    ) {
+        data class RingSpec(
+            val delay: Double,
+            val dur: Double,
+            val lw: Double,
+            val col: Int,
+            val a: Double,
+            val rot: Boolean,
+            val soft: Boolean
         )
-        val maximum = kotlin.math.hypot(width.toDouble(), height.toDouble()) * .68
-        definitions.forEachIndexed { index, wave ->
-            val p = inv(ExactTimeline.INTRO_GATHER_T + wave[0], ExactTimeline.INTRO_GATHER_T + wave[0] + wave[1], t)
+        val specs = arrayOf(
+            RingSpec(-0.06, 0.98, 3.4, bright, 0.92, rot = true, soft = false),
+            RingSpec(0.08, 1.02, 2.2, accent, 0.80, rot = false, soft = false),
+            RingSpec(0.14, 1.12, 14.0, accent, 0.22, rot = false, soft = true),
+            RingSpec(0.25, 1.08, 1.4, bright, 0.68, rot = true, soft = false)
+        )
+        val maxR = hypot(width.toDouble(), height.toDouble()) * 0.68
+        line.xfermode = screenXfer
+        specs.forEachIndexed { idx, w ->
+            val p = inv(ExactTimeline.INTRO_GATHER_T + w.delay, ExactTimeline.INTRO_GATHER_T + w.delay + w.dur, t)
             if (p <= 0.0 || p >= 1.0) return@forEachIndexed
-            val radius = (dimension * .025 + exp3(p) * maximum).toFloat()
-            val alpha = (1.0 - p).pow(1.25) * wave[3]
-            line.shader = LinearGradient(cx-radius, cy-radius, cx+radius, cy+radius,
-                intArrayOf(withAlpha(bright, alpha), withAlpha(accent, alpha*.55), withAlpha(bright, alpha*.9)),
-                null, Shader.TileMode.CLAMP)
-            line.strokeWidth = max(.7f, (wave[2] * (1.0 - p * .55)).toFloat())
-            if (index != 2) line.setShadowLayer(14f, 0f, 0f, withAlpha(accent, alpha * .75))
+            val radius = (dimension * 0.025 + exp3(p) * maxR).toFloat()
+            val alpha = (1.0 - p).pow(if (w.soft) 1.5 else 1.25) * w.a
+            if (w.rot && radius > 6f) {
+                val ang = t * if (idx == 0) 2.4 else -1.8
+                val dx = cos(ang).toFloat() * radius
+                val dy = sin(ang).toFloat() * radius
+                line.shader = LinearGradient(
+                    cx + dx, cy + dy, cx - dx, cy - dy,
+                    intArrayOf(withAlpha(bright, alpha), withAlpha(accent, alpha * 0.55), withAlpha(bright, alpha * 0.90)),
+                    floatArrayOf(0f, 0.5f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+            } else {
+                line.shader = null
+                line.color = withAlpha(w.col, alpha)
+            }
+            line.strokeWidth = max(0.7f, (w.lw * (1.0 - p * 0.55)).toFloat())
+            if (!w.soft) line.setShadowLayer(16f, 0f, 0f, withAlpha(accent, alpha * 0.85))
             canvas.drawCircle(cx, cy, radius, line)
             line.clearShadowLayer()
             line.shader = null
         }
+        line.xfermode = null
     }
 
-    private fun drawBackdrop(canvas: Canvas, width: Int, height: Int, time: Double, accent: Int, bright: Int, boost: Double) {
-        canvas.drawColor(Color.rgb(4, 7, 14))
-        val diag = max(width, height).toFloat()
-        fill.shader = RadialGradient(
-            width * (.28 + sin(time * .46) * .14).toFloat(),
-            height * (.28 + cos(time * .40) * .10).toFloat(),
-            diag * (.56 + boost * .14).toFloat(),
-            intArrayOf(withAlpha(accent, .25 + boost * .2), withAlpha(accent, .08), Color.TRANSPARENT),
-            floatArrayOf(0f, .5f, 1f), Shader.TileMode.CLAMP
-        )
-        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fill)
-        fill.shader = RadialGradient(
-            width * (.74 + cos(time * .42) * .14).toFloat(),
-            height * (.72 + sin(time * .36) * .11).toFloat(),
-            diag * (.52 + boost * .12).toFloat(),
-            intArrayOf(withAlpha(bright, .18 + boost * .16), Color.TRANSPARENT),
-            floatArrayOf(0f, 1f), Shader.TileMode.CLAMP
-        )
-        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fill)
+    private fun drawBackdrop(
+        canvas: Canvas,
+        width: Float,
+        height: Float,
+        time: Double,
+        accent: Int,
+        bright: Int,
+        boost: Double
+    ) {
         fill.shader = null
-        motes.forEach { p ->
-            val x = ((p.x + sin(time * .22 + p.phase) * .03) * width).toFloat()
-            val y = ((((p.y - time * p.speed) % 1.0 + 1.0) % 1.0) * height).toFloat()
-            val twinkle = .25 + .75 * (.5 + .5 * sin(time * 2.2 + p.phase)).pow(2.0)
-            fill.color = withAlpha(if (p.radius > 2.2f) bright else accent, .24 * twinkle)
-            canvas.drawCircle(x, y, p.radius, fill)
+        fill.xfermode = null
+        canvas.drawColor(Color.rgb(4, 7, 14))
+        val md = max(width, height)
+        val g1x = width * (0.28 + sin(time * 0.46) * 0.14).toFloat()
+        val g1y = height * (0.28 + cos(time * 0.40) * 0.10).toFloat()
+        fill.shader = RadialGradient(
+            g1x, g1y, md * (0.56 + boost * 0.14).toFloat(),
+            intArrayOf(withAlpha(accent, 0.28 + boost * 0.20), withAlpha(accent, 0.08), Color.TRANSPARENT),
+            floatArrayOf(0f, 0.5f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, width, height, fill)
+
+        val g2x = width * (0.74 + cos(time * 0.42) * 0.14).toFloat()
+        val g2y = height * (0.72 + sin(time * 0.36) * 0.11).toFloat()
+        fill.shader = RadialGradient(
+            g2x, g2y, md * (0.52 + boost * 0.12).toFloat(),
+            intArrayOf(withAlpha(bright, 0.18 + boost * 0.16), Color.TRANSPARENT),
+            floatArrayOf(0f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, width, height, fill)
+        fill.shader = null
+
+        motes.forEach { m ->
+            val px = ((m.x + sin(time * 0.22 + m.phase) * 0.03) * width).toFloat()
+            val py = ((((m.y - time * m.speed) % 1.0 + 1.0) % 1.0) * height).toFloat()
+            val tw = 0.25 + 0.75 * (0.5 + 0.5 * sin(time * 2.2 + m.phase)).pow(2.0)
+            fill.color = withAlpha(if (m.alt) bright else accent, 0.24 * tw)
+            canvas.drawCircle(px, py, m.radius, fill)
         }
-        fill.shader = RadialGradient(width*.5f, height*.5f, diag*.80f,
-            intArrayOf(Color.TRANSPARENT, Color.argb(185, 2, 4, 9)), floatArrayOf(0f, 1f), Shader.TileMode.CLAMP)
-        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fill)
+
+        val vigOuter = md * 0.80f
+        val vigInnerStop = ((min(width, height) * 0.18f) / max(vigOuter, 1f)).coerceIn(0f, 0.9f)
+        fill.shader = RadialGradient(
+            width * 0.5f, height * 0.5f, vigOuter,
+            intArrayOf(Color.TRANSPARENT, Color.TRANSPARENT, withAlpha(Color.rgb(2, 4, 9), 0.74)),
+            floatArrayOf(0f, vigInnerStop, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, width, height, fill)
         fill.shader = null
     }
 
     private fun drawRim(canvas: Canvas, rect: RectF, radius: Float, alpha: Double, accent: Int, bright: Int) {
-        if (alpha <= .008) return
-        line.shader = LinearGradient(rect.left, rect.top, rect.right, rect.bottom,
-            intArrayOf(withAlpha(bright, .90*alpha), withAlpha(accent,.86*alpha), withAlpha(bright,.78*alpha)),
-            null, Shader.TileMode.CLAMP)
+        if (alpha <= 0.008) return
+        line.style = Paint.Style.STROKE
+        line.shader = LinearGradient(
+            rect.left, rect.top, rect.right, rect.bottom,
+            intArrayOf(withAlpha(bright, 0.90 * alpha), withAlpha(accent, 0.88 * alpha), withAlpha(bright, 0.82 * alpha)),
+            floatArrayOf(0f, 0.5f, 1f),
+            Shader.TileMode.CLAMP
+        )
         line.strokeWidth = 2.1f
-        line.setShadowLayer(15f, 0f, 0f, withAlpha(accent, .7*alpha))
+        line.setShadowLayer(16f, 0f, 0f, withAlpha(accent, 0.78 * alpha))
         canvas.drawRoundRect(rect, radius, radius, line)
         line.clearShadowLayer()
         line.shader = null
     }
 
     private fun drawCheck(canvas: Canvas, cx: Float, cy: Float, size: Float, progress: Double, color: Int) {
-        if (progress <= .01) return
-        val ax = cx - size*.45f
-        val ay = cy + size*.04f
-        val bx = cx - size*.12f
-        val by = cy + size*.36f
-        val dx = cx + size*.48f
-        val dy = cy - size*.34f
+        if (progress <= 0.01) return
+        val ax = cx - size * 0.45f
+        val ay = cy + size * 0.04f
+        val bx = cx - size * 0.12f
+        val by = cy + size * 0.36f
+        val dx = cx + size * 0.48f
+        val dy = cy - size * 0.34f
         val path = Path().apply {
             moveTo(ax, ay)
-            if (progress < .42) {
-                val p = progress/.42
-                lineTo(lerp(ax.toDouble(),bx.toDouble(),p).toFloat(), lerp(ay.toDouble(),by.toDouble(),p).toFloat())
+            if (progress <= 0.42) {
+                val p = progress / 0.42
+                lineTo(lerp(ax.toDouble(), bx.toDouble(), p).toFloat(), lerp(ay.toDouble(), by.toDouble(), p).toFloat())
             } else {
-                lineTo(bx,by)
-                val p = min(1.0,(progress-.42)/.58)
-                lineTo(lerp(bx.toDouble(),dx.toDouble(),p).toFloat(), lerp(by.toDouble(),dy.toDouble(),p).toFloat())
+                lineTo(bx, by)
+                val p = min(1.0, (progress - 0.42) / 0.58)
+                lineTo(lerp(bx.toDouble(), dx.toDouble(), p).toFloat(), lerp(by.toDouble(), dy.toDouble(), p).toFloat())
             }
         }
+        line.shader = null
         line.color = color
-        line.strokeWidth = 2.2f
-        canvas.drawPath(path,line)
+        line.strokeWidth = 2.1f
+        canvas.drawPath(path, line)
     }
 
     private fun typingTimes(text: String): List<Double> {
-        val weight = text.mapIndexed { i, c ->
-            val jitter = .78 + (((i*37+13)%11)/11.0)*.44
-            val charWeight = when(c) { ' ', '.', '_', '-' -> 1.36; '@' -> 1.15; else -> 1.0 }
-            charWeight*jitter
+        val weights = text.mapIndexed { i, c ->
+            val jitter = 0.78 + (((i * 37 + 13) % 11) / 11.0) * 0.44
+            val charWeight = when (c) {
+                ' ', '.', '_', '-' -> 1.36
+                '@' -> 1.15
+                else -> 1.0
+            }
+            charWeight * jitter
         }
-        val total = max(1e-4, weight.sum())
+        val total = max(1e-4, weights.sum())
         var sum = 0.0
-        val span = (text.length * .066).coerceIn(.50, .98)
-        return weight.map { w -> sum += w; .80 + sum/total * span }
+        val span = (text.length * 0.066).coerceIn(0.50, 0.98)
+        return weights.map { w -> sum += w; 0.80 + (sum / total) * span }
     }
 
-    private fun portalRect(width: Int, height: Int, config: ExportConfig, lrc: Boolean): RectF {
-        if (lrc) {
-            val sw = stageWidth(width, height, config.formatMode)
-            val sh = stageHeight(width, height, config.formatMode)
-            val w = sw*.80f
-            val h = sh * if (config.formatMode == VideoFormatMode.PORTRAIT_916) .58f else .64f
-            return RectF(width*.5f-w*.5f,height*.5f-h*.5f,width*.5f+w*.5f,height*.5f+h*.5f)
+    private fun stageBounds(fxW: Float, fxH: Float, mode: VideoFormatMode): StageBounds {
+        val isVert = mode == VideoFormatMode.PORTRAIT_916
+        val w = if (isVert) min(fxW, fxH * 9f / 16f) else min(fxW, fxH * 16f / 9f)
+        val h = if (isVert) min(fxH, fxW * 16f / 9f) else min(fxH, fxW * 9f / 16f)
+        return StageBounds((fxW - w) * 0.5f, (fxH - h) * 0.5f, w, h, fxW * 0.5f, fxH * 0.5f, isVert)
+    }
+
+    private fun fitFont(text: String, maxWidth: Float, start: Float, minimum: Float): Float {
+        var size = start
+        fill.textSize = size
+        while (size > minimum && fill.measureText(text) > maxWidth) {
+            size -= 0.7f
+            fill.textSize = size
         }
-        val s = width/400f
-        val w = if (config.formatMode == VideoFormatMode.PORTRAIT_916) min(width*.90f,440f*s) else min(width*.91f,height*2.08f*.82f)
-        val h = if (config.formatMode == VideoFormatMode.PORTRAIT_916) min(height*.76f,w*1.28f) else w/2.08f
-        val top = height*.5f-h*.5f-if(config.formatMode==VideoFormatMode.PORTRAIT_916) h*.04f else 0f
-        return RectF(width*.5f-w*.5f,top,width*.5f+w*.5f,top+h)
+        return max(minimum, size)
     }
 
-    private fun portalRadius(rect: RectF, config: ExportConfig): Float {
-        val size = min(rect.width(),rect.height())
-        return if(config.formatMode==VideoFormatMode.PORTRAIT_916) min(26f,max(16f,size*.046f)) else min(30f,max(12f,size*.02f))
-    }
-
-    private fun stageWidth(w:Int,h:Int,mode:VideoFormatMode):Float =
-        if(mode==VideoFormatMode.PORTRAIT_916) min(w.toFloat(),h*9f/16f) else min(w.toFloat(),h*16f/9f)
-    private fun stageHeight(w:Int,h:Int,mode:VideoFormatMode):Float =
-        if(mode==VideoFormatMode.PORTRAIT_916) min(h.toFloat(),w*16f/9f) else min(h.toFloat(),w*9f/16f)
-
-    private fun fitFont(text:String,maxWidth:Float,start:Float,minimum:Float):Float {
-        var size=start
-        fill.textSize=size
-        while(size>minimum && fill.measureText(text)>maxWidth){ size-=.6f; fill.textSize=size }
-        return max(minimum,size)
-    }
-    private fun wrap(text:String,maxWidth:Float,paint:Paint):List<String>{
-        val words=text.trim().split(Regex("\\s+")).filter{it.isNotEmpty()}
-        val rows=ArrayList<String>(); var current=""
-        words.forEach { word ->
-            val next=if(current.isEmpty()) word else current+" "+word
-            if(current.isNotEmpty() && paint.measureText(next)>maxWidth){ rows+=current; current=word } else current=next
+    private fun wrap(text: String, maxWidth: Float, paint: Paint): List<String> {
+        val words = text.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (words.isEmpty()) return emptyList()
+        val rows = ArrayList<String>()
+        var current = ""
+        var index = 0
+        while (index < words.size) {
+            val w = words[index]
+            val test = if (current.isEmpty()) w else "$current $w"
+            if (paint.measureText(test) <= maxWidth || current.isEmpty()) {
+                current = test
+                index++
+            } else {
+                if (rows.size == 1) {
+                    current += " " + words.subList(index, words.size).joinToString(" ")
+                    break
+                }
+                rows += current
+                current = w
+                index++
+            }
         }
-        if(current.isNotEmpty()) rows+=current
-        if(rows.size<=2)return rows
-        return listOf(rows[0], rows.drop(1).joinToString(" ").let { fitText(it,maxWidth,paint) })
-    }
-    private fun fitText(text:String,width:Float,paint:Paint):String{
-        var end=text.length
-        while(end>1 && paint.measureText(text.substring(0,end)+"…")>width)end--
-        return if(end==text.length) text else text.substring(0,end)+"…"
+        if (current.isNotEmpty()) rows += current
+        return rows
     }
 
-    private fun inv(a:Double,b:Double,t:Double)=((t-a)/max(1e-5,b-a)).coerceIn(0.0,1.0)
-    private fun smoother(a:Double,b:Double,t:Double):Double { val x=inv(a,b,t); return x*x*x*(x*(x*6-15)+10) }
-    private fun pulse(a:Double,b:Double,t:Double):Double { val x=inv(a,b,t); return if(x<=0||x>=1) 0.0 else sin(x*PI) }
-    private fun exp3(t:Double):Double=1-(1-t.coerceIn(0.0,1.0)).pow(3.0)
-    private fun exp5(t:Double):Double=1-(1-t.coerceIn(0.0,1.0)).pow(5.0)
-    private fun expIn3(t:Double)=t.coerceIn(0.0,1.0).pow(3.0)
-    private fun expInOut(t:Double):Double {
-        val x=t.coerceIn(0.0,1.0)
-        return if(x<.5) 4*x*x*x else 1-(-2*x+2).pow(3.0)/2
+    private fun inv(a: Double, b: Double, t: Double) = ((t - a) / max(1e-5, b - a)).coerceIn(0.0, 1.0)
+    private fun smooth(a: Double, b: Double, t: Double): Double {
+        val x = inv(a, b, t)
+        return x * x * (3.0 - 2.0 * x)
     }
-    private fun expEase(t:Double):Double {
-        val x=t.coerceIn(0.0,1.0); if(x==0.0||x==1.0)return x
-        return if(x<.5) 2.0.pow(20*x-10)*.5 else (2-2.0.pow(-20*x+10))*.5
+    private fun smoother(a: Double, b: Double, t: Double): Double {
+        val x = inv(a, b, t)
+        return x * x * x * (x * (x * 6.0 - 15.0) + 10.0)
     }
-    private fun spring(t:Double):Double {
-        val x=t.coerceIn(0.0,1.0); if(x==0.0||x==1.0)return x
-        return 2.0.pow(-9.2*x)*sin((x*9.2-.75)*(2*PI/3))*(1-x*x)+1
+    private fun pulse(a: Double, b: Double, t: Double): Double {
+        val x = inv(a, b, t)
+        return if (x <= 0.0 || x >= 1.0) 0.0 else sin(x * PI)
     }
-    private fun lerp(a:Double,b:Double,t:Double)=a+(b-a)*t
-    private fun withAlpha(color:Int,alpha:Double)=Color.argb((alpha.coerceIn(0.0,1.0)*255).toInt(),Color.red(color),Color.green(color),Color.blue(color))
-
+    private fun exp3(t: Double): Double = 1.0 - (1.0 - t.coerceIn(0.0, 1.0)).pow(3.0)
+    private fun exp5(t: Double): Double = 1.0 - (1.0 - t.coerceIn(0.0, 1.0)).pow(5.0)
+    private fun expIn3(t: Double) = t.coerceIn(0.0, 1.0).pow(3.0)
+    private fun expInOut(t: Double): Double {
+        val x = t.coerceIn(0.0, 1.0)
+        return if (x < 0.5) 4.0 * x * x * x else 1.0 - (-2.0 * x + 2.0).pow(3.0) / 2.0
+    }
+    private fun expEase(t: Double): Double {
+        val x = t.coerceIn(0.0, 1.0)
+        if (x == 0.0 || x == 1.0) return x
+        return if (x < 0.5) 2.0.pow(20.0 * x - 10.0) * 0.5 else (2.0 - 2.0.pow(-20.0 * x + 10.0)) * 0.5
+    }
+    private fun spring(t: Double): Double {
+        val x = t.coerceIn(0.0, 1.0)
+        if (x == 0.0 || x == 1.0) return x
+        return 2.0.pow(-9.2 * x) * sin((x * 9.2 - 0.75) * (FX_TAU / 3.0)) * (1.0 - x * x) + 1.0
+    }
+    private fun lerp(a: Double, b: Double, t: Double) = a + (b - a) * t
+    private fun withAlpha(color: Int, alpha: Double) =
+        Color.argb((alpha.coerceIn(0.0, 1.0) * 255.0).toInt(), Color.red(color), Color.green(color), Color.blue(color))
 }

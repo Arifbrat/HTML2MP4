@@ -11,61 +11,80 @@ import android.opengl.GLUtils
 import android.opengl.Matrix
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.nio.FloatBuffer
 import java.util.LinkedHashMap
-import kotlin.math.PI
 import kotlin.math.atan
 import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 
 /**
- * T07/W18 LRC renderer. Each word is a premultiplied texture on its own GLES3
- * perspective quad: the line uses a rotateX flip while words gather from Z=-260px.
+ * T07 (3D rotateX flip) + W18 (3D depth Z=-260px gather) LRC renderer.
+ * Uses PlayerLayout for exact portrait/landscape alignment, Inter Bold 700,
+ * sequential 0.21s line exit before enter, double CSS text-shadow without clipping,
+ * and stage-level perspective transforms synced with the LRC glass islands.
  */
 class LrcPerspectiveRenderer(private val context: Context) {
-    private data class WordTexture(val texture: Int, val width: Float, val height: Float, val pad: Float)
-    private data class PlacedWord(val text: String, val x: Float, val y: Float, val texture: WordTexture)
+    private data class WordTexture(
+        val texture: Int,
+        val rawWidth: Float,
+        val bitmapWidth: Float,
+        val bitmapHeight: Float
+    )
 
     private val cache = LinkedHashMap<String, WordTexture>(96, 0.75f, true)
     private var program = 0
     private var vao = 0
     private var vbo = 0
+    private var uTextureLoc = -1
+    private var uOpacityLoc = -1
+    private var uMvpLoc = -1
     private var initialized = false
-    private var font = Typeface.DEFAULT_BOLD
+    private var font: Typeface = Typeface.DEFAULT_BOLD
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
         color = Color.WHITE
         textAlign = Paint.Align.LEFT
         isFilterBitmap = true
     }
-    private val vertexData = ByteBuffer.allocateDirect(4 * 5 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
+
     private val projection = FloatArray(16)
     private val view = FloatArray(16)
     private val viewProjection = FloatArray(16)
     private val model = FloatArray(16)
     private val mvp = FloatArray(16)
-    private val look = FloatArray(3)
-    private var fontPx = 0f
-    private var scale = 1f
-    private var screenWidth = 1
-    private var screenHeight = 1
-    private var maximumWidth = 1f
-    private var textCenterX = 1f
-    private var textCenterY = 1f
 
     fun initialize() {
         if (initialized) return
-        font = InterFonts.load(context).semiBold
+        font = InterFonts.load(context).bold
         program = link(VERTEX_SHADER, FRAGMENT_SHADER)
+        uTextureLoc = GLES30.glGetUniformLocation(program, "uTexture")
+        uOpacityLoc = GLES30.glGetUniformLocation(program, "uOpacity")
+        uMvpLoc = GLES30.glGetUniformLocation(program, "uMvp")
+
         val arrays = IntArray(1)
         GLES30.glGenVertexArrays(1, arrays, 0)
         vao = arrays[0]
         val buffers = IntArray(1)
         GLES30.glGenBuffers(1, buffers, 0)
         vbo = buffers[0]
+
+        val quad = floatArrayOf(
+            -1f, -1f, 0f, 0f, 1f,
+             1f, -1f, 0f, 1f, 1f,
+            -1f,  1f, 0f, 0f, 0f,
+             1f,  1f, 0f, 1f, 0f
+        )
+        val quadBuffer = ByteBuffer.allocateDirect(quad.size * 4)
+            .order(ByteOrder.nativeOrder())
+            .asFloatBuffer()
+            .apply {
+                put(quad)
+                position(0)
+            }
+
         GLES30.glBindVertexArray(vao)
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vbo)
-        GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, 4 * 5 * 4, null, GLES30.GL_DYNAMIC_DRAW)
+        GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, quad.size * 4, quadBuffer, GLES30.GL_STATIC_DRAW)
         GLES30.glEnableVertexAttribArray(0)
         GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, 5 * 4, 0)
         GLES30.glEnableVertexAttribArray(1)
@@ -82,56 +101,97 @@ class LrcPerspectiveRenderer(private val context: Context) {
         lines: List<LyricLine>,
         formatMode: VideoFormatMode,
         visible: Boolean,
-        accent: Int
+        accent: Int,
+        lyricRowCount: Int = 1,
+        stageScale: Float = 1f,
+        stageOffsetYCss: Float = 0f,
+        cardAlpha: Float = 1f,
+        instantMode: Boolean = false
     ) {
-        if (!initialized || !visible || lines.isEmpty()) return
+        if (!initialized || !visible || lines.isEmpty() || cardAlpha <= 0.001f) return
         val lyricTime = clipStartSec + sequenceTimeSec
         val active = lines.indexOfLast { it.timeSec <= lyricTime }
         if (active < 0) return
 
-        screenWidth = width
-        screenHeight = height
-        scale = if (formatMode == VideoFormatMode.PORTRAIT_916) width / 400f else height / 400f
-        val vertical = formatMode == VideoFormatMode.PORTRAIT_916
-        fontPx = (if (vertical) 34f else 29f) * scale
-        maximumWidth = if (vertical) {
-            width * 0.86f
-        } else {
-            min(width * 0.44f, fontPx * 17f * 0.60f)
-        }
-        textCenterX = if (vertical) width * 0.5f else width * 0.25f
-        val cssHeight = height / scale
-        val lyricHeight = if (vertical) (cssHeight * 0.16f).coerceIn(84f, 140f) * scale else height * 0.62f
-        val stagePad = if (vertical) 36f * scale else 0f
-        textCenterY = if (vertical) stagePad + lyricHeight * 0.5f else height * 0.50f
+        val layout = PlayerLayout.computeLrc(width, height, formatMode, lyricRowCount)
+        val scale = layout.cssScale
+        val activeLine = lines[active]
+        val nextLine = lines.getOrNull(active + 1)
+        val lineDuration = nextLine?.let { max(1.0, it.timeSec - activeLine.timeSec) } ?: 3.6
+        val currentElapsed = (lyricTime - activeLine.timeSec).coerceAtLeast(0.0)
+        val isInitialAtStart = activeLine.timeSec <= clipStartSec
+        val previous = if (active > 0 && !isInitialAtStart && !instantMode) lines[active - 1] else null
 
-        val nextLineTime = lines.getOrNull(active + 1)?.timeSec ?: (lines[active].timeSec + 1.2)
-        val lineDuration = (nextLineTime - lines[active].timeSec).coerceAtLeast(0.12)
-        val currentElapsed = (lyricTime - lines[active].timeSec).coerceAtLeast(0.0)
-        val enterProgress = cubicBezier((currentElapsed / 0.62).coerceIn(0.0, 1.0), 0.16, 1.0, 0.3, 1.0)
-        val enterRotation = -80.0 * (1.0 - enterProgress)
-        val enterY = -22.0 * scale * (1.0 - enterProgress)
-        val enterAlpha = enterProgress.toFloat()
-
-        val previous = lines.getOrNull(active - 1)
-        if (previous != null && currentElapsed < 0.21) {
-            val exitP = cubicBezier((currentElapsed / 0.21).coerceIn(0.0, 1.0), 0.42, 0.0, 1.0, 1.0)
-            drawLine(
-                previous.text, width, height, formatMode, accent,
-                rotationX = 72.0 * exitP,
-                translateY = 16.0 * scale * exitP,
-                alpha = (1.0 - exitP).toFloat(),
-                wordDuration = 1.2,
-                elapsed = 2.0
+        // Exit previous line first for 0.21s (HTML tx-exit-flipx), then enter current line.
+        if (previous != null && currentElapsed < EXIT_DUR_SEC) {
+            val exitP = ExactTimeline.cubicBezier(
+                (currentElapsed / EXIT_DUR_SEC).coerceIn(0.0, 1.0),
+                0.42, 0.0, 1.0, 1.0
             )
+            // CSS rotateX(+72deg) translateY(-16px) -> GL rotateX(-72deg) translateY(+16px)
+            drawLine(
+                text = previous.text,
+                width = width,
+                height = height,
+                layout = layout,
+                scale = scale,
+                accent = accent,
+                glRotateX = (-72.0 * exitP).toFloat(),
+                glTranslateY = (16.0 * scale * exitP).toFloat(),
+                alpha = ((1.0 - exitP) * cardAlpha).toFloat(),
+                wordDuration = 1.2,
+                elapsed = 5.0,
+                instant = true,
+                stageScale = stageScale,
+                stageOffsetYCss = stageOffsetYCss
+            )
+            return
         }
+
+        val enterDelay = if (previous != null) EXIT_DUR_SEC else 0.0
+        val enterElapsed = currentElapsed - enterDelay
+        if (enterElapsed < 0.0) return
+
+        if (isInitialAtStart || instantMode) {
+            drawLine(
+                text = activeLine.text,
+                width = width,
+                height = height,
+                layout = layout,
+                scale = scale,
+                accent = accent,
+                glRotateX = 0f,
+                glTranslateY = 0f,
+                alpha = cardAlpha,
+                wordDuration = lineDuration,
+                elapsed = 5.0,
+                instant = true,
+                stageScale = stageScale,
+                stageOffsetYCss = stageOffsetYCss
+            )
+            return
+        }
+
+        val enterP = ExactTimeline.cubicBezier(
+            (enterElapsed / ENTER_DUR_SEC).coerceIn(0.0, 1.0),
+            0.16, 1.0, 0.3, 1.0
+        )
+        // CSS rotateX(-80deg) translateY(+22px) -> GL rotateX(+80deg) translateY(-22px)
         drawLine(
-            lines[active].text, width, height, formatMode, accent,
-            rotationX = enterRotation,
-            translateY = enterY,
-            alpha = enterAlpha,
+            text = activeLine.text,
+            width = width,
+            height = height,
+            layout = layout,
+            scale = scale,
+            accent = accent,
+            glRotateX = (80.0 * (1.0 - enterP)).toFloat(),
+            glTranslateY = (-22.0 * scale * (1.0 - enterP)).toFloat(),
+            alpha = (enterP * cardAlpha).toFloat(),
             wordDuration = lineDuration,
-            elapsed = currentElapsed
+            elapsed = enterElapsed,
+            instant = false,
+            stageScale = stageScale,
+            stageOffsetYCss = stageOffsetYCss
         )
     }
 
@@ -139,49 +199,74 @@ class LrcPerspectiveRenderer(private val context: Context) {
         text: String,
         width: Int,
         height: Int,
-        formatMode: VideoFormatMode,
+        layout: PlayerLayout.LrcLayout,
+        scale: Float,
         accent: Int,
-        rotationX: Double,
-        translateY: Double,
+        glRotateX: Float,
+        glTranslateY: Float,
         alpha: Float,
         wordDuration: Double,
-        elapsed: Double
+        elapsed: Double,
+        instant: Boolean,
+        stageScale: Float,
+        stageOffsetYCss: Float
     ) {
         if (text.isBlank() || alpha <= 0.001f) return
-        val words = text.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val words = text.trim().split(WHITESPACE).filter { it.isNotEmpty() }
         if (words.isEmpty()) return
-        paint.textSize = fontPx
+
+        val fontPx = layout.lyricFontPx
         paint.typeface = font
+        paint.textSize = fontPx
+        paint.letterSpacing = LETTER_SPACING_EM
         paint.color = Color.WHITE
-        paint.setShadowLayer(fontPx * 0.30f, 0f, fontPx * 0.10f, Color.argb(125, Color.red(accent), Color.green(accent), Color.blue(accent)))
-        val pad = max(3f, fontPx * 0.08f)
-        val space = paint.measureText(" ") * 0.75f
-        val textures = words.map { word -> wordTexture(word, fontPx, pad, accent) }
+
+        val padPx = max(6, ceil(26f * scale).toInt())
+        val space = paint.measureText(" ")
+        val chLimit = if (layout.portrait) 16f else 17f
+        val wrapMaxW = max(
+            fontPx,
+            min(layout.lyricZoneWidth, chLimit * paint.measureText("0")) - 2f * 0.12f * fontPx
+        )
+
+        val textures = words.map { word -> wordTexture(word, fontPx, scale, padPx, accent) }
         val rows = ArrayList<MutableList<Int>>()
         val rowWidths = ArrayList<Float>()
         var currentRow = ArrayList<Int>()
         var currentWidth = 0f
-        for (index in words.indices) {
-            val wordWidth = textures[index].width
-            val extra = if (currentRow.isEmpty()) wordWidth else space + wordWidth
-            if (currentRow.isNotEmpty() && currentWidth + extra > maximumWidth) {
+        for (i in words.indices) {
+            val ww = textures[i].rawWidth
+            val extra = if (currentRow.isEmpty()) ww else space + ww
+            if (currentRow.isNotEmpty() && currentWidth + extra > wrapMaxW) {
                 rows += currentRow
                 rowWidths += currentWidth
                 currentRow = ArrayList()
                 currentWidth = 0f
             }
             if (currentRow.isNotEmpty()) currentWidth += space
-            currentRow += index
-            currentWidth += wordWidth
+            currentRow += i
+            currentWidth += ww
         }
         if (currentRow.isNotEmpty()) {
             rows += currentRow
             rowWidths += currentWidth
         }
 
-        val lineHeight = fontPx * 1.28f
-        val topStart = textCenterY - (rows.size - 1) * lineHeight * 0.5f
-        val stepMs = (wordDuration.coerceAtLeast(1.2) * 420.0 / words.size).toInt().coerceIn(24, 85)
+        val lineHeight = layout.lyricLineHeight
+        val firstRowCenterY = layout.lyricCenterY - (rows.size - 1) * lineHeight * 0.5f
+        val blockWidth = rowWidths.maxOrNull() ?: 0f
+        val leftPadPx = 0.12f * fontPx
+        val blockCenterX = if (layout.portrait) {
+            layout.lyricCenterX
+        } else {
+            layout.lyricZoneLeft + leftPadPx + blockWidth * 0.5f
+        }
+        val blockCenterY = layout.lyricCenterY
+
+        val stepMs = floor((max(wordDuration, 1.2) * 420.0) / max(words.size, 1))
+            .toInt()
+            .coerceIn(24, 85)
+
         val cameraZ = 720f * scale
         val fovy = Math.toDegrees(2.0 * atan(height / (2.0 * cameraZ))).toFloat()
         Matrix.perspectiveM(projection, 0, fovy, width.toFloat() / height.toFloat(), 1f, 10000f * scale)
@@ -193,84 +278,119 @@ class LrcPerspectiveRenderer(private val context: Context) {
         GLES30.glEnable(GLES30.GL_BLEND)
         GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA)
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
-        GLES30.glUniform1i(GLES30.glGetUniformLocation(program, "uTexture"), 0)
-        val opacityLocation = GLES30.glGetUniformLocation(program, "uOpacity")
-        val mvpLocation = GLES30.glGetUniformLocation(program, "uMvp")
+        GLES30.glDisable(GLES30.GL_CULL_FACE)
+        GLES30.glUniform1i(uTextureLoc, 0)
 
+        val stageOffsetYGl = -stageOffsetYCss * scale
         rows.forEachIndexed { rowIndex, row ->
-            var x = textCenterX - rowWidths[rowIndex] * 0.5f
-            val rowTop = topStart + rowIndex * lineHeight
+            var cursorX = if (layout.portrait) {
+                layout.lyricCenterX - rowWidths[rowIndex] * 0.5f
+            } else {
+                layout.lyricZoneLeft + leftPadPx
+            }
+            val rowCenterY = firstRowCenterY + rowIndex * lineHeight
             row.forEach { wordIndex ->
                 val tex = textures[wordIndex]
-                val word = words[wordIndex]
-                val wordWidth = tex.width
-                val wordHeight = tex.height
-                val delaySec = wordIndex * stepMs / 1000.0
-                val wordProgress = cubicBezier(((elapsed - delaySec) / 0.58).coerceIn(0.0, 1.0), 0.16, 1.0, 0.3, 1.0)
+                val wordProgress = if (instant) {
+                    1.0
+                } else {
+                    val delaySec = (wordIndex * stepMs) / 1000.0
+                    ExactTimeline.cubicBezier(
+                        ((elapsed - delaySec) / WORD_DUR_SEC).coerceIn(0.0, 1.0),
+                        0.16, 1.0, 0.3, 1.0
+                    )
+                }
                 val wordScale = (0.54 + 0.46 * wordProgress).toFloat()
                 val z = (-260.0 * scale * (1.0 - wordProgress)).toFloat()
                 val wordAlpha = alpha * wordProgress.toFloat()
                 if (wordAlpha > 0.001f) {
-                    val centerX = x + wordWidth * 0.5f
-                    val centerYTop = rowTop + lineHeight * 0.5f
+                    val wordCenterX = cursorX + tex.rawWidth * 0.5f
                     Matrix.setIdentityM(model, 0)
-                    Matrix.translateM(model, 0, centerX, height * 0.5f - centerYTop + translateY.toFloat(), z)
-                    Matrix.rotateM(model, 0, rotationX.toFloat(), 1f, 0f, 0f)
-                    Matrix.scaleM(model, 0, wordWidth * 0.5f * wordScale, wordHeight * 0.5f * wordScale, 1f)
+                    Matrix.translateM(model, 0, 0f, stageOffsetYGl, 0f)
+                    Matrix.scaleM(model, 0, stageScale, stageScale, 1f)
+                    Matrix.translateM(
+                        model, 0,
+                        blockCenterX - width * 0.5f,
+                        height * 0.5f - blockCenterY + glTranslateY,
+                        0f
+                    )
+                    Matrix.rotateM(model, 0, glRotateX, 1f, 0f, 0f)
+                    Matrix.translateM(
+                        model, 0,
+                        wordCenterX - blockCenterX,
+                        blockCenterY - rowCenterY,
+                        z
+                    )
+                    Matrix.scaleM(
+                        model, 0,
+                        tex.bitmapWidth * 0.5f * wordScale,
+                        tex.bitmapHeight * 0.5f * wordScale,
+                        1f
+                    )
                     Matrix.multiplyMM(mvp, 0, viewProjection, 0, model, 0)
-                    GLES30.glUniformMatrix4fv(mvpLocation, 1, false, mvp, 0)
-                    GLES30.glUniform1f(opacityLocation, wordAlpha)
+                    GLES30.glUniformMatrix4fv(uMvpLoc, 1, false, mvp, 0)
+                    GLES30.glUniform1f(uOpacityLoc, wordAlpha)
                     GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
                     GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex.texture)
-                    uploadQuad()
                     GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
                 }
-                x += wordWidth + space
+                cursorX += tex.rawWidth + space
             }
         }
         GLES30.glBindVertexArray(0)
         GLES30.glDisable(GLES30.GL_BLEND)
     }
 
-    private fun uploadQuad() {
-        vertexData.clear()
-        vertexData.put(floatArrayOf(
-            -1f, -1f, 0f, 0f, 1f,
-             1f, -1f, 0f, 1f, 1f,
-            -1f,  1f, 0f, 0f, 0f,
-             1f,  1f, 0f, 1f, 0f
-        ))
-        vertexData.position(0)
-        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vbo)
-        GLES30.glBufferSubData(GLES30.GL_ARRAY_BUFFER, 0, 4 * 5 * 4, vertexData)
-    }
-
-    private fun wordTexture(word: String, size: Float, pad: Float, accent: Int): WordTexture {
-        val key = word + "|" + size.toInt() + "|" + pad.toInt()
+    private fun wordTexture(
+        word: String,
+        size: Float,
+        scale: Float,
+        padPx: Int,
+        accent: Int
+    ): WordTexture {
+        val sizeKey = (size * 10f).toInt()
+        val key = "$word|$sizeKey|$accent|$padPx"
         cache[key]?.let { return it }
-        paint.textSize = size
+
         paint.typeface = font
+        paint.textSize = size
+        paint.letterSpacing = LETTER_SPACING_EM
         paint.color = Color.WHITE
         val metrics = paint.fontMetrics
-        val width = max(1, ceil(paint.measureText(word) + pad * 2f).toInt())
-        val height = max(1, ceil(metrics.descent - metrics.ascent + pad * 2f).toInt())
-        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val rawWidth = paint.measureText(word)
+        val rawHeight = ceil(metrics.descent - metrics.ascent).toInt().coerceAtLeast(1)
+        val bitmapW = max(1, ceil(rawWidth).toInt() + padPx * 2)
+        val bitmapH = max(1, rawHeight + padPx * 2)
+
+        val bitmap = Bitmap.createBitmap(bitmapW, bitmapH, Bitmap.Config.ARGB_8888)
         bitmap.setHasAlpha(true)
         bitmap.setPremultiplied(true)
         val canvas = Canvas(bitmap)
-        paint.setShadowLayer(size * 0.30f, 0f, size * 0.10f, Color.argb(125, Color.red(accent), Color.green(accent), Color.blue(accent)))
-        canvas.drawText(word, pad, pad - metrics.ascent, paint)
+        val drawX = (bitmapW - rawWidth) * 0.5f
+        val drawBaseline = bitmapH * 0.5f - (metrics.ascent + metrics.descent) * 0.5f
+
+        // HTML text-shadow: 0 6px 34px rgba(0,0,0,.48), 0 0 26px rgba(accent,.20)
+        paint.setShadowLayer(17f * scale, 0f, 6f * scale, Color.argb(122, 0, 0, 0))
+        canvas.drawText(word, drawX, drawBaseline, paint)
+        paint.setShadowLayer(
+            13f * scale, 0f, 0f,
+            Color.argb(51, Color.red(accent), Color.green(accent), Color.blue(accent))
+        )
+        canvas.drawText(word, drawX, drawBaseline, paint)
         paint.clearShadowLayer()
+
         val texture = IntArray(1)
         GLES30.glGenTextures(1, texture, 0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texture[0])
+        GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 4)
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
         GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bitmap, 0)
         bitmap.recycle()
-        val item = WordTexture(texture[0], width.toFloat(), height.toFloat(), pad)
+
+        val item = WordTexture(texture[0], rawWidth, bitmapW.toFloat(), bitmapH.toFloat())
         cache[key] = item
         if (cache.size > 384) {
             val iterator = cache.entries.iterator()
@@ -281,21 +401,6 @@ class LrcPerspectiveRenderer(private val context: Context) {
             }
         }
         return item
-    }
-
-    private fun cubicBezier(x: Double, x1: Double, y1: Double, x2: Double, y2: Double): Double {
-        val target = x.coerceIn(0.0, 1.0)
-        fun bezier(t: Double, a: Double, b: Double): Double {
-            val inv = 1.0 - t
-            return 3.0 * inv * inv * t * a + 3.0 * inv * t * t * b + t * t * t
-        }
-        var low = 0.0
-        var high = 1.0
-        repeat(12) {
-            val mid = (low + high) * 0.5
-            if (bezier(mid, x1, x2) < target) low = mid else high = mid
-        }
-        return bezier((low + high) * 0.5, y1, y2).coerceIn(0.0, 1.0)
     }
 
     private fun link(vertex: String, fragment: String): Int {
@@ -339,6 +444,57 @@ class LrcPerspectiveRenderer(private val context: Context) {
     }
 
     companion object {
+        private const val EXIT_DUR_SEC = 0.21
+        private const val ENTER_DUR_SEC = 0.62
+        private const val WORD_DUR_SEC = 0.58
+        private const val LETTER_SPACING_EM = -0.032f
+        private val WHITESPACE = Regex("\\s+")
+
+        /** Computes active line wrap count on CPU so PlayerLayout matches HTML flexbox height. */
+        fun estimateRowCount(
+            width: Int,
+            height: Int,
+            sequenceTimeSec: Double,
+            clipStartSec: Double,
+            lines: List<LyricLine>,
+            formatMode: VideoFormatMode,
+            boldTypeface: Typeface
+        ): Int {
+            if (lines.isEmpty()) return 1
+            val lyricTime = clipStartSec + sequenceTimeSec
+            val active = lines.indexOfLast { it.timeSec <= lyricTime }
+            if (active < 0) return 1
+            val words = lines[active].text.trim().split(WHITESPACE).filter { it.isNotEmpty() }
+            if (words.isEmpty()) return 1
+
+            val baseLayout = PlayerLayout.computeLrc(width, height, formatMode, 1)
+            val measurePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+                typeface = boldTypeface
+                textSize = baseLayout.lyricFontPx
+                letterSpacing = LETTER_SPACING_EM
+            }
+            val space = measurePaint.measureText(" ")
+            val chLimit = if (baseLayout.portrait) 16f else 17f
+            val wrapMaxW = max(
+                baseLayout.lyricFontPx,
+                min(baseLayout.lyricZoneWidth, chLimit * measurePaint.measureText("0")) -
+                    2f * 0.12f * baseLayout.lyricFontPx
+            )
+            var rows = 1
+            var currentW = 0f
+            for (word in words) {
+                val ww = measurePaint.measureText(word)
+                val extra = if (currentW == 0f) ww else space + ww
+                if (currentW > 0f && currentW + extra > wrapMaxW) {
+                    rows++
+                    currentW = ww
+                } else {
+                    currentW += extra
+                }
+            }
+            return rows.coerceAtLeast(1)
+        }
+
         private const val VERTEX_SHADER = """#version 300 es
             precision highp float;
             layout(location=0) in vec3 aPosition;
@@ -349,6 +505,7 @@ class LrcPerspectiveRenderer(private val context: Context) {
                 gl_Position = uMvp * vec4(aPosition, 1.0);
                 vTexCoord = aTexCoord;
             }"""
+
         private const val FRAGMENT_SHADER = """#version 300 es
             precision highp float;
             in vec2 vTexCoord;

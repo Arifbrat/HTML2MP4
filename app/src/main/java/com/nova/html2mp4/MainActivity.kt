@@ -8,21 +8,27 @@ import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.media.MediaPlayer
 import android.net.Uri
-import android.os.Build
+import android.opengl.GLES30
+import android.opengl.GLSurfaceView
 import android.os.Bundle
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.text.Editable
 import android.text.TextWatcher
 import android.util.Log
-import android.view.MotionEvent
-import android.provider.MediaStore
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -34,17 +40,22 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
-import android.opengl.GLSurfaceView
+import android.widget.Toast
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import java.util.Locale
-import kotlin.math.max
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
+import kotlin.math.max
+import kotlin.math.roundToInt
+import kotlin.math.sin
 
 class MainActivity : Activity() {
     private lateinit var root: LinearLayout
     private lateinit var pageHost: FrameLayout
+    private lateinit var previewFrame: AspectFrameLayout
     private lateinit var previewSurface: GLSurfaceView
     private lateinit var previewRenderer: PreviewRenderer
     private lateinit var previewErrorLabel: TextView
@@ -84,6 +95,8 @@ class MainActivity : Activity() {
     private var previewTimeSec = 0.0
     private var previewPlaying = false
     private var previewAudioComplete = false
+    private var previewSurfaceActive = false
+    private var isResumedState = false
     private var activeTab = TAB_HOME
     private var mediaPlayer: MediaPlayer? = null
     private var previewStartRealtime = 0L
@@ -97,20 +110,22 @@ class MainActivity : Activity() {
     private var startupFailed = false
     private val handler = Handler(Looper.getMainLooper())
     private val preferences by lazy { getSharedPreferences(PREFS_NAME, MODE_PRIVATE) }
+
     private val previewTick = object : Runnable {
         override fun run() {
-            if (previewPlaying) {
-                previewTimeSec = previewStartOffset + (android.os.SystemClock.elapsedRealtime() - previewStartRealtime) / 1000.0
-                seekPreview.progress = (previewTimeSec * 100).toInt()
-                currentPosition.text = formatTime(previewTimeSec)
+            if (!previewPlaying) return
+            previewTimeSec = previewStartOffset + (SystemClock.elapsedRealtime() - previewStartRealtime) / 1000.0
+            val previewDuration = computePreviewDurationSec()
+            updateSeekBounds(previewDuration)
+            seekPreview.progress = (previewTimeSec * 100.0).toInt().coerceIn(0, seekPreview.max)
+            currentPosition.text = formatTime(previewTimeSec)
+            if (::previewRenderer.isInitialized) {
                 previewRenderer.updateTime(previewTimeSec, true)
-                val clipDuration = readDurationSec()
-                val trackDuration = mediaPlayer?.let {
-                    runCatching { it.duration / 1000.0 }.getOrDefault(0.0)
-                } ?: 0.0
-                val previewDuration = if (clipDuration > 0.0) clipDuration else max(0.0, trackDuration - readClipStart())
-                if (previewDuration > 0.0 && previewTimeSec >= previewDuration) stopPreview()
-                else handler.postDelayed(this, 33L)
+            }
+            if (previewDuration > 0.0 && previewTimeSec >= previewDuration) {
+                stopPreview()
+            } else {
+                handler.postDelayed(this, 33L)
             }
         }
     }
@@ -138,7 +153,7 @@ class MainActivity : Activity() {
                     showProgress(false)
                     latestReport = "İxrac ləğv edildi."
                     toast(latestReport)
-                    window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 }
                 ExportService.STATE_DONE -> {
                     showProgress(false)
@@ -153,15 +168,39 @@ class MainActivity : Activity() {
                         .apply()
                     toast("MP4 hazırdır.")
                     if (activeTab == TAB_FILES) renderFiles() else renderHome()
-                    window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 }
                 ExportService.STATE_FAILED -> {
                     showProgress(false)
                     latestReport = intent.getStringExtra(ExportService.EXTRA_MESSAGE) ?: "Naməlum ixrac xətası."
                     preferences.edit().putString("latestReport", latestReport).apply()
                     toast("İxrac alınmadı: " + latestReport)
-                    window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 }
+            }
+        }
+    }
+
+    private inner class AspectFrameLayout(context: Context) : FrameLayout(context) {
+        var aspectRatio: Float = 9f / 16f
+            set(value) {
+                if (field != value) {
+                    field = value
+                    requestLayout()
+                }
+            }
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val widthSize = MeasureSpec.getSize(widthMeasureSpec)
+            val widthMode = MeasureSpec.getMode(widthMeasureSpec)
+            if (widthMode != MeasureSpec.UNSPECIFIED && widthSize > 0 && aspectRatio > 0f) {
+                val targetHeight = (widthSize / aspectRatio).roundToInt().coerceAtLeast(1)
+                super.onMeasure(
+                    MeasureSpec.makeMeasureSpec(widthSize, MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(targetHeight, MeasureSpec.EXACTLY)
+                )
+            } else {
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec)
             }
         }
     }
@@ -198,8 +237,9 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        isResumedState = true
         if (startupFailed) return
-        if (::previewSurface.isInitialized) previewSurface.onResume()
+        if (activeTab == TAB_HOME) resumePreviewSurface()
         if (!receiverRegistered) {
             val filter = IntentFilter(ExportService.ACTION_STATUS)
             ContextCompat.registerReceiver(
@@ -214,12 +254,8 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
-        if (::previewSurface.isInitialized) {
-            // Queue GPU/media cleanup before pausing the GL thread. The next
-            // resume receives a fresh context and rebuilds all GL objects.
-            runCatching { previewSurface.queueEvent { previewRenderer.releaseOnGlThread() } }
-            previewSurface.onPause()
-        }
+        isResumedState = false
+        pausePreviewSurface()
         if (receiverRegistered) {
             runCatching { unregisterReceiver(statusReceiver) }
             receiverRegistered = false
@@ -229,11 +265,34 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         stopPreview()
+        pausePreviewSurface()
         mediaPlayer?.release()
         mediaPlayer = null
-        coverBitmap?.recycle()
-        bgBitmap?.takeIf { it !== coverBitmap }?.recycle()
+        val c = coverBitmap
+        val b = bgBitmap
+        coverBitmap = null
+        bgBitmap = null
+        if (::previewRenderer.isInitialized) {
+            previewRenderer.clearExternalBitmaps()
+        }
+        b?.takeIf { it !== c && !it.isRecycled }?.recycle()
+        c?.takeIf { !it.isRecycled }?.recycle()
         super.onDestroy()
+    }
+
+    private fun pausePreviewSurface() {
+        if (::previewSurface.isInitialized && previewSurfaceActive) {
+            runCatching { previewSurface.queueEvent { previewRenderer.releaseOnGlThread() } }
+            runCatching { previewSurface.onPause() }
+            previewSurfaceActive = false
+        }
+    }
+
+    private fun resumePreviewSurface() {
+        if (::previewSurface.isInitialized && !previewSurfaceActive) {
+            runCatching { previewSurface.onResume() }
+            previewSurfaceActive = true
+        }
     }
 
     private fun buildShell() {
@@ -241,6 +300,16 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.rgb(5, 8, 15))
             setPadding(dp(16), dp(24), dp(16), dp(12))
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            view.setPadding(
+                dp(16) + bars.left,
+                max(dp(12), bars.top + dp(8)),
+                dp(16) + bars.right,
+                max(dp(8), bars.bottom + dp(8))
+            )
+            insets
         }
         pageHost = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
@@ -281,6 +350,7 @@ class MainActivity : Activity() {
     }
 
     private fun renderHome() {
+        pausePreviewSurface()
         pageHost.removeAllViews()
         val scroll = ScrollView(this)
         val content = LinearLayout(this).apply {
@@ -395,12 +465,14 @@ class MainActivity : Activity() {
         content.addView(liveSummary, margin(0, 2, 0, 8))
         volumeBar = SeekBar(this).apply {
             max = 100
-            progress = (preferences.getFloat("volume", .72f) * 100).toInt()
+            progress = (preferences.getFloat("volume", 0.72f) * 100).toInt()
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                     val volume = progress / 100f
                     runCatching { mediaPlayer?.setVolume(volume, volume) }
-                    previewRenderer.updateConfig(buildConfig(false))
+                    if (::previewRenderer.isInitialized) {
+                        previewRenderer.updateConfig(buildConfig(false), lyrics)
+                    }
                 }
                 override fun onStartTrackingTouch(seekBar: SeekBar?) {}
                 override fun onStopTrackingTouch(seekBar: SeekBar?) { saveState() }
@@ -409,8 +481,7 @@ class MainActivity : Activity() {
         content.addView(text("Səs səviyyəsi", 13, MUTED), margin(0, 10, 0, 0))
         content.addView(volumeBar)
         content.addView(pillButton("↺ Önizləməni təkrar izlə") {
-            previewTimeSec = 0.0
-            previewRenderer.updateTime(0.0, false)
+            replayPreviewFromStart()
         }, margin(0, 8, 0, 12))
         startButton = pillButton("MP4 İxrac et") { beginExport() }
         startButton.textSize = 16f
@@ -430,49 +501,68 @@ class MainActivity : Activity() {
         }
         pageHost.addView(scroll)
         updateLiveSummary()
-        previewRenderer.updateConfig(buildConfig(false))
+        previewRenderer.setBitmaps(coverBitmap, bgBitmap)
+        previewRenderer.updateConfig(buildConfig(false), lyrics)
+        previewRenderer.updateTime(previewTimeSec, previewPlaying)
         if (audioUri != null && mediaPlayer == null) runCatching { resetPreviewPlayer() }
+        if (isResumedState) resumePreviewSurface()
     }
 
     private fun buildPreview(parent: LinearLayout) {
-        val frame = FrameLayout(this).apply {
-            background = rounded(Color.rgb(10, 17, 30), dp(24))
-            clipToOutline = true
+        previewFrame = AspectFrameLayout(this).apply {
+            aspectRatio = if (formatMode == VideoFormatMode.PORTRAIT_916) 9f / 16f else 16f / 9f
+            setBackgroundColor(Color.rgb(5, 8, 15))
         }
         previewSurface = GLSurfaceView(this).apply {
             setEGLContextClientVersion(3)
-            setPreserveEGLContextOnPause(false)
+            setEGLConfigChooser(8, 8, 8, 8, 0, 0)
+            preserveEGLContextOnPause = false
             previewRenderer = PreviewRenderer()
             setRenderer(previewRenderer)
             renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
         }
-        frame.addView(previewSurface, FrameLayout.LayoutParams(-1, -1))
+        previewFrame.addView(previewSurface, FrameLayout.LayoutParams(-1, -1))
         previewErrorLabel = text("", 12, Color.WHITE).apply {
             gravity = Gravity.CENTER
             setPadding(dp(16), dp(12), dp(16), dp(12))
             background = rounded(Color.rgb(13, 23, 41), dp(16))
             visibility = View.GONE
         }
-        frame.addView(previewErrorLabel, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER).apply {
+        previewFrame.addView(previewErrorLabel, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER).apply {
             setMargins(dp(18), dp(18), dp(18), dp(18))
         })
-        val height = if (formatMode == VideoFormatMode.PORTRAIT_916) 470 else 230
-        parent.addView(frame, LinearLayout.LayoutParams(-1, dp(height)).apply { bottomMargin = dp(8) })
-        val tools = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        parent.addView(
+            previewFrame,
+            LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+        )
+        val tools = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
         currentPosition = text(formatTime(previewTimeSec), 12, MUTED)
         seekPreview = SeekBar(this).apply {
-            max = 360_000
-            progress = 0
+            max = (computePreviewDurationSec() * 100.0).toInt().coerceAtLeast(100)
+            progress = (previewTimeSec * 100.0).toInt().coerceIn(0, max)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                     if (fromUser) {
                         previewTimeSec = progress / 100.0
                         currentPosition.text = formatTime(previewTimeSec)
-                        previewRenderer.updateTime(previewTimeSec, previewPlaying)
+                        if (::previewRenderer.isInitialized) {
+                            previewRenderer.updateTime(previewTimeSec, previewPlaying)
+                        }
                     }
                 }
                 override fun onStartTrackingTouch(seekBar: SeekBar?) {}
-                override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+                override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                    if (previewPlaying) {
+                        previewStartOffset = previewTimeSec
+                        previewStartRealtime = SystemClock.elapsedRealtime()
+                        runCatching {
+                            mediaPlayer?.seekTo(((readClipStart() + previewTimeSec) * 1000.0).toInt())
+                        }
+                    }
+                }
             })
         }
         tools.addView(currentPosition)
@@ -482,23 +572,54 @@ class MainActivity : Activity() {
     }
 
     private inner class PreviewRenderer : GLSurfaceView.Renderer {
+        private val mediaLock = Object()
+        private val fonts = InterFonts.load(this@MainActivity)
+        private val overlays = OverlayRenderer(this@MainActivity)
         @Volatile private var config = ExportConfig()
+        @Volatile private var previewLyrics: List<LyricLine> = emptyList()
         @Volatile private var timeSec = 0.0
         @Volatile private var playing = false
-        private var cover: Bitmap? = null
-        private var background: Bitmap? = null
+        private var externalCover: Bitmap? = null
+        private var externalBg: Bitmap? = null
+        private val pendingRecycle = ArrayList<Bitmap>()
         private var ownedFallback: Bitmap? = null
         private var shader: LiquidGlassShader? = null
         private var videoReader: BgVideoFrameReader? = null
         private var videoReaderUri: Uri? = null
-        private val overlays = OverlayRenderer(this@MainActivity)
+        private var surfaceWidth = 1
+        private var surfaceHeight = 1
 
-        fun updateConfig(value: ExportConfig) {
+        fun updateConfig(value: ExportConfig, lyricLines: List<LyricLine>) {
             config = value
-            if (coverBitmap == null && ownedFallback == null) ownedFallback = MediaParsers.createDefaultCover(512, InterFonts.load(this@MainActivity).light, InterFonts.load(this@MainActivity).regular)
-            val c = coverBitmap ?: ownedFallback!!
-            cover = c
-            background = bgBitmap ?: c
+            previewLyrics = lyricLines
+        }
+
+        fun setBitmaps(newCover: Bitmap?, newBg: Bitmap?) {
+            synchronized(mediaLock) {
+                val oldCover = externalCover
+                val oldBg = externalBg
+                externalCover = newCover
+                externalBg = newBg
+                if (oldCover != null && oldCover !== newCover && oldCover !== newBg && !oldCover.isRecycled) {
+                    pendingRecycle.add(oldCover)
+                }
+                if (oldBg != null && oldBg !== oldCover && oldBg !== newCover && oldBg !== newBg && !oldBg.isRecycled) {
+                    pendingRecycle.add(oldBg)
+                }
+            }
+        }
+
+        fun clearExternalBitmaps() {
+            synchronized(mediaLock) {
+                externalCover = null
+                externalBg = null
+                pendingRecycle.clear()
+            }
+        }
+
+        fun updateTime(time: Double, isPlaying: Boolean) {
+            timeSec = time.coerceAtLeast(0.0)
+            playing = isPlaying
         }
 
         private fun ensureVideoReader(cfg: ExportConfig) {
@@ -513,7 +634,9 @@ class MainActivity : Activity() {
             if (uri != null) {
                 videoReader = runCatching {
                     BgVideoFrameReader(this@MainActivity, uri, 384).apply { initializeGl() }
-                }.onFailure { error -> runOnUiThread { toast("Video fonu açıla bilmədi: " + (error.message ?: "xəta")) } }.getOrNull()
+                }.onFailure { error ->
+                    runOnUiThread { toast("Video fonu açıla bilmədi: " + (error.message ?: "xəta")) }
+                }.getOrNull()
             }
         }
 
@@ -524,19 +647,18 @@ class MainActivity : Activity() {
             }
             videoReader = null
             videoReaderUri = null
+            runCatching { overlays.release() }
             runCatching { shader?.release() }
             shader = null
-            runCatching { ownedFallback?.recycle() }
-            ownedFallback = null
-        }
-
-        fun updateTime(time: Double, isPlaying: Boolean) {
-            timeSec = time.coerceAtLeast(0.0)
-            playing = isPlaying
+            synchronized(mediaLock) {
+                ownedFallback?.takeIf { !it.isRecycled }?.recycle()
+                ownedFallback = null
+                pendingRecycle.forEach { if (!it.isRecycled) it.recycle() }
+                pendingRecycle.clear()
+            }
         }
 
         override fun onSurfaceCreated(gl: GL10?, eglConfig: EGLConfig?) {
-            // GL initialization must never be allowed to terminate the Activity process.
             runCatching { videoReader?.close() }
             videoReader = null
             videoReaderUri = null
@@ -544,12 +666,17 @@ class MainActivity : Activity() {
                 val readyShader = LiquidGlassShader()
                 readyShader.initialize(this@MainActivity)
                 shader = readyShader
-                if (coverBitmap == null && ownedFallback == null) {
-                    ownedFallback = runCatching { MediaParsers.createDefaultCover(512) }
-                        .getOrElse { Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(12, 30, 48)) } }
+                synchronized(mediaLock) {
+                    if (ownedFallback == null || ownedFallback!!.isRecycled) {
+                        ownedFallback = runCatching {
+                            MediaParsers.createDefaultCover(512, fonts.light, fonts.regular)
+                        }.getOrElse {
+                            Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply {
+                                eraseColor(Color.rgb(12, 30, 48))
+                            }
+                        }
+                    }
                 }
-                cover = coverBitmap ?: ownedFallback
-                background = bgBitmap ?: cover
                 runOnUiThread {
                     if (::previewErrorLabel.isInitialized) previewErrorLabel.visibility = View.GONE
                 }
@@ -567,50 +694,131 @@ class MainActivity : Activity() {
         }
 
         override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
-            android.opengl.GLES30.glViewport(0, 0, width, height)
+            surfaceWidth = max(1, width)
+            surfaceHeight = max(1, height)
+            GLES30.glViewport(0, 0, surfaceWidth, surfaceHeight)
         }
 
         override fun onDrawFrame(gl: GL10?) {
             try {
                 val s = shader ?: run {
-                    android.opengl.GLES30.glClearColor(.02f, .03f, .06f, 1f)
-                    android.opengl.GLES30.glClear(android.opengl.GLES30.GL_COLOR_BUFFER_BIT)
+                    GLES30.glClearColor(0.02f, 0.03f, 0.06f, 1f)
+                    GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
                     return
                 }
-                val c = cover ?: return
+                val activeCover: Bitmap
+                val activeBg: Bitmap
+                val toRecycle: List<Bitmap>
+                synchronized(mediaLock) {
+                    toRecycle = if (pendingRecycle.isNotEmpty()) {
+                        pendingRecycle.toList().also { pendingRecycle.clear() }
+                    } else emptyList()
+                    val fallback = ownedFallback
+                    activeCover = externalCover?.takeIf { !it.isRecycled }
+                        ?: fallback?.takeIf { !it.isRecycled }
+                        ?: return
+                    activeBg = externalBg?.takeIf { !it.isRecycled } ?: activeCover
+                }
+
                 val cfg = config
+                val activeLyrics = previewLyrics
+                val t = timeSec
+                val isPlayingNow = playing
+                val showLiveIdle = !isPlayingNow && t == 0.0
+                val hasLrc = activeLyrics.isNotEmpty()
                 ensureVideoReader(cfg)
-                val b = videoReader?.let { runCatching { it.frameAt(timeSec) }.getOrNull() } ?: background ?: c
-                val w = maxOf(1, previewSurface.width)
-                val h = maxOf(1, previewSurface.height)
+                val bgFrame = videoReader?.let { runCatching { it.frameAt(t) }.getOrNull() } ?: activeBg
+                val w = surfaceWidth
+                val h = surfaceHeight
+
                 val actualTrackDuration = mediaPlayer?.let { runCatching { it.duration / 1000.0 }.getOrDefault(0.0) } ?: 0.0
-                val fallbackTrackDuration = cfg.clipStartSec + max(readDurationSec(), 180.0)
+                val fallbackTrackDuration = cfg.clipStartSec + max(if (cfg.clipDurationSec > 0.0) cfg.clipDurationSec else 30.0, 180.0)
                 val timeline = ExactTimeline(cfg, if (actualTrackDuration > 0.0) actualTrackDuration else fallbackTrackDuration)
-                val features = EqFrame(floatArrayOf(.24f, .44f, .64f, .44f, .24f), .05f)
-                val overlay = overlays.renderFrame(w, h, timeSec, cfg, timeline, c, lyrics, features)
+                val activePlaying = isPlayingNow && !timeline.isSilentTail(t)
+
+                val eq = if (activePlaying) {
+                    val bars = FloatArray(5) { i ->
+                        val w1 = sin(t * 5.2 + i * 1.45)
+                        val w2 = sin(t * 8.4 + i * 2.6)
+                        (0.46 + 0.30 * w1 + 0.18 * w2).toFloat().coerceIn(0.16f, 0.96f)
+                    }
+                    val bass = (0.4 + 0.4 * sin(t * 4.5)).toFloat().coerceIn(0f, 1f)
+                    EqFrame(bars, bass)
+                } else {
+                    EqFrame(floatArrayOf(0.24f, 0.44f, 0.64f, 0.44f, 0.24f), 0f)
+                }
+
+                val lyricRowCount = if (hasLrc) {
+                    LrcPerspectiveRenderer.estimateRowCount(
+                        w, h, t, timeline.safeClipStartSec, activeLyrics, cfg.formatMode, fonts.bold
+                    )
+                } else 1
+
+                val transform = if (showLiveIdle) {
+                    StageTransform()
+                } else {
+                    overlays.stageTransformAt(t, cfg, timeline)
+                }
+
+                val overlay = overlays.renderFrame(
+                    width = w,
+                    height = h,
+                    timeSec = t,
+                    config = cfg,
+                    timeline = timeline,
+                    cover = activeCover,
+                    lyrics = activeLyrics,
+                    eq = eq,
+                    lyricRowCount = lyricRowCount,
+                    showLiveIdle = showLiveIdle
+                )
                 try {
                     s.drawFrame(
-                        w, h, timeSec, b, c, overlay, cfg, features, playing && !timeline.isSilentTail(timeSec),
-                        lyrics.isNotEmpty(), lyrics, cfg.clipStartSec,
-                        timeline.lyricsAllowed(timeSec), overlays.stageScaleAt(timeSec, cfg, timeline)
+                        width = w,
+                        height = h,
+                        timeSec = t,
+                        background = bgFrame,
+                        cover = activeCover,
+                        overlay = overlay,
+                        config = cfg,
+                        features = eq,
+                        playing = activePlaying,
+                        hasLrc = hasLrc,
+                        lrcLines = activeLyrics,
+                        clipStartSec = timeline.safeClipStartSec,
+                        lyricsVisible = if (showLiveIdle) true else timeline.lyricsAllowed(t),
+                        stageScale = transform.scale,
+                        stageOffsetYCss = transform.offsetYCss,
+                        cardAlpha = transform.alpha,
+                        cardBlur = transform.blurPx,
+                        playingSmooth = if (showLiveIdle) 0f else timeline.playingSmoothAt(t),
+                        lyricRowCount = lyricRowCount,
+                        instantLrc = showLiveIdle
                     )
                 } finally {
                     overlay.recycle()
                 }
+                toRecycle.forEach { old ->
+                    if (old !== activeCover && old !== activeBg && !old.isRecycled) old.recycle()
+                }
             } catch (error: Throwable) {
                 Log.e("HTML2MP4", "Preview frame failed", error)
                 runCatching {
-                    android.opengl.GLES30.glClearColor(.02f, .03f, .06f, 1f)
-                    android.opengl.GLES30.glClear(android.opengl.GLES30.GL_COLOR_BUFFER_BIT)
+                    GLES30.glClearColor(0.02f, 0.03f, 0.06f, 1f)
+                    GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
                 }
             }
         }
     }
 
     private fun renderFiles() {
+        pausePreviewSurface()
         pageHost.removeAllViews()
         val scroll = ScrollView(this)
-        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(8), 0, dp(26)) }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(8), 0, dp(26))
+        }
         content.addView(text("Çəkiliş jurnalı", 24, Color.WHITE, true))
         content.addView(text("Movies/HTML2MP4 qovluğunda saxlanılan ixraclar", 12, MUTED), margin(0, 4, 0, 16))
         if (latestReport.isNotBlank()) {
@@ -623,12 +831,17 @@ class MainActivity : Activity() {
             reportCard.addView(text(latestReport, 12, MUTED), margin(0, 8, 0, 0))
             content.addView(reportCard, margin(0, 0, 0, 12))
         }
-        val projection = arrayOf(MediaStore.Video.Media._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.SIZE)
+        val projection = arrayOf(
+            MediaStore.Video.Media._ID,
+            MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.DATE_ADDED,
+            MediaStore.MediaColumns.SIZE
+        )
         val selection = MediaStore.MediaColumns.RELATIVE_PATH + "=? AND " + MediaStore.MediaColumns.IS_PENDING + "=0"
         val rows = ArrayList<Triple<Uri, String, Long>>()
         contentResolver.query(
             MediaStore.Video.Media.EXTERNAL_CONTENT_URI, projection, selection,
-            arrayOf(android.os.Environment.DIRECTORY_MOVIES + "/HTML2MP4/"),
+            arrayOf(Environment.DIRECTORY_MOVIES + "/HTML2MP4/"),
             MediaStore.MediaColumns.DATE_ADDED + " DESC"
         )?.use { cursor ->
             val idCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
@@ -667,10 +880,6 @@ class MainActivity : Activity() {
         if (tab == TAB_HOME) renderHome() else renderFiles()
     }
 
-    private fun showFilesPageIfActive() {
-        if (activeTab == TAB_FILES) renderFiles()
-    }
-
     private fun launchPicker(request: Int) {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
@@ -683,7 +892,6 @@ class MainActivity : Activity() {
             if (request == PICK_BACKGROUND) putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*"))
             if (request == PICK_LRC) {
                 type = "*/*"
-                // LRC picker intentionally has no MIME extras or extension restrictions.
             }
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
         }
@@ -693,7 +901,7 @@ class MainActivity : Activity() {
     @Deprecated("Document picker callback retained for minSdk 29.")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (resultCode != Activity.RESULT_OK) return
+        if (resultCode != RESULT_OK) return
         val uri = data?.data ?: return
         runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
         when (requestCode) {
@@ -710,15 +918,28 @@ class MainActivity : Activity() {
             }
             PICK_COVER -> {
                 coverUri = uri
-                updateCoverBitmap(decodePreviewBitmap(uri, 1024))
-                coverLabel.text = displayName(uri)
+                runCatching { decodePreviewBitmap(uri, 1024) }
+                    .onSuccess {
+                        updateCoverBitmap(it)
+                        coverLabel.text = displayName(uri)
+                    }
+                    .onFailure { toast(it.message ?: "Şəkil açıla bilmədi.") }
                 updatePreviewConfig()
             }
             PICK_BACKGROUND -> {
                 bgUri = uri
-                bgIsVideo = contentResolver.getType(uri)?.startsWith("video/") == true
-                if (!bgIsVideo) updateBackgroundBitmap(decodePreviewBitmap(uri, 768))
-                bgLabel.text = displayName(uri) + if (bgIsVideo) " · video" else " · şəkil"
+                val name = displayName(uri)
+                val mime = contentResolver.getType(uri).orEmpty()
+                bgIsVideo = mime.startsWith("video/") || Regex("""\.(mp4|webm|mov|m4v)$""", RegexOption.IGNORE_CASE).containsMatchIn(name)
+                if (!bgIsVideo) {
+                    runCatching { decodePreviewBitmap(uri, 768) }
+                        .onSuccess { updateBackgroundBitmap(it) }
+                        .onFailure { toast(it.message ?: "Fon şəkli açıla bilmədi.") }
+                } else {
+                    bgBitmap = null
+                    if (::previewRenderer.isInitialized) previewRenderer.setBitmaps(coverBitmap, null)
+                }
+                bgLabel.text = name + if (bgIsVideo) " · video" else " · şəkil"
                 updatePreviewConfig()
             }
             PICK_LRC -> {
@@ -739,7 +960,7 @@ class MainActivity : Activity() {
         contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
         require(bounds.outWidth > 0 && bounds.outHeight > 0) { "Şəkil faylı açıla bilmədi." }
         var sample = 1
-        while (maxOf(bounds.outWidth / sample, bounds.outHeight / sample) > maxEdge * 2) sample *= 2
+        while (max(bounds.outWidth / sample, bounds.outHeight / sample) > maxEdge * 2) sample *= 2
         return contentResolver.openInputStream(uri)?.use {
             BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply {
                 inSampleSize = sample
@@ -749,15 +970,19 @@ class MainActivity : Activity() {
     }
 
     private fun updateCoverBitmap(bitmap: Bitmap) {
-        coverBitmap?.takeIf { it !== bgBitmap }?.recycle()
         coverBitmap = bitmap
-        if (::previewRenderer.isInitialized) previewRenderer.updateConfig(buildConfig(false))
+        if (::previewRenderer.isInitialized) {
+            previewRenderer.setBitmaps(coverBitmap, bgBitmap)
+            previewRenderer.updateConfig(buildConfig(false), lyrics)
+        }
     }
 
     private fun updateBackgroundBitmap(bitmap: Bitmap) {
-        bgBitmap?.takeIf { it !== coverBitmap }?.recycle()
         bgBitmap = bitmap
-        if (::previewRenderer.isInitialized) previewRenderer.updateConfig(buildConfig(false))
+        if (::previewRenderer.isInitialized) {
+            previewRenderer.setBitmaps(coverBitmap, bgBitmap)
+            previewRenderer.updateConfig(buildConfig(false), lyrics)
+        }
     }
 
     private fun resetPreviewPlayer() {
@@ -771,12 +996,12 @@ class MainActivity : Activity() {
             setOnPreparedListener { player ->
                 player.setVolume(readVolume(), readVolume())
                 previewTimeSec = 0.0
-                player.seekTo((readClipStart() * 1000).toInt())
-                this@MainActivity.currentPosition.text = formatTime(readClipStart())
+                player.seekTo((readClipStart() * 1000.0).toInt())
+                if (::currentPosition.isInitialized) currentPosition.text = formatTime(0.0)
+                updateSeekBounds(computePreviewDurationSec())
+                updateLiveSummary()
             }
             setOnCompletionListener {
-                // The chosen video may deliberately outlast this track. Keep the
-                // preview clock running through the silent visual tail.
                 previewAudioComplete = true
             }
             setOnErrorListener { _, _, _ ->
@@ -785,6 +1010,42 @@ class MainActivity : Activity() {
             }
             prepareAsync()
         }
+    }
+
+    private fun computePreviewDurationSec(): Double {
+        val clipDuration = readDurationSec()
+        val trackDuration = mediaPlayer?.let { runCatching { it.duration / 1000.0 }.getOrDefault(0.0) } ?: 0.0
+        return if (clipDuration > 0.0) clipDuration else max(0.0, trackDuration - readClipStart())
+    }
+
+    private fun updateSeekBounds(durationSec: Double) {
+        if (!::seekPreview.isInitialized) return
+        val newMax = if (durationSec > 0.0) (durationSec * 100.0).toInt().coerceAtLeast(100) else 3000
+        if (seekPreview.max != newMax) seekPreview.max = newMax
+    }
+
+    private fun replayPreviewFromStart() {
+        stopPreview()
+        previewTimeSec = 0.0
+        previewAudioComplete = false
+        if (::seekPreview.isInitialized) seekPreview.progress = 0
+        if (::currentPosition.isInitialized) currentPosition.text = formatTime(0.0)
+        val player = mediaPlayer
+        if (player != null) {
+            runCatching {
+                player.seekTo((readClipStart() * 1000.0).toInt())
+                player.setVolume(readVolume(), readVolume())
+                player.start()
+            }
+        }
+        previewStartOffset = 0.0
+        previewStartRealtime = SystemClock.elapsedRealtime()
+        previewPlaying = true
+        if (::previewRenderer.isInitialized) {
+            previewRenderer.updateTime(0.0, true)
+        }
+        handler.removeCallbacks(previewTick)
+        handler.post(previewTick)
     }
 
     private fun togglePreview() {
@@ -803,13 +1064,13 @@ class MainActivity : Activity() {
                     previewTimeSec = 0.0
                     previewAudioComplete = false
                 }
-                player.seekTo(((readClipStart() + previewTimeSec) * 1000).toInt())
+                player.seekTo(((readClipStart() + previewTimeSec) * 1000.0).toInt())
                 player.setVolume(readVolume(), readVolume())
                 player.start()
                 previewStartOffset = previewTimeSec
-                previewStartRealtime = android.os.SystemClock.elapsedRealtime()
+                previewStartRealtime = SystemClock.elapsedRealtime()
                 previewPlaying = true
-                previewRenderer.updateTime(previewTimeSec, true)
+                if (::previewRenderer.isInitialized) previewRenderer.updateTime(previewTimeSec, true)
                 handler.removeCallbacks(previewTick)
                 handler.post(previewTick)
             }.onFailure { toast(it.message ?: "Önizləmə başlatmaq mümkün olmadı.") }
@@ -852,7 +1113,9 @@ class MainActivity : Activity() {
             formatMode = formatMode,
             resolution = resolution,
             clipStartSec = if (::startEdit.isInitialized) readClipStart() else 0.0,
-            clipDurationSec = if (::durationEdit.isInitialized) durationEdit.text.toString().toDoubleOrNull() ?: selectedDuration else selectedDuration,
+            clipDurationSec = if (::durationEdit.isInitialized) {
+                durationEdit.text.toString().replace(',', '.').toDoubleOrNull() ?: selectedDuration
+            } else selectedDuration,
             fxIntroEnabled = if (::introSwitch.isInitialized) introSwitch.isChecked else true,
             fxOutroEnabled = if (::outroSwitch.isInitialized) outroSwitch.isChecked else true,
             outroHandle = if (::handleEdit.isInitialized) handleEdit.text.toString() else "@midnight.vibes",
@@ -879,26 +1142,25 @@ class MainActivity : Activity() {
         val intent = config.putInto(Intent(this, ExportService::class.java).setAction(ExportService.ACTION_START))
         try {
             ContextCompat.startForegroundService(this, intent)
-            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             showProgress(true)
             progressText.text = "0%"
             progressDetail.text = "İxrac başladılır…"
         } catch (t: Throwable) {
-            window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             toast(t.message ?: "İxrac xidməti başladılmadı.")
         }
     }
 
     private fun updatePreviewConfig() {
-        if (::previewRenderer.isInitialized) previewRenderer.updateConfig(buildConfig(false))
+        if (::previewRenderer.isInitialized) previewRenderer.updateConfig(buildConfig(false), lyrics)
+        updateSeekBounds(computePreviewDurationSec())
         saveState()
     }
 
     private fun updatePreviewLayout() {
-        if (!::previewSurface.isInitialized) return
-        val lp = previewSurface.layoutParams
-        lp.height = dp(if (formatMode == VideoFormatMode.PORTRAIT_916) 470 else 230)
-        previewSurface.layoutParams = lp
+        if (!::previewFrame.isInitialized) return
+        previewFrame.aspectRatio = if (formatMode == VideoFormatMode.PORTRAIT_916) 9f / 16f else 16f / 9f
     }
 
     private fun restoreState() {
@@ -931,7 +1193,12 @@ class MainActivity : Activity() {
             .putString("bgUri", bgUri?.toString())
             .putString("lrcUri", lrcUri?.toString())
             .putBoolean("bgIsVideo", bgIsVideo)
-            .putFloat("duration", if (::durationEdit.isInitialized) durationEdit.text.toString().toFloatOrNull() ?: selectedDuration.toFloat() else selectedDuration.toFloat())
+            .putFloat(
+                "duration",
+                if (::durationEdit.isInitialized) {
+                    durationEdit.text.toString().replace(',', '.').toFloatOrNull() ?: selectedDuration.toFloat()
+                } else selectedDuration.toFloat()
+            )
             .putString("theme", themeMode.name)
             .putString("format", formatMode.name)
             .putString("resolution", resolution.name)
@@ -949,7 +1216,6 @@ class MainActivity : Activity() {
             .putString("latestExportUri", latestExportUri?.toString())
             .apply()
     }
-
 
     private fun installRepeatStep(button: Button, delta: Double) {
         var repeated = false
@@ -1130,7 +1396,7 @@ class MainActivity : Activity() {
             text = value
             textSize = size.toFloat()
             setTextColor(color)
-            if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
+            if (bold) setTypeface(typeface, Typeface.BOLD)
         }
 
     private fun rounded(color: Int, radius: Int): GradientDrawable =
@@ -1146,7 +1412,7 @@ class MainActivity : Activity() {
 
     private fun displayName(uri: Uri): String {
         var name = uri.lastPathSegment ?: uri.toString()
-        contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
             if (it.moveToFirst()) name = it.getString(0) ?: name
         }
         return name
@@ -1167,14 +1433,14 @@ class MainActivity : Activity() {
     }
 
     private fun formatTime(seconds: Double): String {
-        val total = (seconds * 100).toInt().coerceAtLeast(0)
+        val total = (seconds * 100.0).toInt().coerceAtLeast(0)
         return (total / 6000).toString() + ":" + String.format(Locale.US, "%02d.%02d", (total / 100) % 60, total % 100)
     }
 
     private fun formatTimeCentiseconds(seconds: Double): String = formatTime(seconds)
-    private fun readVolume(): Float = if (::volumeBar.isInitialized) volumeBar.progress / 100f else preferences.getFloat("volume", .72f)
+    private fun readVolume(): Float = if (::volumeBar.isInitialized) volumeBar.progress / 100f else preferences.getFloat("volume", 0.72f)
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
-    private fun toast(message: String) = android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show()
+    private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
 
     companion object {
         private const val PREFS_NAME = "lgmp_tiktok_prefs_v2"

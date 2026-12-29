@@ -1,6 +1,7 @@
 package com.nova.html2mp4
 
 import kotlin.math.ceil
+import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 
@@ -16,6 +17,7 @@ data class ExactTimeline(
         const val INTRO_OPEN_T = 1.24
         const val FALLBACK_INTRO_DUR = 0.85
         const val INTRO_DISSOLVE_DUR = 0.26
+        const val FALLBACK_RIPPLE_START = 1.27
         const val OUTRO_DUR = 3.75
         const val OUTRO_CLOSE_DUR = 0.56
         const val AUDIO_FADE_OUT = 3.0
@@ -24,6 +26,22 @@ data class ExactTimeline(
 
         fun presentationTimeNs(frameIndex: Long): Long =
             frameIndex * 1_000_000_000L / FPS
+
+        fun cubicBezier(x: Double, x1: Double, y1: Double, x2: Double, y2: Double): Double {
+            val target = x.coerceIn(0.0, 1.0)
+            if (target <= 0.0 || target >= 1.0) return target
+            fun sample(t: Double, a: Double, b: Double): Double {
+                val inv = 1.0 - t
+                return 3.0 * inv * inv * t * a + 3.0 * inv * t * t * b + t * t * t
+            }
+            var low = 0.0
+            var high = 1.0
+            repeat(14) {
+                val mid = (low + high) * 0.5
+                if (sample(mid, x1, x2) < target) low = mid else high = mid
+            }
+            return sample((low + high) * 0.5, y1, y2).coerceIn(0.0, 1.0)
+        }
     }
 
     val safeClipStartSec: Double =
@@ -60,7 +78,12 @@ data class ExactTimeline(
         samplesWritten * 1_000_000L / AUDIO_SAMPLE_RATE
 
     fun audioGainAt(sequenceTimeSec: Double): Float {
-        val remaining = sequenceDurationSec - sequenceTimeSec
+        if (sequenceTimeSec >= sequenceDurationSec) return 0f
+        val remaining = if (trackDurationSec > 0.0) {
+            audioRemainingSec(sequenceTimeSec)
+        } else {
+            max(0.0, sequenceDurationSec - sequenceTimeSec)
+        }
         if (remaining <= 0.0) return 0f
         if (fadeWindowSec <= 0.0 || remaining > fadeWindowSec) return config.volume
         return (config.volume * (remaining / max(0.05, fadeWindowSec)).coerceIn(0.0, 1.0)).toFloat()
@@ -69,17 +92,30 @@ data class ExactTimeline(
     fun isSilentTail(sequenceTimeSec: Double): Boolean =
         sequenceTimeSec >= availableMusicSec
 
+    fun playingSmoothAt(sequenceTimeSec: Double): Float {
+        val t = sequenceTimeSec.coerceAtLeast(0.0)
+        return if (isSilentTail(t)) {
+            val activeEnd = availableMusicSec
+            val peak = if (activeEnd <= 0.0) 0.0 else 1.0 - exp(-5.0 * activeEnd)
+            (peak * exp(-5.0 * (t - activeEnd))).toFloat().coerceIn(0f, 1f)
+        } else {
+            (1.0 - exp(-5.0 * t)).toFloat().coerceIn(0f, 1f)
+        }
+    }
+
     fun isIntroFrame(sequenceTimeSec: Double): Boolean =
         sequenceTimeSec < introActiveDur
 
     fun introOpacity(sequenceTimeSec: Double): Float {
         if (config.fxIntroEnabled) {
             if (sequenceTimeSec <= INTRO_DUR) return 1f
-            return (1.0 - ((sequenceTimeSec - INTRO_DUR) / INTRO_DISSOLVE_DUR)).coerceIn(0.0, 1.0).toFloat()
+            val p = ((sequenceTimeSec - INTRO_DUR) / INTRO_DISSOLVE_DUR).coerceIn(0.0, 1.0)
+            // Matches CSS #fxCanvas transition: opacity .26s ease
+            return (1.0 - cubicBezier(p, 0.25, 0.1, 0.25, 1.0)).toFloat()
         }
+        // Matches CSS cardIntro cubic-bezier(.18,.9,.26,1)
         val x = (sequenceTimeSec / FALLBACK_INTRO_DUR).coerceIn(0.0, 1.0)
-        val eased = 1.0 - Math.pow(1.0 - x, 5.0)
-        return eased.toFloat()
+        return cubicBezier(x, 0.18, 0.9, 0.26, 1.0).toFloat()
     }
 
     fun outroLocalTime(sequenceTimeSec: Double): Double =
@@ -89,9 +125,7 @@ data class ExactTimeline(
         config.fxOutroEnabled && sequenceTimeSec >= outroStartAt && sequenceTimeSec < sequenceDurationSec
 
     fun lyricsAllowed(sequenceTimeSec: Double): Boolean =
-        sequenceTimeSec >= introActiveDur &&
-            (!config.fxOutroEnabled || sequenceTimeSec < outroStartAt) &&
-            sequenceTimeSec < sequenceDurationSec
+        sequenceTimeSec >= 0.0 && sequenceTimeSec < sequenceDurationSec
 
     fun lyricTimeSec(sequenceTimeSec: Double): Double =
         safeClipStartSec + sequenceTimeSec
