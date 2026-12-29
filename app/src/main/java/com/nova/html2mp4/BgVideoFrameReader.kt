@@ -76,7 +76,8 @@ class BgVideoFrameReader(
     private var cachedFallbackFrame: Bitmap? = null
 
     init {
-        retriever.setDataSource(appContext, uri)
+        if (uri.scheme == "file") retriever.setDataSource(uri.path ?: throw IllegalArgumentException("Fon videosunun yolu tapılmadı."))
+        else retriever.setDataSource(appContext, uri)
         durationSec = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
             ?.toDoubleOrNull()?.div(1000.0) ?: 0.0
         rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
@@ -87,7 +88,8 @@ class BgVideoFrameReader(
         if (glReady || glFailed) return
         try {
             val metadataExtractor = MediaExtractor()
-            metadataExtractor.setDataSource(appContext, uri, null)
+            if (uri.scheme == "file") metadataExtractor.setDataSource(uri.path ?: throw IllegalArgumentException("Fon videosunun yolu tapılmadı."))
+            else metadataExtractor.setDataSource(appContext, uri, null)
             for (i in 0 until metadataExtractor.trackCount) {
                 val format = metadataExtractor.getTrackFormat(i)
                 if (format.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true) {
