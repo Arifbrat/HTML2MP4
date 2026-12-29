@@ -243,7 +243,8 @@ class LiquidGlassShader {
                 stageScale = stageScale,
                 stageOffsetYCss = stageOffsetYCss,
                 cardAlpha = cardAlpha,
-                instantMode = instantLrc
+                instantMode = instantLrc,
+                freezeTransitions = timeSec < (if (config.fxIntroEnabled) ExactTimeline.INTRO_DUR else ExactTimeline.FALLBACK_INTRO_DUR)
             )
         }
 
@@ -258,7 +259,7 @@ class LiquidGlassShader {
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
         GLES30.glDisable(GLES30.GL_BLEND)
         GLES30.glBindVertexArray(0)
-        check(GLES30.glGetError() == GLES30.GL_NO_ERROR) { "OpenGL frame render xətası." }
+        if (BuildConfig.DEBUG) check(GLES30.glGetError() == GLES30.GL_NO_ERROR) { "OpenGL frame render xətası." }
     }
 
     private fun uploadTexture(id: Int, source: Bitmap, maxEdge: Int, mipmap: Boolean): Pair<Float, Float> {
