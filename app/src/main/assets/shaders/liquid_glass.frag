@@ -165,6 +165,13 @@ vec3 sampleArt(vec2 pxCard, float zoom, float lod) {
   return sampleArtBox(pxCard, uArtRect, zoom, lod);
 }
 
+vec4 sampleLrcArt(vec2 pxCard, float zoom, float lod) {
+  vec2 artMin = uLrcInnerArtRect.xy - uLrcInnerArtRect.zw;
+  vec2 artSize = max(uLrcInnerArtRect.zw * 2.0, vec2(1.0));
+  vec2 cuv = coverUV((pxCard - artMin) / artSize, artSize, uCoverSize, zoom);
+  return textureLod(uCoverTex, cuv, lod);
+}
+
 vec3 shadeLrcGlassIsland(vec2 px, vec2 pxCard, vec4 rect, float rad, float d, float cs, float blurBoost) {
   vec3 blurred = boostSat(ambientField(px, 0.55 + blurBoost * 0.25, 0.50), 1.60);
   vec3 glass = mix(blurred, vec3(12.0, 16.0, 26.0) / 255.0, 0.48);
@@ -216,10 +223,7 @@ vec3 drawLrcIslands(vec2 px, vec2 pxCard, vec3 baseCol) {
     if (innerMask > 0.001) {
       vec3 coverBg = mix(islandCol, vec3(10.0, 14.0, 22.0) / 255.0, 0.45);
       float lod = blurBoost * 0.35;
-      vec2 artMin = uLrcInnerArtRect.xy - uLrcInnerArtRect.zw;
-      vec2 artSize = max(uLrcInnerArtRect.zw * 2.0, vec2(1.0));
-      vec2 cuv = coverUV((pxCard - artMin) / artSize, artSize, uCoverSize, max(uLrcZoom, 1.0));
-      vec4 coverSample = textureLod(uCoverTex, cuv, lod);
+      vec4 coverSample = sampleLrcArt(pxCard, max(uLrcZoom, 1.0), lod);
       islandCol = mix(islandCol, mix(coverBg, coverSample.rgb, coverSample.a), innerMask);
     }
     col = mix(col, islandCol, artMask * alpha);
