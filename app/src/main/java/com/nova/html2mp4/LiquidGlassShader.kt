@@ -48,7 +48,7 @@ class LiquidGlassShader {
             "uRes", "uTime", "uPointer", "uPointerActive", "uPlaying", "uBass",
             "uCoverTex", "uCoverSize", "uBgTex", "uBgSize", "uAccent", "uVertical", "uLrcMode",
             "uCardRect", "uCardRad", "uArtRect", "uArtRad", "uVolRect", "uRipple", "uScale",
-            "uLrcArtRect", "uLrcArtRad", "uLrcMetaRect", "uLrcMetaRad"
+            "uLrcArtRect", "uLrcArtRad", "uLrcMetaRect", "uLrcMetaRad", "uStageScale"
         )
         names.forEach { sceneLocations[it] = GLES30.glGetUniformLocation(sceneProgram, it) }
         GLES30.glUseProgram(sceneProgram)
@@ -70,7 +70,8 @@ class LiquidGlassShader {
         hasLrc: Boolean = false,
         lrcLines: List<LyricLine> = emptyList(),
         clipStartSec: Double = 0.0,
-        lyricsVisible: Boolean = true
+        lyricsVisible: Boolean = true,
+        stageScale: Float = 1f
     ) {
         check(initialized) { "LiquidGlassShader.initialize(context) çağırılmayıb." }
         GLES30.glViewport(0, 0, width, height)
@@ -104,6 +105,7 @@ class LiquidGlassShader {
         uniform1("uLrcMode", if (hasLrc) 1f else 0f)
         uniform1("uPlaying", if (playing) 1f else 0f)
         uniform1("uBass", features.bassEnergy.coerceIn(0f, 1f))
+        uniform1("uStageScale", stageScale.coerceIn(.4f, 1.1f))
         GLES30.glUniform2f(loc("uPointer"), width * 0.64f, height * 0.76f)
         uniform1("uPointerActive", 0f)
 
