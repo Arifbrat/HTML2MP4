@@ -151,6 +151,7 @@ class ExportService : Service() {
 
     override fun onDestroy() {
         cancelled.set(true)
+        isExporting = false
         worker.shutdownNow()
         super.onDestroy()
     }
