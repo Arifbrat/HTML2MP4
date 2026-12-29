@@ -53,7 +53,7 @@ class ExportService : Service() {
         lastProgressPercent = -1
         createChannel()
         startAsForeground(buildNotification("İxrac hazırlanır", 0))
-        val config = runCatching { ExportConfig.fromIntent(intent).validated() }.getOrElse {
+        val config = runCatching { ExportConfig.fromIntent(intent, filesDir).validated() }.getOrElse {
             sendStatus(STATE_FAILED, 0, 0, it.message ?: "Parametrlər düzgün deyil.", null)
             stopForeground(STOP_FOREGROUND_REMOVE)
             exporting = false
