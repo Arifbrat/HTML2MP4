@@ -55,33 +55,33 @@ import kotlin.math.sin
 class MainActivity : Activity() {
     private lateinit var root: LinearLayout
     private lateinit var pageHost: FrameLayout
-    private lateinit var previewFrame: AspectFrameLayout
-    private lateinit var previewSurface: GLSurfaceView
-    private lateinit var previewRenderer: PreviewRenderer
-    private lateinit var previewErrorLabel: TextView
     private lateinit var progressBox: LinearLayout
     private lateinit var progressBar: ProgressBar
     private lateinit var progressText: TextView
     private lateinit var progressDetail: TextView
-    private lateinit var liveSummary: TextView
-    private lateinit var startButton: Button
-    private lateinit var lrcStatus: TextView
-    private lateinit var audioLabel: TextView
-    private lateinit var coverLabel: TextView
-    private lateinit var bgLabel: TextView
-    private lateinit var startEdit: EditText
-    private lateinit var durationEdit: EditText
-    private lateinit var titleEdit: EditText
-    private lateinit var artistEdit: EditText
-    private lateinit var handleEdit: EditText
-    private lateinit var buttonEdit: EditText
-    private lateinit var doneButtonEdit: EditText
-    private lateinit var ctaEdit: EditText
-    private lateinit var volumeBar: SeekBar
-    private lateinit var seekPreview: SeekBar
-    private lateinit var currentPosition: TextView
-    private lateinit var introSwitch: Switch
-    private lateinit var outroSwitch: Switch
+    private var previewFrame: AspectFrameLayout? = null
+    private var previewSurface: GLSurfaceView? = null
+    private var previewRenderer: PreviewRenderer? = null
+    private var previewErrorLabel: TextView? = null
+    private var liveSummary: TextView? = null
+    private var startButton: Button? = null
+    private var lrcStatus: TextView? = null
+    private var audioLabel: TextView? = null
+    private var coverLabel: TextView? = null
+    private var bgLabel: TextView? = null
+    private var startEdit: EditText? = null
+    private var durationEdit: EditText? = null
+    private var titleEdit: EditText? = null
+    private var artistEdit: EditText? = null
+    private var handleEdit: EditText? = null
+    private var buttonEdit: EditText? = null
+    private var doneButtonEdit: EditText? = null
+    private var ctaEdit: EditText? = null
+    private var volumeBar: SeekBar? = null
+    private var seekPreview: SeekBar? = null
+    private var currentPosition: TextView? = null
+    private var introSwitch: Switch? = null
+    private var outroSwitch: Switch? = null
 
     private var audioUri: Uri? = null
     private var coverUri: Uri? = null
@@ -117,11 +117,12 @@ class MainActivity : Activity() {
             previewTimeSec = previewStartOffset + (SystemClock.elapsedRealtime() - previewStartRealtime) / 1000.0
             val previewDuration = computePreviewDurationSec()
             updateSeekBounds(previewDuration)
-            seekPreview.progress = (previewTimeSec * 100.0).toInt().coerceIn(0, seekPreview.max)
-            currentPosition.text = formatTime(previewTimeSec)
-            if (::previewRenderer.isInitialized) {
-                previewRenderer.updateTime(previewTimeSec, true)
+            val seek = seekPreview
+            if (seek != null) {
+                seek.progress = (previewTimeSec * 100.0).toInt().coerceIn(0, seek.max)
             }
+            currentPosition?.text = formatTime(previewTimeSec)
+            previewRenderer?.updateTime(previewTimeSec, true)
             if (previewDuration > 0.0 && previewTimeSec >= previewDuration) {
                 stopPreview()
             } else {
@@ -160,7 +161,7 @@ class MainActivity : Activity() {
                     progressBar.progress = 100
                     latestReport = intent.getStringExtra(ExportService.EXTRA_MESSAGE) ?: "İxrac tamamlandı."
                     val uri = intent.getStringExtra(ExportService.EXTRA_URI)
-                    latestExportUri = uri?.let(Uri::parse)
+                    latestExportUri = uri?.let { Uri.parse(it) }
                     if (uri != null) preferences.edit().putString("report:" + uri, latestReport).apply()
                     preferences.edit().putString("latestReport", latestReport)
                         .putString("latestExportUri", uri)
@@ -272,25 +273,28 @@ class MainActivity : Activity() {
         val b = bgBitmap
         coverBitmap = null
         bgBitmap = null
-        if (::previewRenderer.isInitialized) {
-            previewRenderer.clearExternalBitmaps()
-        }
+        previewRenderer?.clearExternalBitmaps()
         b?.takeIf { it !== c && !it.isRecycled }?.recycle()
         c?.takeIf { !it.isRecycled }?.recycle()
         super.onDestroy()
     }
 
     private fun pausePreviewSurface() {
-        if (::previewSurface.isInitialized && previewSurfaceActive) {
-            runCatching { previewSurface.queueEvent { previewRenderer.releaseOnGlThread() } }
-            runCatching { previewSurface.onPause() }
+        val surface = previewSurface
+        val renderer = previewRenderer
+        if (surface != null && previewSurfaceActive) {
+            if (renderer != null) {
+                runCatching { surface.queueEvent { renderer.releaseOnGlThread() } }
+            }
+            runCatching { surface.onPause() }
             previewSurfaceActive = false
         }
     }
 
     private fun resumePreviewSurface() {
-        if (::previewSurface.isInitialized && !previewSurfaceActive) {
-            runCatching { previewSurface.onResume() }
+        val surface = previewSurface
+        if (surface != null && !previewSurfaceActive) {
+            runCatching { surface.onResume() }
             previewSurfaceActive = true
         }
     }
@@ -362,22 +366,33 @@ class MainActivity : Activity() {
         content.addView(text("Liquid Glass · Offline Export", 13, MUTED), margin(0, 2, 0, 14))
         buildPreview(content)
         content.addView(sectionTitle("Musiqi və media"))
-        audioLabel = statusText(audioUri, "Musiqi seçilməyib")
-        content.addView(actionRow("Musiqi seç", audioLabel) { launchPicker(PICK_AUDIO) })
-        titleEdit = editField("Musiqi adı", preferences.getString("title", "Midnight Echoes") ?: "Midnight Echoes")
-        artistEdit = editField("Sənətçi adı", preferences.getString("artist", "Luna Ray") ?: "Luna Ray")
-        content.addView(titleEdit)
-        content.addView(artistEdit)
-        coverLabel = statusText(coverUri, "Albom şəkli seçilməyib")
-        content.addView(actionRow("Albom şəkli · Şəkil seç", coverLabel) { launchPicker(PICK_COVER) })
-        bgLabel = statusText(bgUri, "Arxa fon seçilməyib")
-        content.addView(actionRow("Arxa fon · Şəkil / video", bgLabel) { launchPicker(PICK_BACKGROUND) })
-        lrcStatus = text(
+
+        val audioStatus = statusText(audioUri, "Musiqi seçilməyib")
+        audioLabel = audioStatus
+        content.addView(actionRow("Musiqi seç", audioStatus) { launchPicker(PICK_AUDIO) })
+
+        val titleField = editField("Musiqi adı", preferences.getString("title", "Midnight Echoes") ?: "Midnight Echoes")
+        titleEdit = titleField
+        val artistField = editField("Sənətçi adı", preferences.getString("artist", "Luna Ray") ?: "Luna Ray")
+        artistEdit = artistField
+        content.addView(titleField)
+        content.addView(artistField)
+
+        val coverStatus = statusText(coverUri, "Albom şəkli seçilməyib")
+        coverLabel = coverStatus
+        content.addView(actionRow("Albom şəkli · Şəkil seç", coverStatus) { launchPicker(PICK_COVER) })
+
+        val bgStatus = statusText(bgUri, "Arxa fon seçilməyib")
+        bgLabel = bgStatus
+        content.addView(actionRow("Arxa fon · Şəkil / video", bgStatus) { launchPicker(PICK_BACKGROUND) })
+
+        val lrcField = text(
             if (lyrics.isEmpty()) "LRC söz faylı (ixtiyari) — seçilməyib"
             else "✓ " + lyrics.size + " sətir oxundu — sözlü görünüş (#16) aktivdir",
             12, MUTED
         )
-        content.addView(actionRow("LRC söz faylı · Fayl seç", lrcStatus) { launchPicker(PICK_LRC) })
+        lrcStatus = lrcField
+        content.addView(actionRow("LRC söz faylı · Fayl seç", lrcField) { launchPicker(PICK_LRC) })
         content.addView(pillButton("LRC faylını sil  ×") {
             lrcUri = null
             lyrics = emptyList()
@@ -401,38 +416,46 @@ class MainActivity : Activity() {
         })
 
         content.addView(sectionTitle("Giriş və bitiş · I-04 / O-06"))
-        handleEdit = editField("Səhifə adı", preferences.getString("handle", "@midnight.vibes") ?: "@midnight.vibes")
-        buttonEdit = editField("Düymə mətni", preferences.getString("outroButton", "İzlə") ?: "İzlə")
-        doneButtonEdit = editField("Basılandan sonra", preferences.getString("doneButton", "İzlənildi") ?: "İzlənildi")
-        ctaEdit = editField("Alt yazı", preferences.getString("cta", "Yeni musiqilər üçün izləmədə qal") ?: "Yeni musiqilər üçün izləmədə qal")
-        content.addView(handleEdit)
-        content.addView(buttonEdit)
-        content.addView(doneButtonEdit)
-        content.addView(ctaEdit)
-        observeField(titleEdit) { updatePreviewConfig() }
-        observeField(artistEdit) { updatePreviewConfig() }
-        observeField(handleEdit) { updatePreviewConfig() }
-        observeField(buttonEdit) { updatePreviewConfig() }
-        observeField(doneButtonEdit) { updatePreviewConfig() }
-        observeField(ctaEdit) { updatePreviewConfig() }
-        introSwitch = Switch(this).apply {
+        val handleField = editField("Səhifə adı", preferences.getString("handle", "@midnight.vibes") ?: "@midnight.vibes")
+        handleEdit = handleField
+        val buttonField = editField("Düymə mətni", preferences.getString("outroButton", "İzlə") ?: "İzlə")
+        buttonEdit = buttonField
+        val doneButtonField = editField("Basılandan sonra", preferences.getString("doneButton", "İzlənildi") ?: "İzlənildi")
+        doneButtonEdit = doneButtonField
+        val ctaField = editField("Alt yazı", preferences.getString("cta", "Yeni musiqilər üçün izləmədə qal") ?: "Yeni musiqilər üçün izləmədə qal")
+        ctaEdit = ctaField
+        content.addView(handleField)
+        content.addView(buttonField)
+        content.addView(doneButtonField)
+        content.addView(ctaField)
+        observeField(titleField) { updatePreviewConfig() }
+        observeField(artistField) { updatePreviewConfig() }
+        observeField(handleField) { updatePreviewConfig() }
+        observeField(buttonField) { updatePreviewConfig() }
+        observeField(doneButtonField) { updatePreviewConfig() }
+        observeField(ctaField) { updatePreviewConfig() }
+
+        val introToggle = Switch(this).apply {
             text = "I-04 Giriş"
             setTextColor(Color.WHITE)
             isChecked = preferences.getBoolean("intro", true)
             setOnCheckedChangeListener { _, _ -> updatePreviewConfig() }
         }
-        outroSwitch = Switch(this).apply {
+        introSwitch = introToggle
+        val outroToggle = Switch(this).apply {
             text = "O-06 Bitiş"
             setTextColor(Color.WHITE)
             isChecked = preferences.getBoolean("outro", true)
             setOnCheckedChangeListener { _, _ -> updatePreviewConfig() }
         }
-        content.addView(introSwitch)
-        content.addView(outroSwitch)
+        outroSwitch = outroToggle
+        content.addView(introToggle)
+        content.addView(outroToggle)
 
         content.addView(sectionTitle("Önizləmə və vaxt"))
         content.addView(text("Musiqinin başlama saniyəsini 0.01s dəqiqliklə seçin.", 12, MUTED))
-        startEdit = editField("Başlanğıc vaxtı (MM:SS.cc)", formatTimeCentiseconds(readClipStart()))
+        val startField = editField("Başlanğıc vaxtı (MM:SS.cc)", formatTimeCentiseconds(readClipStart()))
+        startEdit = startField
         val stepRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val minusStep = pillButton("-0.01s") { changeStart(-0.01); updatePreviewConfig() }
         val plusStep = pillButton("+0.01s") { changeStart(0.01); updatePreviewConfig() }
@@ -442,50 +465,56 @@ class MainActivity : Activity() {
         stepRow.addView(plusStep, LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(6) })
         stepRow.addView(pillButton("Cari yeri götür") {
             val seconds = mediaPlayer?.currentPosition?.div(1000.0) ?: previewTimeSec
-            startEdit.setText(formatTimeCentiseconds(seconds))
+            startField.setText(formatTimeCentiseconds(seconds))
         }, LinearLayout.LayoutParams(0, dp(42), 1.3f))
-        content.addView(startEdit)
+        content.addView(startField)
         content.addView(stepRow, margin(0, 8, 0, 8))
         content.addView(pillButton("Seçilən yerdən dinlə") { playSelectedPosition() }, margin(0, 0, 0, 12))
-        durationEdit = editField("Video müddəti · saniyə (0 = sona qədər)", selectedDuration.toInt().toString())
-        content.addView(durationEdit)
-        observeField(startEdit) { updatePreviewConfig(); updateLiveSummary() }
-        observeField(durationEdit) { updatePreviewConfig(); updateLiveSummary() }
+
+        val durationField = editField("Video müddəti · saniyə (0 = sona qədər)", selectedDuration.toInt().toString())
+        durationEdit = durationField
+        content.addView(durationField)
+        observeField(startField) { updatePreviewConfig(); updateLiveSummary() }
+        observeField(durationField) { updatePreviewConfig(); updateLiveSummary() }
         val presets = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         listOf("15s" to 15.0, "30s" to 30.0, "60s" to 60.0, "Tam" to 0.0).forEach { item ->
             presets.addView(pillButton(item.first) {
                 selectedDuration = item.second
-                durationEdit.setText(if (item.second == 0.0) "0" else item.second.toInt().toString())
+                durationField.setText(if (item.second == 0.0) "0" else item.second.toInt().toString())
                 updateLiveSummary()
                 updatePreviewConfig()
             }, LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(5) })
         }
         content.addView(presets, margin(0, 8, 0, 10))
-        liveSummary = text("", 12, MUTED)
-        content.addView(liveSummary, margin(0, 2, 0, 8))
-        volumeBar = SeekBar(this).apply {
+
+        val summaryView = text("", 12, MUTED)
+        liveSummary = summaryView
+        content.addView(summaryView, margin(0, 2, 0, 8))
+
+        val volBar = SeekBar(this).apply {
             max = 100
             progress = (preferences.getFloat("volume", 0.72f) * 100).toInt()
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                     val volume = progress / 100f
                     runCatching { mediaPlayer?.setVolume(volume, volume) }
-                    if (::previewRenderer.isInitialized) {
-                        previewRenderer.updateConfig(buildConfig(false), lyrics)
-                    }
+                    previewRenderer?.updateConfig(buildConfig(false), lyrics)
                 }
                 override fun onStartTrackingTouch(seekBar: SeekBar?) {}
                 override fun onStopTrackingTouch(seekBar: SeekBar?) { saveState() }
             })
         }
+        volumeBar = volBar
         content.addView(text("Səs səviyyəsi", 13, MUTED), margin(0, 10, 0, 0))
-        content.addView(volumeBar)
+        content.addView(volBar)
         content.addView(pillButton("↺ Önizləməni təkrar izlə") {
             replayPreviewFromStart()
         }, margin(0, 8, 0, 12))
-        startButton = pillButton("MP4 İxrac et") { beginExport() }
-        startButton.textSize = 16f
-        content.addView(startButton, LinearLayout.LayoutParams(-1, dp(54)).apply { topMargin = dp(14) })
+
+        val exportBtn = pillButton("MP4 İxrac et") { beginExport() }
+        exportBtn.textSize = 16f
+        startButton = exportBtn
+        content.addView(exportBtn, LinearLayout.LayoutParams(-1, dp(54)).apply { topMargin = dp(14) })
         if (latestReport.isNotBlank()) {
             val reportCard = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -501,56 +530,64 @@ class MainActivity : Activity() {
         }
         pageHost.addView(scroll)
         updateLiveSummary()
-        previewRenderer.setBitmaps(coverBitmap, bgBitmap)
-        previewRenderer.updateConfig(buildConfig(false), lyrics)
-        previewRenderer.updateTime(previewTimeSec, previewPlaying)
+        previewRenderer?.let { renderer ->
+            renderer.setBitmaps(coverBitmap, bgBitmap)
+            renderer.updateConfig(buildConfig(false), lyrics)
+            renderer.updateTime(previewTimeSec, previewPlaying)
+        }
         if (audioUri != null && mediaPlayer == null) runCatching { resetPreviewPlayer() }
         if (isResumedState) resumePreviewSurface()
     }
 
     private fun buildPreview(parent: LinearLayout) {
-        previewFrame = AspectFrameLayout(this).apply {
+        val frame = AspectFrameLayout(this).apply {
             aspectRatio = if (formatMode == VideoFormatMode.PORTRAIT_916) 9f / 16f else 16f / 9f
             setBackgroundColor(Color.rgb(5, 8, 15))
         }
-        previewSurface = GLSurfaceView(this).apply {
+        previewFrame = frame
+
+        val renderer = PreviewRenderer()
+        previewRenderer = renderer
+
+        val surface = GLSurfaceView(this).apply {
             setEGLContextClientVersion(3)
             setEGLConfigChooser(8, 8, 8, 8, 0, 0)
             preserveEGLContextOnPause = false
-            previewRenderer = PreviewRenderer()
-            setRenderer(previewRenderer)
+            setRenderer(renderer)
             renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
         }
-        previewFrame.addView(previewSurface, FrameLayout.LayoutParams(-1, -1))
-        previewErrorLabel = text("", 12, Color.WHITE).apply {
+        previewSurface = surface
+        frame.addView(surface, FrameLayout.LayoutParams(-1, -1))
+
+        val errLabel = text("", 12, Color.WHITE).apply {
             gravity = Gravity.CENTER
             setPadding(dp(16), dp(12), dp(16), dp(12))
             background = rounded(Color.rgb(13, 23, 41), dp(16))
             visibility = View.GONE
         }
-        previewFrame.addView(previewErrorLabel, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER).apply {
+        previewErrorLabel = errLabel
+        frame.addView(errLabel, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER).apply {
             setMargins(dp(18), dp(18), dp(18), dp(18))
         })
         parent.addView(
-            previewFrame,
+            frame,
             LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
         )
         val tools = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        currentPosition = text(formatTime(previewTimeSec), 12, MUTED)
-        seekPreview = SeekBar(this).apply {
+        val curPos = text(formatTime(previewTimeSec), 12, MUTED)
+        currentPosition = curPos
+        val seek = SeekBar(this).apply {
             max = (computePreviewDurationSec() * 100.0).toInt().coerceAtLeast(100)
             progress = (previewTimeSec * 100.0).toInt().coerceIn(0, max)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                     if (fromUser) {
                         previewTimeSec = progress / 100.0
-                        currentPosition.text = formatTime(previewTimeSec)
-                        if (::previewRenderer.isInitialized) {
-                            previewRenderer.updateTime(previewTimeSec, previewPlaying)
-                        }
+                        curPos.text = formatTime(previewTimeSec)
+                        previewRenderer?.updateTime(previewTimeSec, previewPlaying)
                     }
                 }
                 override fun onStartTrackingTouch(seekBar: SeekBar?) {}
@@ -565,8 +602,9 @@ class MainActivity : Activity() {
                 }
             })
         }
-        tools.addView(currentPosition)
-        tools.addView(seekPreview, LinearLayout.LayoutParams(0, dp(36), 1f).apply { marginStart = dp(8) })
+        seekPreview = seek
+        tools.addView(curPos)
+        tools.addView(seek, LinearLayout.LayoutParams(0, dp(36), 1f).apply { marginStart = dp(8) })
         tools.addView(pillButton("▶ / Ⅱ") { togglePreview() })
         parent.addView(tools)
     }
@@ -678,16 +716,16 @@ class MainActivity : Activity() {
                     }
                 }
                 runOnUiThread {
-                    if (::previewErrorLabel.isInitialized) previewErrorLabel.visibility = View.GONE
+                    previewErrorLabel?.visibility = View.GONE
                 }
             } catch (error: Throwable) {
                 shader = null
                 Log.e("HTML2MP4", "Preview OpenGL initialization failed", error)
                 runOnUiThread {
-                    if (::previewErrorLabel.isInitialized) {
-                        previewErrorLabel.text = "OpenGL önizləməsi başlatılmadı. İxrac funksiyası ayrıca yoxlanıla bilər.\n" +
+                    previewErrorLabel?.let { label ->
+                        label.text = "OpenGL önizləməsi başlatılmadı. İxrac funksiyası ayrıca yoxlanıla bilər.\n" +
                             (error.message ?: error.javaClass.simpleName)
-                        previewErrorLabel.visibility = View.VISIBLE
+                        label.visibility = View.VISIBLE
                     }
                 }
             }
@@ -908,11 +946,11 @@ class MainActivity : Activity() {
             PICK_AUDIO -> {
                 audioUri = uri
                 val id3 = runCatching { MediaParsers.readId3(this, uri) }.getOrNull()
-                if (!id3?.title.isNullOrBlank()) titleEdit.setText(id3?.title)
-                else titleEdit.setText(displayName(uri).substringBeforeLast('.', displayName(uri)).take(100))
-                if (!id3?.artist.isNullOrBlank()) artistEdit.setText(id3?.artist)
+                if (!id3?.title.isNullOrBlank()) titleEdit?.setText(id3?.title)
+                else titleEdit?.setText(displayName(uri).substringBeforeLast('.', displayName(uri)).take(100))
+                if (!id3?.artist.isNullOrBlank()) artistEdit?.setText(id3?.artist)
                 if (coverUri == null) id3?.cover?.let { updateCoverBitmap(it) }
-                audioLabel.text = displayName(uri)
+                audioLabel?.text = displayName(uri)
                 resetPreviewPlayer()
                 updatePreviewConfig()
             }
@@ -921,7 +959,7 @@ class MainActivity : Activity() {
                 runCatching { decodePreviewBitmap(uri, 1024) }
                     .onSuccess {
                         updateCoverBitmap(it)
-                        coverLabel.text = displayName(uri)
+                        coverLabel?.text = displayName(uri)
                     }
                     .onFailure { toast(it.message ?: "Şəkil açıla bilmədi.") }
                 updatePreviewConfig()
@@ -937,9 +975,9 @@ class MainActivity : Activity() {
                         .onFailure { toast(it.message ?: "Fon şəkli açıla bilmədi.") }
                 } else {
                     bgBitmap = null
-                    if (::previewRenderer.isInitialized) previewRenderer.setBitmaps(coverBitmap, null)
+                    previewRenderer?.setBitmaps(coverBitmap, null)
                 }
-                bgLabel.text = name + if (bgIsVideo) " · video" else " · şəkil"
+                bgLabel?.text = name + if (bgIsVideo) " · video" else " · şəkil"
                 updatePreviewConfig()
             }
             PICK_LRC -> {
@@ -948,7 +986,7 @@ class MainActivity : Activity() {
                     toast(it.message ?: "LRC faylı oxunmadı.")
                     emptyList()
                 }
-                lrcStatus.text = if (lyrics.isEmpty()) "LRC oxunmadı və ya boşdur." else "✓ " + lyrics.size + " sətir oxundu — sözlü görünüş (#16) aktivdir"
+                lrcStatus?.text = if (lyrics.isEmpty()) "LRC oxunmadı və ya boşdur." else "✓ " + lyrics.size + " sətir oxundu — sözlü görünüş (#16) aktivdir"
                 updatePreviewConfig()
             }
         }
@@ -971,17 +1009,17 @@ class MainActivity : Activity() {
 
     private fun updateCoverBitmap(bitmap: Bitmap) {
         coverBitmap = bitmap
-        if (::previewRenderer.isInitialized) {
-            previewRenderer.setBitmaps(coverBitmap, bgBitmap)
-            previewRenderer.updateConfig(buildConfig(false), lyrics)
+        previewRenderer?.let { renderer ->
+            renderer.setBitmaps(coverBitmap, bgBitmap)
+            renderer.updateConfig(buildConfig(false), lyrics)
         }
     }
 
     private fun updateBackgroundBitmap(bitmap: Bitmap) {
         bgBitmap = bitmap
-        if (::previewRenderer.isInitialized) {
-            previewRenderer.setBitmaps(coverBitmap, bgBitmap)
-            previewRenderer.updateConfig(buildConfig(false), lyrics)
+        previewRenderer?.let { renderer ->
+            renderer.setBitmaps(coverBitmap, bgBitmap)
+            renderer.updateConfig(buildConfig(false), lyrics)
         }
     }
 
@@ -997,7 +1035,7 @@ class MainActivity : Activity() {
                 player.setVolume(readVolume(), readVolume())
                 previewTimeSec = 0.0
                 player.seekTo((readClipStart() * 1000.0).toInt())
-                if (::currentPosition.isInitialized) currentPosition.text = formatTime(0.0)
+                currentPosition?.text = formatTime(0.0)
                 updateSeekBounds(computePreviewDurationSec())
                 updateLiveSummary()
             }
@@ -1019,17 +1057,17 @@ class MainActivity : Activity() {
     }
 
     private fun updateSeekBounds(durationSec: Double) {
-        if (!::seekPreview.isInitialized) return
+        val seek = seekPreview ?: return
         val newMax = if (durationSec > 0.0) (durationSec * 100.0).toInt().coerceAtLeast(100) else 3000
-        if (seekPreview.max != newMax) seekPreview.max = newMax
+        if (seek.max != newMax) seek.max = newMax
     }
 
     private fun replayPreviewFromStart() {
         stopPreview()
         previewTimeSec = 0.0
         previewAudioComplete = false
-        if (::seekPreview.isInitialized) seekPreview.progress = 0
-        if (::currentPosition.isInitialized) currentPosition.text = formatTime(0.0)
+        seekPreview?.progress = 0
+        currentPosition?.text = formatTime(0.0)
         val player = mediaPlayer
         if (player != null) {
             runCatching {
@@ -1041,9 +1079,7 @@ class MainActivity : Activity() {
         previewStartOffset = 0.0
         previewStartRealtime = SystemClock.elapsedRealtime()
         previewPlaying = true
-        if (::previewRenderer.isInitialized) {
-            previewRenderer.updateTime(0.0, true)
-        }
+        previewRenderer?.updateTime(0.0, true)
         handler.removeCallbacks(previewTick)
         handler.post(previewTick)
     }
@@ -1070,7 +1106,7 @@ class MainActivity : Activity() {
                 previewStartOffset = previewTimeSec
                 previewStartRealtime = SystemClock.elapsedRealtime()
                 previewPlaying = true
-                if (::previewRenderer.isInitialized) previewRenderer.updateTime(previewTimeSec, true)
+                previewRenderer?.updateTime(previewTimeSec, true)
                 handler.removeCallbacks(previewTick)
                 handler.post(previewTick)
             }.onFailure { toast(it.message ?: "Önizləmə başlatmaq mümkün olmadı.") }
@@ -1081,7 +1117,7 @@ class MainActivity : Activity() {
         previewPlaying = false
         handler.removeCallbacks(previewTick)
         runCatching { if (mediaPlayer?.isPlaying == true) mediaPlayer?.pause() }
-        if (::previewRenderer.isInitialized) previewRenderer.updateTime(previewTimeSec, false)
+        previewRenderer?.updateTime(previewTimeSec, false)
     }
 
     private fun stopPreview() {
@@ -1097,14 +1133,14 @@ class MainActivity : Activity() {
 
     private fun changeStart(delta: Double) {
         val next = (readClipStart() + delta).coerceAtLeast(0.0)
-        startEdit.setText(formatTimeCentiseconds(next))
+        startEdit?.setText(formatTimeCentiseconds(next))
     }
 
     private fun buildConfig(validate: Boolean): ExportConfig {
         val config = ExportConfig(
             audioUri = audioUri,
-            title = if (::titleEdit.isInitialized) titleEdit.text.toString() else "Midnight Echoes",
-            artist = if (::artistEdit.isInitialized) artistEdit.text.toString() else "Luna Ray",
+            title = titleEdit?.text?.toString() ?: "Midnight Echoes",
+            artist = artistEdit?.text?.toString() ?: "Luna Ray",
             coverUri = coverUri,
             bgUri = bgUri,
             bgIsVideo = bgIsVideo,
@@ -1112,16 +1148,14 @@ class MainActivity : Activity() {
             themeMode = themeMode,
             formatMode = formatMode,
             resolution = resolution,
-            clipStartSec = if (::startEdit.isInitialized) readClipStart() else 0.0,
-            clipDurationSec = if (::durationEdit.isInitialized) {
-                durationEdit.text.toString().replace(',', '.').toDoubleOrNull() ?: selectedDuration
-            } else selectedDuration,
-            fxIntroEnabled = if (::introSwitch.isInitialized) introSwitch.isChecked else true,
-            fxOutroEnabled = if (::outroSwitch.isInitialized) outroSwitch.isChecked else true,
-            outroHandle = if (::handleEdit.isInitialized) handleEdit.text.toString() else "@midnight.vibes",
-            outroBtn = if (::buttonEdit.isInitialized) buttonEdit.text.toString() else "İzlə",
-            outroDoneBtn = if (::doneButtonEdit.isInitialized) doneButtonEdit.text.toString() else "İzlənildi",
-            outroCta = if (::ctaEdit.isInitialized) ctaEdit.text.toString() else "Yeni musiqilər üçün izləmədə qal",
+            clipStartSec = if (startEdit != null) readClipStart() else 0.0,
+            clipDurationSec = durationEdit?.text?.toString()?.replace(',', '.')?.toDoubleOrNull() ?: selectedDuration,
+            fxIntroEnabled = introSwitch?.isChecked ?: true,
+            fxOutroEnabled = outroSwitch?.isChecked ?: true,
+            outroHandle = handleEdit?.text?.toString() ?: "@midnight.vibes",
+            outroBtn = buttonEdit?.text?.toString() ?: "İzlə",
+            outroDoneBtn = doneButtonEdit?.text?.toString() ?: "İzlənildi",
+            outroCta = ctaEdit?.text?.toString() ?: "Yeni musiqilər üçün izləmədə qal",
             volume = readVolume(),
             demoMode = false
         )
@@ -1153,28 +1187,27 @@ class MainActivity : Activity() {
     }
 
     private fun updatePreviewConfig() {
-        if (::previewRenderer.isInitialized) previewRenderer.updateConfig(buildConfig(false), lyrics)
+        previewRenderer?.updateConfig(buildConfig(false), lyrics)
         updateSeekBounds(computePreviewDurationSec())
         saveState()
     }
 
     private fun updatePreviewLayout() {
-        if (!::previewFrame.isInitialized) return
-        previewFrame.aspectRatio = if (formatMode == VideoFormatMode.PORTRAIT_916) 9f / 16f else 16f / 9f
+        previewFrame?.aspectRatio = if (formatMode == VideoFormatMode.PORTRAIT_916) 9f / 16f else 16f / 9f
     }
 
     private fun restoreState() {
-        audioUri = preferences.getString("audioUri", null)?.let(Uri::parse)
-        coverUri = preferences.getString("coverUri", null)?.let(Uri::parse)
-        bgUri = preferences.getString("bgUri", null)?.let(Uri::parse)
-        lrcUri = preferences.getString("lrcUri", null)?.let(Uri::parse)
+        audioUri = preferences.getString("audioUri", null)?.let { Uri.parse(it) }
+        coverUri = preferences.getString("coverUri", null)?.let { Uri.parse(it) }
+        bgUri = preferences.getString("bgUri", null)?.let { Uri.parse(it) }
+        lrcUri = preferences.getString("lrcUri", null)?.let { Uri.parse(it) }
         bgIsVideo = preferences.getBoolean("bgIsVideo", false)
         selectedDuration = preferences.getFloat("duration", 30f).toDouble()
         themeMode = if (preferences.getString("theme", "ARCTIC") == "ADAPTIVE") ThemeMode.ADAPTIVE else ThemeMode.ARCTIC
         formatMode = if (preferences.getString("format", "PORTRAIT_916") == "LANDSCAPE_169") VideoFormatMode.LANDSCAPE_169 else VideoFormatMode.PORTRAIT_916
         resolution = if (preferences.getString("resolution", "HD_720") == "FHD_1080") ExportResolution.FHD_1080 else ExportResolution.HD_720
         latestReport = preferences.getString("latestReport", "") ?: ""
-        latestExportUri = preferences.getString("latestExportUri", null)?.let(Uri::parse)
+        latestExportUri = preferences.getString("latestExportUri", null)?.let { Uri.parse(it) }
         if (audioUri != null) {
             runCatching {
                 val id3 = MediaParsers.readId3(this, audioUri!!)
@@ -1195,23 +1228,21 @@ class MainActivity : Activity() {
             .putBoolean("bgIsVideo", bgIsVideo)
             .putFloat(
                 "duration",
-                if (::durationEdit.isInitialized) {
-                    durationEdit.text.toString().replace(',', '.').toFloatOrNull() ?: selectedDuration.toFloat()
-                } else selectedDuration.toFloat()
+                durationEdit?.text?.toString()?.replace(',', '.')?.toFloatOrNull() ?: selectedDuration.toFloat()
             )
             .putString("theme", themeMode.name)
             .putString("format", formatMode.name)
             .putString("resolution", resolution.name)
             .putFloat("volume", readVolume())
-        if (::titleEdit.isInitialized) editor.putString("title", titleEdit.text.toString())
-        if (::artistEdit.isInitialized) editor.putString("artist", artistEdit.text.toString())
-        if (::handleEdit.isInitialized) editor.putString("handle", handleEdit.text.toString())
-        if (::buttonEdit.isInitialized) editor.putString("outroButton", buttonEdit.text.toString())
-        if (::doneButtonEdit.isInitialized) editor.putString("doneButton", doneButtonEdit.text.toString())
-        if (::ctaEdit.isInitialized) editor.putString("cta", ctaEdit.text.toString())
-        if (::startEdit.isInitialized) editor.putString("clipStart", startEdit.text.toString())
-        if (::introSwitch.isInitialized) editor.putBoolean("intro", introSwitch.isChecked)
-        if (::outroSwitch.isInitialized) editor.putBoolean("outro", outroSwitch.isChecked)
+        titleEdit?.let { editor.putString("title", it.text.toString()) }
+        artistEdit?.let { editor.putString("artist", it.text.toString()) }
+        handleEdit?.let { editor.putString("handle", it.text.toString()) }
+        buttonEdit?.let { editor.putString("outroButton", it.text.toString()) }
+        doneButtonEdit?.let { editor.putString("doneButton", it.text.toString()) }
+        ctaEdit?.let { editor.putString("cta", it.text.toString()) }
+        startEdit?.let { editor.putString("clipStart", it.text.toString()) }
+        introSwitch?.let { editor.putBoolean("intro", it.isChecked) }
+        outroSwitch?.let { editor.putBoolean("outro", it.isChecked) }
         editor.putString("latestReport", latestReport)
             .putString("latestExportUri", latestExportUri?.toString())
             .apply()
@@ -1261,12 +1292,12 @@ class MainActivity : Activity() {
     }
 
     private fun readDurationSec(): Double {
-        val raw = if (::durationEdit.isInitialized) durationEdit.text.toString() else selectedDuration.toString()
+        val raw = durationEdit?.text?.toString() ?: selectedDuration.toString()
         return raw.replace(',', '.').toDoubleOrNull()?.coerceIn(0.0, 3600.0) ?: selectedDuration
     }
 
     private fun updateLiveSummary() {
-        if (!::liveSummary.isInitialized) return
+        val summary = liveSummary ?: return
         val start = readClipStart()
         val duration = readDurationSec()
         val trackDuration = mediaPlayer?.let { runCatching { it.duration / 1000.0 }.getOrDefault(0.0) } ?: 0.0
@@ -1274,7 +1305,7 @@ class MainActivity : Activity() {
         val end = start + effective
         val lineCount = lyrics.count { it.timeSec >= start && it.timeSec <= end }
         val shortTail = duration > 0.0 && trackDuration > 0.0 && trackDuration - start < duration
-        liveSummary.text = buildString {
+        summary.text = buildString {
             append("Musiqi hissəsi: ").append(formatTime(start)).append(" → ").append(formatTime(end))
             append("\nÜmumi müddət: ").append(formatTime(effective))
             append(" · LRC sətirləri: ").append(lineCount)
@@ -1305,7 +1336,7 @@ class MainActivity : Activity() {
             }
             ExportService.STATE_DONE -> {
                 latestReport = message
-                latestExportUri = prefs.getString("export_uri", null)?.let(Uri::parse)
+                latestExportUri = prefs.getString("export_uri", null)?.let { Uri.parse(it) }
             }
             ExportService.STATE_FAILED, ExportService.STATE_CANCELLED -> {
                 latestReport = message
@@ -1407,7 +1438,7 @@ class MainActivity : Activity() {
 
     private fun showProgress(show: Boolean) {
         progressBox.visibility = if (show) View.VISIBLE else View.GONE
-        if (::startButton.isInitialized) startButton.isEnabled = !show
+        startButton?.isEnabled = !show
     }
 
     private fun displayName(uri: Uri): String {
@@ -1419,8 +1450,8 @@ class MainActivity : Activity() {
     }
 
     private fun readClipStart(): Double {
-        if (!::startEdit.isInitialized) return preferences.getString("clipStart", "0:00.00")?.let(::parseTime) ?: 0.0
-        return parseTime(startEdit.text.toString())
+        val field = startEdit ?: return preferences.getString("clipStart", "0:00.00")?.let { parseTime(it) } ?: 0.0
+        return parseTime(field.text.toString())
     }
 
     private fun parseTime(value: String): Double {
@@ -1438,7 +1469,7 @@ class MainActivity : Activity() {
     }
 
     private fun formatTimeCentiseconds(seconds: Double): String = formatTime(seconds)
-    private fun readVolume(): Float = if (::volumeBar.isInitialized) volumeBar.progress / 100f else preferences.getFloat("volume", 0.72f)
+    private fun readVolume(): Float = volumeBar?.let { it.progress / 100f } ?: preferences.getFloat("volume", 0.72f)
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
 
