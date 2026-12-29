@@ -135,7 +135,7 @@ class OverlayRenderer(context: Context) {
         val timelineMargin = unit * if (portrait) 4.6f else 1.9f
         val transportMargin = unit * if (portrait) 6.6f else 3.1f
         val primaryRadius = if (portrait) unit * 7.75f else unit * 3.2f
-        val volumeHeight = unit * if (portrait) 11.8f else 5.2f
+        val volumeHeight = 16f * s
         val topPad = if (portrait) unit * 6.2f else 0f
 
         val contentHeight = topPad + titleLine + artistMargin + artistLine + headerMargin +
