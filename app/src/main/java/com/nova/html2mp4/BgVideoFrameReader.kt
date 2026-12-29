@@ -211,6 +211,8 @@ class BgVideoFrameReader(
         GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(program, "uTransform"), 1, false, transform, 0)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(program, "uRotation"), rotation.toFloat())
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, fboTexture)
+        GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
         GLES30.glFinish()
         GLES30.glPixelStorei(GLES30.GL_PACK_ALIGNMENT, 1)
         val pixels = ByteBuffer.allocateDirect(fboWidth * fboHeight * 4).order(ByteOrder.nativeOrder())
