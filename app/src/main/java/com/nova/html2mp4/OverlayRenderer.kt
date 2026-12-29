@@ -563,6 +563,9 @@ class OverlayRenderer(context: Context) {
         val accentCream = Color.rgb(palette.cr[0], palette.cr[1], palette.cr[2])
         val lrc = lyrics.isNotEmpty()
         val isPlaying = if (showLiveIdle) false else !timeline.isSilentTail(timeSec)
+        val playMorph = if (isPlaying) {
+            ExactTimeline.cubicBezier((timeSec / 0.23).coerceIn(0.0, 1.0), 0.2, 0.75, 0.2, 1.0).toFloat()
+        } else 0f
 
         val transform = if (showLiveIdle) {
             StageTransform()
@@ -591,7 +594,7 @@ class OverlayRenderer(context: Context) {
             if (lrc) {
                 drawLrc(canvas, lrcLayout!!, config, timeSec, eq, isPlaying, accent, accentBright)
             } else {
-                drawClassic(canvas, classicLayout!!, config, timeSec, timeline, eq, isPlaying, accent, accentBright, accentCream)
+                drawClassic(canvas, classicLayout!!, config, timeSec, timeline, eq, isPlaying, playMorph, accent, accentBright, accentCream)
             }
             canvas.restoreToCount(savedLayer)
         }
@@ -677,6 +680,7 @@ class OverlayRenderer(context: Context) {
         timeline: ExactTimeline,
         eq: EqFrame,
         playing: Boolean,
+        playMorph: Float,
         accent: Int,
         accentBright: Int,
         accentCream: Int
@@ -758,6 +762,7 @@ class OverlayRenderer(context: Context) {
             bassEnergy = eq.bassEnergy,
             time = t,
             playing = playing,
+            playMorph = playMorph,
             rippleStartSec = 0.0
         )
 
@@ -1118,6 +1123,7 @@ class OverlayRenderer(context: Context) {
         bassEnergy: Float,
         time: Double,
         playing: Boolean,
+        playMorph: Float,
         rippleStartSec: Double
     ) {
         val centerOffset = primaryRadius + gap + skipRadius
@@ -1233,18 +1239,19 @@ class OverlayRenderer(context: Context) {
             }
         }
 
-        // Exact HTML SVG play/pause glyph (42% of button diameter, viewBox 24x24)
+        // Morph the play and pause SVG shapes with opacity and scale.
         val iconSize = primaryRadius * 2f * 0.42f
-        val u = iconSize / 24f
-        p.style = Paint.Style.FILL
-        p.color = if (playing) Color.rgb(242, 251, 255) else Color.rgb(246, 251, 255)
-        c.save()
-        c.translate(cx - iconSize * 0.5f, cy - iconSize * 0.5f)
-        c.scale(u, u)
-        if (playing) {
-            c.drawRoundRect(7.6f, 5.8f, 10.7f, 18.2f, 1.5f, 1.5f, p)
-            c.drawRoundRect(13.3f, 5.8f, 16.4f, 18.2f, 1.5f, 1.5f, p)
-        } else {
+        val playAlpha = (1f - playMorph).coerceIn(0f, 1f)
+        val pauseAlpha = playMorph.coerceIn(0f, 1f)
+        fun drawPlayGlyph(alpha: Float) {
+            if (alpha <= 0.001f) return
+            val scale = 0.65f + 0.35f * alpha
+            val u = iconSize * scale / 24f
+            p.style = Paint.Style.FILL
+            p.color = Color.argb((alpha * 255f).toInt(), 246, 251, 255)
+            c.save()
+            c.translate(cx - iconSize * scale * 0.5f, cy - iconSize * scale * 0.5f)
+            c.scale(u, u)
             val playPath = Path().apply {
                 moveTo(8.9f, 6.3f)
                 cubicTo(8.9f, 5.3f, 10.0f, 4.7f, 10.8f, 5.3f)
@@ -1255,8 +1262,23 @@ class OverlayRenderer(context: Context) {
                 close()
             }
             c.drawPath(playPath, p)
+            c.restore()
         }
-        c.restore()
+        fun drawPauseGlyph(alpha: Float) {
+            if (alpha <= 0.001f) return
+            val scale = 0.65f + 0.35f * alpha
+            val u = iconSize * scale / 24f
+            p.style = Paint.Style.FILL
+            p.color = Color.argb((alpha * 255f).toInt(), 242, 251, 255)
+            c.save()
+            c.translate(cx - iconSize * scale * 0.5f, cy - iconSize * scale * 0.5f)
+            c.scale(u, u)
+            c.drawRoundRect(7.6f, 5.8f, 10.7f, 18.2f, 1.5f, 1.5f, p)
+            c.drawRoundRect(13.3f, 5.8f, 16.4f, 18.2f, 1.5f, 1.5f, p)
+            c.restore()
+        }
+        drawPlayGlyph(playAlpha)
+        drawPauseGlyph(pauseAlpha)
     }
 
     private fun drawVolume(
