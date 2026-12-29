@@ -153,8 +153,10 @@ class AudioTrackProcessor(
                     val input = codec.getInputBuffer(inputIndex)
                         ?: throw IllegalStateException("AAC encoder input buffer əlçatan deyil.")
                     input.clear()
-                    val capacitySamples = input.remaining() / 2
-                    val copySamples = min(capacitySamples, count - sampleOffset)
+                    val capacitySamples = (input.remaining() / 2) and -2
+                    val remainingSamples = count - sampleOffset
+                    val requestedSamples = min(capacitySamples, remainingSamples)
+                    val copySamples = if (requestedSamples < remainingSamples) requestedSamples and -2 else requestedSamples
                     val byteCount = copySamples * 2
                     input.order(ByteOrder.LITTLE_ENDIAN)
                     for (i in 0 until copySamples) input.putShort(pcm[sampleOffset + i])
