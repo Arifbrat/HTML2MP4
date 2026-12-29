@@ -16,6 +16,9 @@ import android.text.TextUtils
 import kotlin.math.max
 import kotlin.math.min
 
+internal fun cssBlurToSkiaRadius(cssBlur: Float, scale: Float = 1f): Float =
+    max(0.1f, (0.5f * cssBlur - 0.5f) / 0.57735f) * scale
+
 /**
  * Single source of truth for HTML CSS geometry scaled from logical CSS pixels
  * (min(w, h) / 360f) into export/preview pixel coordinates.
@@ -130,7 +133,7 @@ internal object PlayerLayout {
             val eqPillPadX = (2.2f * cqw).coerceIn(8f, 11f)
             val eqBarW = (0.62f * cqw).coerceIn(2.2f, 2.9f)
             val eqBarGap = (0.65f * cqw).coerceIn(2.4f, 3.5f)
-            val eqPillW = eqPillPadX * 2f + eqBarW * 5f + eqBarGap * 4f
+            val eqPillW = eqPillPadX * 2f + eqBarW * 5f + eqBarGap * 4f + 2f
             val titleRowH = max(titleLineH, eqPillH)
 
             val artistMarginTop = 0.8f * cqw
@@ -255,7 +258,7 @@ internal object PlayerLayout {
         val eqPillPadX = (0.78f * cqw).coerceIn(6.5f, 10.5f)
         val eqBarW = (0.22f * cqw).coerceIn(2.1f, 2.8f)
         val eqBarGap = (0.26f * cqw).coerceIn(2.2f, 3.5f)
-        val eqPillW = eqPillPadX * 2f + eqBarW * 5f + eqBarGap * 4f
+        val eqPillW = eqPillPadX * 2f + eqBarW * 5f + eqBarGap * 4f + 2f
         val titleRowH = max(titleLineH, eqPillH)
 
         val artistMarginTop = 0.35f * cqw
@@ -365,7 +368,7 @@ internal object PlayerLayout {
         val eqPillPadX = 8f
         val eqBarW = (cssW * 0.0022f).coerceIn(2.1f, 2.8f)
         val eqBarGap = (cssW * 0.0026f).coerceIn(2.2f, 3.5f)
-        val eqPillW = eqPillPadX * 2f + eqBarW * 5f + eqBarGap * 4f
+        val eqPillW = eqPillPadX * 2f + eqBarW * 5f + eqBarGap * 4f + 2f
 
         if (portrait) {
             val stageW = min(cssW, cssH * 9f / 16f)
@@ -381,7 +384,7 @@ internal object PlayerLayout {
             val artistSize = 12.5f
             val artistLineH = artistSize * 1.22f
             val artistMarginTop = 2f
-            val metaH = metaPadY * 2f + max(titleLineH + artistMarginTop + artistLineH, eqPillH)
+            val metaH = (metaPadY + 1f) * 2f + max(titleLineH + artistMarginTop + artistLineH, eqPillH)
             val fontPx = (cssW * 0.061f).coerceIn(23f, 34f)
             val lineHeight = fontPx * 1.25f
             val minLyricH = (cssH * 0.16f).coerceIn(84f, 140f)
@@ -401,14 +404,14 @@ internal object PlayerLayout {
                 artRect = RectF(artLeft * s, artTop * s, (artLeft + tplW) * s, (artTop + tplW) * s),
                 artRad = artOuterRad * s,
                 innerArtRect = RectF(
-                    (artLeft + artPad) * s, (artTop + artPad) * s,
-                    (artLeft + tplW - artPad) * s, (artTop + tplW - artPad) * s
+                    (artLeft + artPad + 1f) * s, (artTop + artPad + 1f) * s,
+                    (artLeft + tplW - artPad - 1f) * s, (artTop + tplW - artPad - 1f) * s
                 ),
                 innerArtRad = artInnerRad * s,
                 metaRect = RectF(artLeft * s, metaTop * s, (artLeft + tplW) * s, (metaTop + metaH) * s),
                 metaRad = metaRad * s,
-                metaPadX = metaPadX * s,
-                metaPadY = metaPadY * s,
+                metaPadX = (metaPadX + 1f) * s,
+                metaPadY = (metaPadY + 1f) * s,
                 metaGap = metaGap * s,
                 titleSize = titleSize * s,
                 titleLineH = titleLineH * s,
@@ -452,7 +455,7 @@ internal object PlayerLayout {
         val artistSize = (cssW * 0.010f).coerceIn(9f, 12.5f)
         val artistLineH = artistSize * 1.22f
         val artistMarginTop = 2f
-        val metaH = metaPadY * 2f + max(titleLineH + artistMarginTop + artistLineH, eqPillH)
+        val metaH = (metaPadY + 1f) * 2f + max(titleLineH + artistMarginTop + artistLineH, eqPillH)
         val tplH = tplW + tplGap + metaH
         val artLeft = stageLeft + stageW - stagePadX - tplW
         val artTop = (cssH - tplH) * 0.5f
@@ -470,14 +473,14 @@ internal object PlayerLayout {
             artRect = RectF(artLeft * s, artTop * s, (artLeft + tplW) * s, (artTop + tplW) * s),
             artRad = artOuterRad * s,
             innerArtRect = RectF(
-                (artLeft + artPad) * s, (artTop + artPad) * s,
-                (artLeft + tplW - artPad) * s, (artTop + tplW - artPad) * s
+                (artLeft + artPad + 1f) * s, (artTop + artPad + 1f) * s,
+                (artLeft + tplW - artPad - 1f) * s, (artTop + tplW - artPad - 1f) * s
             ),
             innerArtRad = artInnerRad * s,
             metaRect = RectF(artLeft * s, metaTop * s, (artLeft + tplW) * s, (metaTop + metaH) * s),
             metaRad = metaRad * s,
-            metaPadX = metaPadX * s,
-            metaPadY = metaPadY * s,
+            metaPadX = (metaPadX + 1f) * s,
+            metaPadY = (metaPadY + 1f) * s,
             metaGap = metaGap * s,
             titleSize = titleSize * s,
             titleLineH = titleLineH * s,
@@ -717,7 +720,7 @@ class OverlayRenderer(context: Context) {
             bassEnergy = eq.bassEnergy,
             time = t,
             playing = playing,
-            rippleStartSec = if (cfg.fxIntroEnabled) Double.MAX_VALUE else ExactTimeline.FALLBACK_RIPPLE_START
+            rippleStartSec = 0.0
         )
 
         // Volume pill controls (glass pill body itself is rendered by liquid_glass.frag)
@@ -815,7 +818,7 @@ class OverlayRenderer(context: Context) {
         p.letterSpacing = letterSpacing
         p.textAlign = Paint.Align.LEFT
         if (withShadow) {
-            p.setShadowLayer(18f * cssScale * 0.55f, 0f, 2f * cssScale, Color.argb(82, 0, 0, 0))
+            p.setShadowLayer(cssBlurToSkiaRadius(18f, cssScale), 0f, 2f * cssScale, Color.argb(82, 0, 0, 0))
         }
         val fm = p.fontMetrics
         val baseline = centerY - (fm.ascent + fm.descent) * 0.5f
@@ -842,12 +845,14 @@ class OverlayRenderer(context: Context) {
             else -> dist
         }
         val scrolling = phase >= 3.12 && phase < 3.0 + dur
-        val layerTop = baseline + fm.ascent - 6f * cssScale
-        val layerBottom = baseline + fm.descent + 6f * cssScale
-        val layer = c.saveLayer(x, layerTop, x + maxWidth, layerBottom, null)
-        c.clipRect(x, layerTop, x + maxWidth, layerBottom)
-        c.drawText(clean, x - offset, baseline, p)
-        c.drawText(clean, x + dist - offset, baseline, p)
+        val layerTop = baseline + fm.ascent - 18f * cssScale
+        val layerBottom = baseline + fm.descent + 18f * cssScale
+        val clipLeft = x - 2f * cssScale
+        val clipRight = x + maxWidth
+        val layer = c.saveLayer(clipLeft, layerTop, clipRight, layerBottom, null)
+        c.clipRect(clipLeft, layerTop, clipRight, layerBottom)
+        c.drawText(clean, x - 2f * cssScale - offset, baseline, p)
+        c.drawText(clean, x + dist - 2f * cssScale - offset, baseline, p)
         p.clearShadowLayer()
         p.letterSpacing = 0f
 
@@ -887,7 +892,7 @@ class OverlayRenderer(context: Context) {
         p.style = Paint.Style.FILL
         p.color = Color.argb(12, 255, 255, 255) // rgba(255,255,255,.045)
         if (playing) {
-            p.setShadowLayer(8.5f * s, 0f, 0f, withAlpha(accent, 0.28))
+            p.setShadowLayer(cssBlurToSkiaRadius(15f, s), 0f, 0f, withAlpha(accent, 0.28))
         }
         c.drawRoundRect(rect, radius, radius, p)
         p.clearShadowLayer()
@@ -911,7 +916,7 @@ class OverlayRenderer(context: Context) {
         p.style = Paint.Style.FILL
 
         // 5 symmetrical vertically centered bars with vertical gradient
-        val innerH = h * 0.66f
+        val innerH = (h - 2f * s) * 0.66f
         val cy = y + h * 0.5f
         val totalBarsW = barW * 5f + barGap * 4f
         var bx = x + (w - totalBarsW) * 0.5f
@@ -927,7 +932,7 @@ class OverlayRenderer(context: Context) {
                 null,
                 Shader.TileMode.CLAMP
             )
-            p.setShadowLayer(4f * s, 0f, 0f, withAlpha(accent, 0.52))
+            p.setShadowLayer(cssBlurToSkiaRadius(7f, s), 0f, 0f, withAlpha(accent, 0.52))
             c.drawRoundRect(barRect, barW * 0.5f, barW * 0.5f, p)
             p.clearShadowLayer()
             p.shader = null
@@ -963,7 +968,7 @@ class OverlayRenderer(context: Context) {
 
         drawRecessedGroove(
             c, trackRect, radius, ratio, s,
-            accent, accentBright, withAlpha(accent, 0.34), 5.5f * s
+            accent, accentBright, withAlpha(accent, 0.34), cssBlurToSkiaRadius(10f, s)
         )
 
         // Timestamps with tabular numerals
@@ -1029,7 +1034,7 @@ class OverlayRenderer(context: Context) {
         c.drawRect(trackRect, p)
         p.shader = null
 
-        val pad = 1.5f * s
+        val pad = 2.5f * s
         val innerLeft = trackRect.left + pad
         val innerTop = trackRect.top + pad
         val innerRight = trackRect.right - pad
@@ -1039,7 +1044,7 @@ class OverlayRenderer(context: Context) {
         val fillW = innerW * ratio.coerceIn(0f, 1f)
         if (fillW > 0.5f) {
             val fillRect = RectF(innerLeft, innerTop, innerLeft + fillW, innerBottom)
-            val fillRad = innerH * 0.5f
+            val fillRad = min(innerH * 0.5f, fillW * 0.5f)
             p.shader = LinearGradient(
                 fillRect.left, 0f, fillRect.right, 0f,
                 intArrayOf(startColor, endColor),
@@ -1147,7 +1152,7 @@ class OverlayRenderer(context: Context) {
         p.style = Paint.Style.FILL
         p.color = if (playing) withAlpha(accent, 0.07) else Color.argb(12, 255, 255, 255)
         if (playing) {
-            val glowRad = (20f + beat * 20f) * s * 0.55f
+            val glowRad = cssBlurToSkiaRadius(20f + beat * 20f, s)
             p.setShadowLayer(glowRad, 0f, 0f, withAlpha(accent, 0.22 + beat * 0.28))
         }
         c.drawCircle(cx, cy, primaryRadius, p)
@@ -1322,7 +1327,7 @@ class OverlayRenderer(context: Context) {
         val trackRect = RectF(trackLeft, cy - trackHeight * 0.5f, trackRight, cy + trackHeight * 0.5f)
         drawRecessedGroove(
             c, trackRect, trackHeight * 0.5f, v, s,
-            accentBright, accentCream, withAlpha(accentBright, 0.28), 5f * s
+            accentBright, accentCream, withAlpha(accentBright, 0.28), cssBlurToSkiaRadius(9f, s)
         )
     }
 
