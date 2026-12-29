@@ -112,19 +112,27 @@ class LiquidGlassShader {
         val vertical = config.formatMode == VideoFormatMode.PORTRAIT_916
         val scale = if (vertical) width / 400f else height / 400f
         if (!hasLrc) {
+            // Match OverlayRenderer's exact CSS cqw geometry.
             val cardW = if (vertical) min(width * 0.90f, 440f * scale) else min(width * 0.91f, height * 2.08f * 0.82f)
-            val cardH = if (vertical) min(height * 0.76f, cardW * 1.28f) else cardW / 2.08f
+            val cardH = if (vertical) min(height * 0.94f, cardW * 1.87f) else cardW / 2.08f
             val cardLeft = (width - cardW) * 0.5f
             val cardTop = (height - cardH) * 0.5f - if (vertical) cardH * 0.04f else 0f
-            val cardRadius = if (vertical) 22f * scale else 18f * scale
-            GLES30.glUniform4f(loc("uCardRect"), width * 0.5f, height - (cardTop + cardH * 0.5f), cardW * 0.5f, cardH * 0.5f)
+            val cardRadius = if (vertical) min(26f * scale, max(16f * scale, cardW * 0.046f))
+                else min(30f * scale, max(12f * scale, cardW * 0.020f))
+            GLES30.glUniform4f(
+                loc("uCardRect"),
+                width * 0.5f,
+                height - (cardTop + cardH * 0.5f),
+                cardW * 0.5f,
+                cardH * 0.5f
+            )
             uniform1("uCardRad", cardRadius)
 
-            val inner = cardW * if (vertical) 0.03f else 0.022f
-            val artWidth = if (vertical) cardW - inner * 2f else cardW * 0.60f - inner * 2f
-            val artHeight = if (vertical) artWidth / 0.90f else cardH - inner * 2f
-            val artLeft = if (vertical) cardLeft + inner else cardLeft + inner
-            val artTop = cardTop + inner
+            val artInset = cardW * if (vertical) 0.03f else 0.022f
+            val artWidth = if (vertical) cardW - artInset * 2f else cardW * 0.60f - artInset * 2f
+            val artHeight = if (vertical) artWidth / 0.90f else cardH - artInset * 2f
+            val artLeft = cardLeft + artInset
+            val artTop = cardTop + artInset
             GLES30.glUniform4f(
                 loc("uArtRect"),
                 artLeft + artWidth * 0.5f,
@@ -132,15 +140,23 @@ class LiquidGlassShader {
                 artWidth * 0.5f,
                 artHeight * 0.5f
             )
-            uniform1("uArtRad", (if (vertical) 16f else 12f) * scale)
+            val artRadius = if (vertical) min(26f * scale, max(16f * scale, cardW * 0.046f))
+                else min(30f * scale, max(12f * scale, cardW * 0.020f))
+            uniform1("uArtRad", artRadius)
 
-            val infoLeft = if (vertical) cardLeft + cardW * 0.068f else cardLeft + cardW * 0.60f + cardW * 0.02f
-            val infoWidth = if (vertical) cardW * 0.864f else cardW * 0.34f
-            val volW = infoWidth * 0.42f
-            val volH = 16f * scale
-            val volYTop = cardTop + cardH - (if (vertical) 20f else 16f) * scale
-            GLES30.glUniform4f(loc("uVolRect"), infoLeft + volW * 0.5f, height - volYTop, volW * 0.5f, volH * 0.5f)
-            uniform1("uScale", cardW / if (vertical) 480f else 1100f)
+            val infoLeft = if (vertical) cardLeft + cardW * 0.068f else artLeft + artWidth + cardW * 0.02f
+            val infoWidth = if (vertical) cardW * 0.864f else (cardLeft + cardW - cardW * 0.054f) - infoLeft
+            val volumeHeight = 16f * scale
+            val volumeCenterYTop = cardTop + cardH - (cardW * 0.068f) - volumeHeight * 0.5f
+            GLES30.glUniform4f(
+                loc("uVolRect"),
+                infoLeft + infoWidth * 0.5f,
+                height - volumeCenterYTop,
+                infoWidth * 0.5f,
+                volumeHeight * 0.5f
+            )
+            uniform1("uScale", scale)
+
         } else {
             uniform1("uScale", scale)
             uniform1("uCardRad", 0f)
