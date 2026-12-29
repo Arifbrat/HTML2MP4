@@ -257,7 +257,7 @@ class OverlayRenderer {
         p.color = white; p.textSize = 10f * s; p.typeface = textTypeface
         c.drawText(formatTime(timeline.safeClipStartSec + current), x, y - 8f * s, p)
         val remaining = max(0.0, timeline.trackDurationSec - (timeline.safeClipStartSec + current))
-        val remainingText = if (remaining <= 0.0) "-0:00" else "-\${formatTime(remaining)}"
+        val remainingText = if (remaining <= 0.0) "-0:00" else "-" + formatTime(remaining)
         val tw = p.measureText(remainingText)
         c.drawText(remainingText, x + width - tw, y - 8f * s, p)
     }
