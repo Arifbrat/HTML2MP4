@@ -333,7 +333,7 @@ void main() {
       col = mix(col, panelCol, cardMask);
     }
   } else {
-    drawLrcIslands(col, scenePx);
+    drawLrcIslands(col, px, scenePx);
   }
 
   float n1 = hash12(px + fract(uTime) * 17.0);
