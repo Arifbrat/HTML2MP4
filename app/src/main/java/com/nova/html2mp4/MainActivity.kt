@@ -1035,7 +1035,7 @@ class MainActivity : Activity() {
                 player.setVolume(readVolume(), readVolume())
                 previewTimeSec = 0.0
                 player.seekTo((readClipStart() * 1000.0).toInt())
-                currentPosition?.setText(formatTime(0.0))
+                this@MainActivity.currentPosition?.setText(formatTime(0.0))
                 updateSeekBounds(computePreviewDurationSec())
                 updateLiveSummary()
             }
