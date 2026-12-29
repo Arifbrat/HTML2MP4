@@ -24,6 +24,8 @@ import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.content.pm.PackageManager
 import android.text.Editable
+import android.text.InputFilter
+import android.text.InputType
 import android.text.TextWatcher
 import android.util.Log
 import android.view.Gravity
@@ -440,10 +442,27 @@ class MainActivity : androidx.activity.ComponentActivity() {
         val coverStatus = statusText(coverUri, "Albom şəkli seçilməyib")
         coverLabel = coverStatus
         content.addView(actionRow("Albom şəkli", coverStatus, "ŞƏKİL SEÇ") { launchPicker(PICK_COVER) })
+        content.addView(pillButton("Albom şəklini sil  ×") {
+            coverUri = null
+            coverBitmap = null
+            previewRenderer?.setBitmaps(null, bgBitmap)
+            coverLabel?.text = "Albom şəkli seçilməyib"
+            updatePreviewConfig()
+            saveState()
+        }, margin(0, 0, 0, 8))
 
         val bgStatus = statusText(bgUri, "Arxa fon seçilməyib")
         bgLabel = bgStatus
         content.addView(actionRow("Arxa fon", bgStatus, "MEDİA SEÇ") { launchPicker(PICK_BACKGROUND) })
+        content.addView(pillButton("Arxa fonu sil  ×") {
+            bgUri = null
+            bgIsVideo = false
+            bgBitmap = null
+            previewRenderer?.setBitmaps(coverBitmap, null)
+            bgLabel?.text = "Arxa fon seçilməyib"
+            updatePreviewConfig()
+            saveState()
+        }, margin(0, 0, 0, 8))
 
         val lrcField = text(
             if (lyrics.isEmpty()) "LRC söz faylı (ixtiyari) — seçilməyib"
@@ -498,6 +517,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
         val introToggle = Switch(this).apply {
             text = "I-04 Giriş"
             setTextColor(Color.WHITE)
+            minHeight = dp(48)
             isChecked = preferences.getBoolean("intro", true)
             setOnCheckedChangeListener { _, _ -> updatePreviewConfig() }
         }
@@ -505,6 +525,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
         val outroToggle = Switch(this).apply {
             text = "O-06 Bitiş"
             setTextColor(Color.WHITE)
+            minHeight = dp(48)
             isChecked = preferences.getBoolean("outro", true)
             setOnCheckedChangeListener { _, _ -> updatePreviewConfig() }
         }
@@ -1368,7 +1389,9 @@ remove persistable grant        toast("Fayl tətbiqin yaddaşına köçürülür
             formatMode = formatMode,
             resolution = resolution,
             clipStartSec = if (startEdit != null) readClipStart() else readClipStart(),
-            clipDurationSec = durationEdit?.text?.toString()?.replace(',', '.')?.toDoubleOrNull() ?: selectedDuration,
+            clipDurationSec = if (durationEdit != null) {
+                durationEdit!!.text.toString().trim().replace(',', '.').toDoubleOrNull() ?: Double.NaN
+            } else selectedDuration,
             fxIntroEnabled = introSwitch?.isChecked ?: true,
             fxOutroEnabled = outroSwitch?.isChecked ?: true,
             outroHandle = handleEdit?.text?.toString() ?: "@midnight.vibes",
@@ -1470,27 +1493,50 @@ remove persistable grant        toast("Fayl tətbiqin yaddaşına köçürülür
         editor.putString("latestReport", latestReport)
             .putString("latestExportUri", latestExportUri?.toString())
             .apply()
+        cleanupSelectedMedia()
+    }
+
+    private fun cleanupSelectedMedia() {
+        val activePaths = listOfNotNull(audioUri, coverUri, bgUri, lrcUri)
+            .filter { it.scheme == "file" }
+            .mapNotNull { runCatching { File(it.path ?: return@mapNotNull null).canonicalPath }.getOrNull() }
+            .toSet()
+        val directory = File(filesDir, "selected-media")
+        directory.listFiles()?.forEach { file ->
+            val canonical = runCatching { file.canonicalPath }.getOrNull()
+            if (canonical != null && canonical !in activePaths) runCatching { file.delete() }
+        }
     }
 
     private fun installRepeatStep(button: Button, delta: Double) {
         var repeated = false
+        var repeatStartedAt = 0L
         val repeat = object : Runnable {
             override fun run() {
                 repeated = true
-                changeStart(delta)
+                val elapsed = SystemClock.elapsedRealtime() - repeatStartedAt
+                val step = if (elapsed >= 1400L) 0.05 else 0.01
+                changeStart(if (delta < 0.0) -step else step)
                 updatePreviewConfig()
-                handler.postDelayed(this, 85L)
+                handler.postDelayed(this, 65L)
             }
         }
         button.setOnClickListener {
             changeStart(delta)
             updatePreviewConfig()
         }
+        button.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(view: View) {}
+            override fun onViewDetachedFromWindow(view: View) {
+                handler.removeCallbacks(repeat)
+            }
+        })
         button.setOnTouchListener { view, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     repeated = false
-                    handler.postDelayed(repeat, 420L)
+                    repeatStartedAt = SystemClock.elapsedRealtime()
+                    handler.postDelayed(repeat, 320L)
                     true
                 }
                 MotionEvent.ACTION_UP -> {
@@ -1517,7 +1563,9 @@ remove persistable grant        toast("Fayl tətbiqin yaddaşına köçürülür
 
     private fun readDurationSec(): Double {
         val raw = durationEdit?.text?.toString() ?: selectedDuration.toString()
-        return raw.replace(',', '.').toDoubleOrNull()?.coerceIn(0.0, 3600.0) ?: selectedDuration
+        if (raw.isBlank()) return Double.NaN
+        return raw.replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() && it in 0.0..3600.0 }
+            ?: Double.NaN
     }
 
     private fun updateLiveSummary() {
@@ -1622,6 +1670,8 @@ remove persistable grant        toast("Fayl tətbiqin yaddaşına köçürülür
             val radio = RadioButton(this).apply {
                 text = value
                 setTextColor(Color.WHITE)
+                buttonTintList = android.content.res.ColorStateList.valueOf(ACCENT_B)
+                minHeight = dp(48)
                 id = View.generateViewId()
                 isChecked = index == selected
             }
@@ -1640,6 +1690,22 @@ remove persistable grant        toast("Fayl tətbiqin yaddaşına köçürülür
             setSingleLine(true)
             setTextColor(Color.WHITE)
             setHintTextColor(MUTED)
+            minHeight = dp(48)
+            val maxLength = when (hint) {
+                "Musiqi adı" -> 100
+                "Sənətçi adı" -> 80
+                "Səhifə adı" -> 30
+                "Düymə mətni" -> 16
+                "Basılandan sonra" -> 18
+                "Alt yazı" -> 80
+                else -> 32
+            }
+            filters = arrayOf(InputFilter.LengthFilter(maxLength))
+            inputType = when {
+                hint.startsWith("Video müddəti") -> InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+                hint.startsWith("Başlanğıc vaxtı") -> InputType.TYPE_CLASS_TEXT
+                else -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            }
             setHint(hint)
             textSize = 14f
             setText(value)
