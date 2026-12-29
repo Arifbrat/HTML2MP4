@@ -425,7 +425,7 @@ class MainActivity : Activity() {
                 overlays.renderFrame(w, h, timeSec, cfg, timeline, c, lyrics, features)
             }.getOrNull() ?: return
             try {
-                s.drawFrame(w, h, timeSec, b, c, overlay, cfg, features, playing)
+                s.drawFrame(w, h, timeSec, b, c, overlay, cfg, features, playing, lyrics.isNotEmpty())
             } catch (_: Throwable) {
                 android.opengl.GLES30.glClearColor(.02f, .03f, .06f, 1f)
                 android.opengl.GLES30.glClear(android.opengl.GLES30.GL_COLOR_BUFFER_BIT)
