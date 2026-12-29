@@ -99,6 +99,7 @@ class BgVideoFrameReader(
             }
             check(selectedVideoTrack >= 0) { "Arxa fon videosunda video axını tapılmadı." }
             val extractorFormat = metadataExtractor.getTrackFormat(selectedVideoTrack)
+            extractorFormat.setInteger(MediaFormat.KEY_ROTATION, 0)
             val mime = extractorFormat.getString(MediaFormat.KEY_MIME)
                 ?: throw IllegalArgumentException("Video MIME tipi müəyyən edilmədi.")
             metadataExtractor.selectTrack(selectedVideoTrack)
@@ -110,6 +111,7 @@ class BgVideoFrameReader(
             } else {
                 MediaCodec.createDecoderByType(mime)
             }
+            decoder = codec
 
             externalTexture = IntArray(1).also { GLES30.glGenTextures(1, it, 0) }[0]
             GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, externalTexture)
@@ -145,7 +147,6 @@ class BgVideoFrameReader(
             decoderSurface = Surface(surfaceTexture)
             codec.configure(extractorFormat, decoderSurface, null, 0)
             codec.start()
-            decoder = codec
 
             fboTexture = IntArray(1).also { GLES30.glGenTextures(1, it, 0) }[0]
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, fboTexture)
@@ -154,7 +155,7 @@ class BgVideoFrameReader(
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_MIRRORED_REPEAT)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_MIRRORED_REPEAT)
             GLES30.glTexImage2D(
-                GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA,
+                GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8,
                 fboWidth, fboHeight, 0, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, null
             )
 
@@ -222,8 +223,17 @@ class BgVideoFrameReader(
     private fun decodeToFbo(targetUs: Long): Bitmap? {
         decoder ?: return null
         extractor ?: return null
-        if (targetUs < decodedUntilUs - 500_000L) resetDecoder()
+        if (targetUs < decodedUntilUs - 16_000L) resetDecoder()
         if (targetUs > decodedUntilUs) pumpTo(targetUs)
+        if (decodedUntilUs < 0L && pendingOutputIndex >= 0) {
+            val codec = decoder ?: return null
+            codec.releaseOutputBuffer(pendingOutputIndex, true)
+            awaitFrame()
+            surfaceTexture?.updateTexImage()
+            decodedUntilUs = pendingOutputPtsUs
+            pendingOutputIndex = -1
+            pendingOutputPtsUs = -1L
+        }
         if (decodedUntilUs < 0L) return null
 
         val texture = surfaceTexture ?: return null
@@ -272,7 +282,9 @@ class BgVideoFrameReader(
         val info = MediaCodec.BufferInfo()
         var idle = 0
         var steps = 0
-        while (decodedUntilUs < targetUs && !outputEos && steps++ < 600) {
+        val maxSteps = ((targetUs - decodedUntilUs).coerceAtLeast(0L) / 16_000L + 240L)
+            .coerceAtMost(100_000L).toInt()
+        while (decodedUntilUs < targetUs && !outputEos && steps++ < maxSteps) {
             var worked = false
             if (pendingOutputIndex >= 0) {
                 if (pendingOutputPtsUs <= targetUs) {
@@ -341,9 +353,13 @@ class BgVideoFrameReader(
 
     private fun awaitFrame() {
         synchronized(frameLock) {
-            val end = SystemClock.uptimeMillis() + 300L
-            while (!frameAvailable && SystemClock.uptimeMillis() < end) {
-                frameLock.wait(10L)
+            var attempts = 0
+            while (!frameAvailable && attempts < 3) {
+                val end = SystemClock.uptimeMillis() + 300L
+                while (!frameAvailable && SystemClock.uptimeMillis() < end) {
+                    frameLock.wait(10L)
+                }
+                attempts++
             }
             check(frameAvailable) { "SurfaceTexture fon video kadrını vaxtında vermədi." }
             frameAvailable = false
@@ -383,7 +399,7 @@ class BgVideoFrameReader(
     private fun findDecoder(mime: String): MediaCodecInfo? {
         val infos = MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos
             .filter { !it.isEncoder && it.supportedTypes.any { type -> type.equals(mime, true) } }
-            .sortedByDescending { runCatching { it.isSoftwareOnly }.getOrDefault(false) }
+            .sortedByDescending { runCatching { it.isHardwareAccelerated }.getOrDefault(false) }
         return infos.firstOrNull()
     }
 
@@ -422,6 +438,7 @@ class BgVideoFrameReader(
         glReady = false
     }
 
+    @Synchronized
     override fun close() {
         cachedFrame?.recycle()
         cachedFallbackFrame?.recycle()
