@@ -21,6 +21,7 @@ import android.opengl.EGLSurface
 import android.os.Build
 import android.os.Environment
 import android.os.SystemClock
+import android.util.Log
 import android.provider.MediaStore
 import android.view.Surface
 import java.io.File
@@ -445,19 +446,37 @@ class OfflineExportEngine(
             Triple("default-auto", 0, -1),
             Triple("minimal", 0, -1)
         )
+        var attempted = 0
+        var lastFailure: String? = null
         for (info in infos) {
             checkNotCancelled()
             if (Build.VERSION.SDK_INT >= 29 && info.isAlias) continue
-            val caps = runCatching { info.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC) }.getOrNull() ?: continue
+            val caps = runCatching {
+                info.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)
+            }.getOrNull() ?: continue
             val videoCaps = caps.videoCapabilities ?: continue
-            if (!runCatching { videoCaps.areSizeAndRateSupported(width, height, 60.0) }.getOrDefault(false)) continue
+            val supports60 = runCatching {
+                videoCaps.areSizeAndRateSupported(width, height, ExactTimeline.FPS.toDouble())
+            }.getOrDefault(false)
+            if (!supports60) {
+                // Some vendor codecs under-report frame-rate ranges. Still try configure();
+                // the exact output timestamps are validated after encoding.
+                Log.w("HTML2MP4", "Encoder ${info.name} does not advertise ${ExactTimeline.FPS} FPS at ${width}x${height}; testing configure()")
+            }
             for (mbit in bitrates) for (profile in profiles) {
                 checkNotCancelled()
+                attempted++
                 val codec = runCatching { MediaCodec.createByCodecName(info.name) }.getOrNull() ?: continue
                 var surface: Surface? = null
-                val bitrate = (mbit * 1_000_000).let { if (profile.first == "minimal") max(2_000_000, it / 2) else it }
+                val bitrate = (mbit * 1_000_000).let {
+                    if (profile.first == "minimal") max(2_000_000, it / 2) else it
+                }
                 try {
-                    val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
+                    val format = MediaFormat.createVideoFormat(
+                        MediaFormat.MIMETYPE_VIDEO_AVC,
+                        width,
+                        height
+                    ).apply {
                         setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
                         setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
                         setInteger(MediaFormat.KEY_FRAME_RATE, ExactTimeline.FPS)
@@ -466,16 +485,13 @@ class OfflineExportEngine(
                             if (Build.VERSION.SDK_INT >= 29) setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
                             setFloat(MediaFormat.KEY_OPERATING_RATE, ExactTimeline.FPS.toFloat())
                         }
+                        // Let the codec choose a compatible level for the requested dimensions.
+                        // Explicit profile is tested, but a fixed AVC level is intentionally omitted.
                         if (profile.second != 0) {
                             setInteger(MediaFormat.KEY_PROFILE, profile.second)
-                            setInteger(
-                                MediaFormat.KEY_LEVEL,
-                                if (fullHd) MediaCodecInfo.CodecProfileLevel.AVCLevel42
-                                else MediaCodecInfo.CodecProfileLevel.AVCLevel32
-                            )
                         }
                         if (profile.third >= 0) setInteger(MediaFormat.KEY_BITRATE_MODE, profile.third)
-                        if (Build.VERSION.SDK_INT >= 24) {
+                        if (profile.first != "minimal" && Build.VERSION.SDK_INT >= 24) {
                             setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT709)
                             setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
                             setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
@@ -484,15 +500,22 @@ class OfflineExportEngine(
                     codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
                     surface = codec.createInputSurface()
                     codec.start()
+                    Log.i("HTML2MP4", "Selected AVC encoder ${info.name}, profile=${profile.first}, bitrate=${bitrate}, 60fps")
                     return EncoderChoice(codec, surface, profile.first, bitrate)
-                } catch (_: Throwable) {
+                } catch (error: Throwable) {
+                    lastFailure = "${info.name}/${profile.first}: ${error.message ?: error.javaClass.simpleName}"
+                    Log.w("HTML2MP4", "AVC encoder candidate rejected: $lastFailure", error)
                     runCatching { surface?.release() }
                     runCatching { codec.stop() }
                     runCatching { codec.release() }
                 }
             }
         }
-        throw IllegalStateException("Bu cihazda uyğun 60 FPS H.264 encoder tapılmadı.")
+        val detail = lastFailure?.let { " Son konfiqurasiya xətası: $it" } ?: ""
+        throw IllegalStateException(
+            "Bu cihazda ${width}x${height} ölçüsündə sabit 60 FPS H.264 encoder başladılmadı. " +
+                "${infos.size} encoder yoxlanıldı, ${attempted} konfiqurasiya sınağı edildi.$detail"
+        )
     }
 
     private fun validateFrameTimestamps(pts: LongArray, timeline: ExactTimeline): Boolean {
