@@ -2,8 +2,9 @@ package com.nova.html2mp4
 
 import android.content.Context
 import android.graphics.Typeface
+import java.nio.ByteBuffer
 
-/** Inter variable-font faces, frozen at the four UI weights used by the original HTML. */
+/** Inter variable font, exposed at the exact CSS weights used by the supplied player. */
 data class InterTypefaceSet(
     val regular: Typeface,
     val medium: Typeface,
@@ -14,13 +15,23 @@ data class InterTypefaceSet(
 
 object InterFonts {
     fun load(context: Context): InterTypefaceSet {
-        fun face(weight: Int, fallback: Typeface): Typeface = runCatching {
-            context.assets.open("fonts/Inter[opsz,wght].ttf").use { stream ->
-                Typeface.Builder(stream)
-                    .setFontVariationSettings("'wght' $weight, 'opsz' 14")
+        val variable = runCatching {
+            val bytes = context.assets.open("fonts/Inter[opsz,wght].ttf").use { it.readBytes() }
+            val buffer = ByteBuffer.allocateDirect(bytes.size)
+            buffer.put(bytes)
+            buffer.flip()
+            buffer.asReadOnlyBuffer()
+        }.getOrNull()
+
+        fun face(weight: Int, fallback: Typeface): Typeface {
+            if (variable == null) return fallback
+            return runCatching {
+                Typeface.Builder(variable.asReadOnlyBuffer())
+                    .setWeight(weight)
+                    .setItalic(false)
                     .build()
-            }
-        }.getOrDefault(fallback)
+            }.getOrDefault(fallback)
+        }
 
         return InterTypefaceSet(
             regular = face(400, Typeface.create("sans-serif", Typeface.NORMAL)),
