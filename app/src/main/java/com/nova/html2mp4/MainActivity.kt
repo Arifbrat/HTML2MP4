@@ -1248,6 +1248,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 ?: throw IOException("Musiqi faylı açıla bilmədi və ya format dəstəklənmir.")
             mediaPlayer = player
             previewTrackDurationSec = player.duration.coerceAtLeast(0) / 1000.0
+            previewRenderer?.updateTime(0.0, false)
             previewAudioPrepared = true
             player.setVolume(readVolume(), readVolume())
             player.setOnCompletionListener {
