@@ -68,7 +68,7 @@ class OfflineExportEngine(
     private val cancelled: () -> Boolean,
     private val onProgress: (Int, Int, String) -> Unit
 ) {
-    private data class EncoderChoice(val codec: MediaCodec, val profile: String, val bitrate: Int)
+    private data class EncoderChoice(val codec: MediaCodec, val inputSurface: Surface, val profile: String, val bitrate: Int)
     private data class VideoStats(
         val codecName: String,
         val profile: String,
@@ -282,7 +282,7 @@ class OfflineExportEngine(
             config.resolution == ExportResolution.FHD_1080
         )
         val codec = choice.codec
-        var inputSurface: Surface? = null
+        var inputSurface: Surface? = choice.inputSurface
         var egl: EglOutput? = null
         val shader = LiquidGlassShader()
         val overlays = OverlayRenderer(context)
@@ -295,13 +295,11 @@ class OfflineExportEngine(
         val info = MediaCodec.BufferInfo()
         val hasLrc = lyrics.isNotEmpty()
         try {
-            inputSurface = codec.createInputSurface()
-            val outputEgl = EglOutput(inputSurface)
+            val outputEgl = EglOutput(inputSurface ?: throw IllegalStateException("Encoder input surface yoxdur."))
             egl = outputEgl
             muxer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             shader.initialize(context)
             bgReader?.initializeGl()
-            codec.start()
 
             fun drain(end: Boolean) {
                 var idle = 0
@@ -445,27 +443,47 @@ class OfflineExportEngine(
         )
         for (info in infos) {
             checkNotCancelled()
+            if (Build.VERSION.SDK_INT >= 29 && info.isAlias) continue
             val caps = runCatching { info.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC) }.getOrNull() ?: continue
             val videoCaps = caps.videoCapabilities ?: continue
             if (!runCatching { videoCaps.areSizeAndRateSupported(width, height, 60.0) }.getOrDefault(false)) continue
             for (mbit in bitrates) for (profile in profiles) {
                 checkNotCancelled()
                 val codec = runCatching { MediaCodec.createByCodecName(info.name) }.getOrNull() ?: continue
+                var surface: Surface? = null
                 val bitrate = (mbit * 1_000_000).let { if (profile.first == "minimal") max(2_000_000, it / 2) else it }
                 try {
                     val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
                         setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
                         setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
                         setInteger(MediaFormat.KEY_FRAME_RATE, ExactTimeline.FPS)
-                        setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
-                        if (profile.second != 0) setInteger(MediaFormat.KEY_PROFILE, profile.second)
+                        if (profile.first != "minimal") {
+                            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+                            if (Build.VERSION.SDK_INT >= 29) setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
+                            setFloat(MediaFormat.KEY_OPERATING_RATE, ExactTimeline.FPS.toFloat())
+                        }
+                        if (profile.second != 0) {
+                            setInteger(MediaFormat.KEY_PROFILE, profile.second)
+                            setInteger(
+                                MediaFormat.KEY_LEVEL,
+                                if (fullHd) MediaCodecInfo.CodecProfileLevel.AVCLevel42
+                                else MediaCodecInfo.CodecProfileLevel.AVCLevel32
+                            )
+                        }
                         if (profile.third >= 0) setInteger(MediaFormat.KEY_BITRATE_MODE, profile.third)
-                        if (Build.VERSION.SDK_INT >= 29) setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
-                        setFloat(MediaFormat.KEY_OPERATING_RATE, ExactTimeline.FPS.toFloat())
+                        if (Build.VERSION.SDK_INT >= 24) {
+                            setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT709)
+                            setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
+                            setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
+                        }
                     }
                     codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-                    return EncoderChoice(codec, profile.first, bitrate)
+                    surface = codec.createInputSurface()
+                    codec.start()
+                    return EncoderChoice(codec, surface, profile.first, bitrate)
                 } catch (_: Throwable) {
+                    runCatching { surface?.release() }
+                    runCatching { codec.stop() }
                     runCatching { codec.release() }
                 }
             }
