@@ -6,7 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -1197,17 +1197,16 @@ remove persistable grant        toast("Fayl tətbiqin yaddaşına köçürülür
     }
 
     private fun decodePreviewBitmap(uri: Uri, maxEdge: Int): Bitmap {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        openMediaInputStream(contentResolver, uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-        require(bounds.outWidth > 0 && bounds.outHeight > 0) { "Şəkil faylı açıla bilmədi." }
-        var sample = 1
-        while (max(bounds.outWidth / sample, bounds.outHeight / sample) > maxEdge * 2) sample *= 2
-        return openMediaInputStream(contentResolver, uri)?.use {
-            BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply {
-                inSampleSize = sample
-                inPreferredConfig = Bitmap.Config.ARGB_8888
-            })
-        } ?: throw IllegalArgumentException("Şəkil dekodlana bilmədi.")
+        val source = ImageDecoder.createSource(contentResolver, uri)
+        return ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            val ratio = min(1.0, maxEdge.toDouble() / max(info.size.width, info.size.height).coerceAtLeast(1))
+            decoder.setTargetSize(
+                max(1, (info.size.width * ratio).roundToInt()),
+                max(1, (info.size.height * ratio).roundToInt())
+            )
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            decoder.isMutableRequired = true
+        }
     }
 
     private fun updateCoverBitmap(bitmap: Bitmap) {
