@@ -1398,8 +1398,7 @@ remove persistable grant        toast("Fayl tətbiqin yaddaşına köçürülür
             outroBtn = buttonEdit?.text?.toString() ?: "İzlə",
             outroDoneBtn = doneButtonEdit?.text?.toString() ?: "İzlənildi",
             outroCta = ctaEdit?.text?.toString() ?: "Yeni musiqilər üçün izləmədə qal",
-            volume = readVolume(),
-            demoMode = false
+            volume = readVolume()
         )
         return if (validate) config.validated() else config
     }
@@ -1497,10 +1496,17 @@ remove persistable grant        toast("Fayl tətbiqin yaddaşına köçürülür
     }
 
     private fun cleanupSelectedMedia() {
-        val activePaths = listOfNotNull(audioUri, coverUri, bgUri, lrcUri)
-            .filter { it.scheme == "file" }
-            .mapNotNull { runCatching { File(it.path ?: return@mapNotNull null).canonicalPath }.getOrNull() }
+        val activeUris = listOfNotNull(audioUri, coverUri, bgUri, lrcUri)
+        val activePaths = activeUris.filter { it.scheme == "file" }
+            .mapNotNull { uri -> uri.path?.let { runCatching { File(it).canonicalPath }.getOrNull() } }
             .toSet()
+        val activeUriKeys = activeUris.map { it.toString() }.toSet()
+        val staleNameKeys = preferences.all.keys.filter {
+            it.startsWith("filename:") && it.removePrefix("filename:") !in activeUriKeys
+        }
+        if (staleNameKeys.isNotEmpty()) {
+            preferences.edit().apply { staleNameKeys.forEach { remove(it) } }.apply()
+        }
         val directory = File(filesDir, "selected-media")
         directory.listFiles()?.forEach { file ->
             val canonical = runCatching { file.canonicalPath }.getOrNull()
