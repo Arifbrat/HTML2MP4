@@ -428,11 +428,11 @@ class MainActivity : Activity() {
         private var background: Bitmap? = null
         private var ownedFallback: Bitmap? = null
         private var shader: LiquidGlassShader? = null
-        private val overlays = OverlayRenderer()
+        private val overlays = OverlayRenderer(this@MainActivity)
 
         fun updateConfig(value: ExportConfig) {
             config = value
-            if (coverBitmap == null && ownedFallback == null) ownedFallback = MediaParsers.createDefaultCover(512)
+            if (coverBitmap == null && ownedFallback == null) ownedFallback = MediaParsers.createDefaultCover(512, InterFonts.load(this@MainActivity).light, InterFonts.load(this@MainActivity).regular)
             val c = coverBitmap ?: ownedFallback!!
             cover = c
             background = bgBitmap ?: c
