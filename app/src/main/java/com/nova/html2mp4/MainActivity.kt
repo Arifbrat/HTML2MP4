@@ -847,7 +847,10 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 val showLiveIdle = !isPlayingNow && t == 0.0
                 val hasLrc = activeLyrics.isNotEmpty()
                 ensureVideoReader(cfg)
-                val bgFrame = videoReader?.let { runCatching { it.frameAt(t) }.getOrNull() } ?: activeBg
+                val bgTextureId = videoReader?.let { runCatching { it.textureAt(t) }.getOrDefault(0) } ?: 0
+                val bgFrame = if (bgTextureId != 0) activeBg else {
+                    videoReader?.let { runCatching { it.frameAt(t) }.getOrNull() } ?: activeBg
+                }
                 val w = surfaceWidth
                 val h = surfaceHeight
 
@@ -913,7 +916,10 @@ class MainActivity : androidx.activity.ComponentActivity() {
                         cardBlur = transform.blurPx,
                         playingSmooth = if (showLiveIdle) 0f else timeline.playingSmoothAt(t),
                         lyricRowCount = lyricRowCount,
-                        instantLrc = showLiveIdle
+                        instantLrc = showLiveIdle,
+                        backgroundTextureId = bgTextureId,
+                        backgroundTextureWidth = videoReader?.textureWidth ?: 0,
+                        backgroundTextureHeight = videoReader?.textureHeight ?: 0
                     )
                 } finally {
                     overlay.recycle()
