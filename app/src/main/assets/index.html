@@ -146,12 +146,12 @@
 
         /* Cinematic Intro Animation */
         @keyframes cardIntro169{
-          0%{opacity:0;transform:scale(.94) translateY(10px);filter:none}
-          100%{opacity:1;transform:scale(1) translateY(0);filter:blur(0px)}
+          0%{opacity:0;transform:scale(.94) translateY(10px)}
+          100%{opacity:1;transform:scale(1) translateY(0)}
         }
         @keyframes cardIntro916{
-          0%{opacity:0;transform:translateY(calc(-4% + 12px)) scale(.94);filter:none}
-          100%{opacity:1;transform:translateY(-4%) scale(1);filter:blur(0px)}
+          0%{opacity:0;transform:translateY(calc(-4% + 12px)) scale(.94)}
+          100%{opacity:1;transform:translateY(-4%) scale(1)}
         }
         .player.is-landscape.intro-anim{animation:cardIntro169 .85s cubic-bezier(.18,.9,.26,1) both}
         .player.is-vertical.intro-anim{animation:cardIntro916 .85s cubic-bezier(.18,.9,.26,1) both}
@@ -436,7 +436,6 @@
         .control.skip.nudge-r{animation:nudgeRight .32s cubic-bezier(.22,1.3,.36,1)}
 
         .control.primary{
-          --beat:0;
           position:relative;
           width:6.4cqw;height:6.4cqw;border-radius:50%;
           color:#f6fbff;
@@ -452,9 +451,7 @@
           border-color:rgba(var(--accent-b-rgb),.64);
           background:rgba(var(--accent-rgb),.07);
           color:#f2fbff;
-          box-shadow:
-            inset 0 1px 0 rgba(255,255,255,.34),
-            0 0 calc(20px + var(--beat,0) * 20px) rgba(var(--accent-rgb),calc(.22 + var(--beat,0) * .28));
+          box-shadow:inset 0 1px 0 rgba(255,255,255,.34),0 0 28px rgba(var(--accent-rgb),.34);
         }
         .control.primary:active{transform:scale(.92)}
         .control.primary svg.play-glyph{position:relative;z-index:1;width:42%;height:42%;display:block;transition:transform .24s cubic-bezier(.22,1.35,.36,1),filter .22s ease}
@@ -1210,7 +1207,7 @@
         const reducedMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
         const TARGET_RENDER_INTERVAL_MS = 1000 / 60;
         const RENDER_TOLERANCE_MS = 2.5;
-        const MAX_BG_VIDEO_TEXTURE_EDGE = 512;
+        const MAX_BG_VIDEO_TEXTURE_EDGE = 256;
         const MAX_BG_VIDEO_UPLOAD_INTERVAL_MS = 1000 / 30;
         const MAX_DPR = 1.5;
         const MAX_AUDIO_BYTES = 250 * 1024 * 1024;
@@ -1250,7 +1247,11 @@
         let bgVideoCtx = bgVideoCanvas.getContext('2d');
         let lastBgVidUpload = 0;
         let lastBgVideoTime = -1;
-        let introSyncUntil = 0;
+        let rafPerfWindowStart = 0;
+        let rafPerfFrames = 0;
+        let rafPerfLongGaps = 0;
+        let rafPerfMaxGapMs = 0;
+        let rafPerfLastNow = 0;
         let adaptiveAccent = null;
         let lastArtTap = 0;
         let lastScreenTap = 0;
@@ -1469,10 +1470,11 @@
 
             if (reducedMotion) return;
 
-            void lrcWrap.offsetWidth;
-            void lrcInner.offsetWidth;
-            lrcWrap.classList.add('tx-07');
-            lrcInner.classList.add('wx-18');
+            requestAnimationFrame(() => requestAnimationFrame(() => {
+              if (token !== lrcAnimToken) return;
+              lrcWrap.classList.add('tx-07');
+              lrcInner.classList.add('wx-18');
+            }));
           };
 
           if (reducedMotion || !lrcInner.textContent.trim()) {
@@ -1481,7 +1483,6 @@
           }
 
           lrcWrap.className = 'lrc-wrap tx-exit-flipx';
-          void lrcWrap.offsetWidth;
           lrcTimer = setTimeout(runEnter, 210);
         }
 
@@ -1861,6 +1862,7 @@
         uniform vec2 uCoverSize;
         uniform sampler2D uBgTex;
         uniform vec2 uBgSize;
+        uniform float uBgVideo;
         uniform vec3 uAccent;
         uniform float uVertical;
         uniform float uLrcMode;
@@ -1956,6 +1958,7 @@
           vec2 drift = vec2(sin(uTime * 0.09), cos(uTime * 0.07)) * 0.011;
           float zoom = 1.08 + uBass * 0.036 * uPlaying;
           vec2 cuv = coverUV(uv + drift, uRes, uBgSize, zoom);
+          if (uBgVideo > 0.5) cuv.y = 1.0 - cuv.y;
           float lod = clamp(3.35 + lodShift, 1.8, 5.6);
           float radUv = clamp(0.016 * (lod / 3.35), 0.006, 0.032);
           float beatBright = bright * (1.0 + uBass * 0.14 * uPlaying);
@@ -2207,18 +2210,16 @@
             }
             gl.activeTexture(gl.TEXTURE1);
             gl.bindTexture(gl.TEXTURE_2D, bgTex);
-            gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+            gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
             if (!bgVideoTextureReady) {
               gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, textureSource);
               gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.MIRRORED_REPEAT);
               gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.MIRRORED_REPEAT);
-              gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+              gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
               gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-              gl.generateMipmap(gl.TEXTURE_2D);
               bgVideoTextureReady = true;
             } else {
               gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, textureSource);
-              gl.generateMipmap(gl.TEXTURE_2D);
             }
             bgTexW = tw; bgTexH = th;
             lastBgVidUpload = now;
@@ -2261,7 +2262,7 @@
 
             const names = [
               'uRes', 'uTime', 'uPointer', 'uPointerActive', 'uPlaying', 'uBass',
-              'uCoverTex', 'uCoverSize', 'uBgTex', 'uBgSize', 'uAccent', 'uVertical', 'uLrcMode',
+              'uCoverTex', 'uCoverSize', 'uBgTex', 'uBgSize', 'uBgVideo', 'uAccent', 'uVertical', 'uLrcMode',
               'uCardRect', 'uCardRad', 'uArtRect', 'uArtRad',
               'uVolRect', 'uRipple', 'uScale'
             ];
@@ -2484,10 +2485,7 @@
           });
           if (elapsed - lastBeatUpdate >= 1 / 30) {
             const beat = reducedMotion ? 0 : bassEnergy;
-            if (lastAppliedBeat < 0 || Math.abs(beat - lastAppliedBeat) >= 0.012) {
-              playBtn.style.setProperty('--beat', beat.toFixed(3));
-              lastAppliedBeat = beat;
-            }
+            lastAppliedBeat = beat;
             lastBeatUpdate = elapsed;
           }
         }
@@ -2496,6 +2494,27 @@
         function renderFrame(now) {
           if (!loopRunning || document.visibilityState === 'hidden') { rafId = 0; return; }
           rafId = requestAnimationFrame(renderFrame);
+          if (rafPerfLastNow > 0) {
+            const rafGap = now - rafPerfLastNow;
+            if (rafGap > 25) rafPerfLongGaps++;
+            if (rafGap > rafPerfMaxGapMs) rafPerfMaxGapMs = rafGap;
+          }
+          rafPerfLastNow = now;
+          rafPerfFrames++;
+          if (!rafPerfWindowStart) rafPerfWindowStart = now;
+          if (now - rafPerfWindowStart >= 5000) {
+            const stats = {
+              rafFps: Math.round(rafPerfFrames * 1000 / (now - rafPerfWindowStart) * 100) / 100,
+              longGapsOver25ms: rafPerfLongGaps,
+              maxGapMs: Math.round(rafPerfMaxGapMs * 100) / 100
+            };
+            window.__HTML2MP4_PERF__ = stats;
+            try { console.info('[HTML2MP4_PERF]', JSON.stringify(stats)); } catch (_) {}
+            rafPerfWindowStart = now;
+            rafPerfFrames = 0;
+            rafPerfLongGaps = 0;
+            rafPerfMaxGapMs = 0;
+          }
           if (nextRenderAtMs === 0) nextRenderAtMs = now;
           if (now + RENDER_TOLERANCE_MS < nextRenderAtMs) return;
           nextRenderAtMs += TARGET_RENDER_INTERVAL_MS;
@@ -2510,7 +2529,7 @@
               (glassCanvas.clientHeight && glassCanvas.clientHeight !== lastVH)) {
             resizeCanvas();
           }
-          if (!hasLrcMode && (dirtyRects || now < introSyncUntil)) syncRects();
+          if (!hasLrcMode && dirtyRects) syncRects();
           updateEq(dt, elapsed);
 
           /* Frame-accurate LRC sync (audio when loaded, preview clock otherwise) */
@@ -2542,6 +2561,7 @@
           gl.activeTexture(gl.TEXTURE1);
           gl.bindTexture(gl.TEXTURE_2D, bgTex);
           gl.uniform1i(uLoc.uBgTex, useBgUnit ? 1 : 0);
+          gl.uniform1f(uLoc.uBgVideo, useBgUnit && bgIsVideo ? 1.0 : 0.0);
           gl.uniform2f(uLoc.uRes, glassCanvas.width, glassCanvas.height);
           gl.uniform1f(uLoc.uTime, reducedMotion ? 0.0 : elapsed);
           gl.uniform2f(uLoc.uPointer, pGx, pGy);
@@ -2844,8 +2864,8 @@
           el.classList.remove('intro-anim');
           void el.offsetWidth;
           el.classList.add('intro-anim');
-          introSyncUntil = performance.now() + 1100;
           dirtyRects = true;
+          setTimeout(() => { dirtyRects = true; }, 900);
           setTimeout(() => startMarquee(true), 250);
         }
 
@@ -2884,7 +2904,7 @@
           // restart it: MediaProjection should begin from a stable first frame.
           if (bgIsVideo && bgVideo.src) {
             bgVideo.pause();
-            try { bgVideo.currentTime = 0; } catch (_) {}
+            try { if (bgVideo.currentTime > 0.05) bgVideo.currentTime = 0; } catch (_) {}
             lastBgVidUpload = 0;
             lastBgVideoTime = -1;
           }
