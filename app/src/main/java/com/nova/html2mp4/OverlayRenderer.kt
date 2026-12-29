@@ -588,8 +588,16 @@ class OverlayRenderer(context: Context) {
             if (config.fxIntroEnabled && timeSec < ExactTimeline.INTRO_DUR + ExactTimeline.INTRO_DISSOLVE_DUR) {
                 val fx = obtainFxBitmap(width, height)
                 fx.eraseColor(Color.TRANSPARENT)
-                val portalRect = classicLayout?.cardRect ?: lrcLayout!!.portalRect
-                val portalRad = classicLayout?.cardRad ?: lrcLayout!!.portalRad
+                val basePortalRect = classicLayout?.cardRect ?: lrcLayout!!.portalRect
+                val basePortalRad = classicLayout?.cardRad ?: lrcLayout!!.portalRad
+                val portalOffsetY = transform.offsetYCss * cssScale
+                val portalRect = RectF(
+                    pivotX + (basePortalRect.left - pivotX) * transform.scale,
+                    pivotY + portalOffsetY + (basePortalRect.top - pivotY) * transform.scale,
+                    pivotX + (basePortalRect.right - pivotX) * transform.scale,
+                    pivotY + portalOffsetY + (basePortalRect.bottom - pivotY) * transform.scale
+                )
+                val portalRad = basePortalRad * transform.scale
                 fxRenderer.drawIntro(
                     Canvas(fx), width, height, timeSec, config,
                     accent, accentBright, accentCream, portalRect, portalRad
