@@ -94,6 +94,7 @@ class MainActivity : Activity() {
     private var latestReport = ""
     private var latestExportUri: Uri? = null
     private var receiverRegistered = false
+    private var startupFailed = false
     private val handler = Handler(Looper.getMainLooper())
     private val preferences by lazy { getSharedPreferences(PREFS_NAME, MODE_PRIVATE) }
     private val previewTick = object : Runnable {
@@ -167,17 +168,37 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        window.statusBarColor = Color.rgb(5, 8, 15)
-        window.navigationBarColor = Color.rgb(5, 8, 15)
-        restoreState()
-        buildShell()
-        renderHome()
-        if (ExportService.isExporting) showProgress(true)
+        try {
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+            window.statusBarColor = Color.rgb(5, 8, 15)
+            window.navigationBarColor = Color.rgb(5, 8, 15)
+            restoreState()
+            buildShell()
+            renderHome()
+            if (ExportService.isExporting) showProgress(true)
+        } catch (error: Throwable) {
+            startupFailed = true
+            Log.e("HTML2MP4", "Activity startup failed", error)
+            val message = buildString {
+                append("Tətbiq başlanarkən xəta baş verdi.\n\n")
+                append(error.javaClass.simpleName)
+                error.message?.takeIf { it.isNotBlank() }?.let { append(": ").append(it) }
+            }
+            setContentView(ScrollView(this).apply {
+                setBackgroundColor(Color.rgb(5, 8, 15))
+                addView(TextView(this@MainActivity).apply {
+                    text = message
+                    textSize = 15f
+                    setTextColor(Color.WHITE)
+                    setPadding(dp(24), dp(32), dp(24), dp(24))
+                })
+            })
+        }
     }
 
     override fun onResume() {
         super.onResume()
+        if (startupFailed) return
         if (::previewSurface.isInitialized) previewSurface.onResume()
         if (!receiverRegistered) {
             val filter = IntentFilter(ExportService.ACTION_STATUS)
