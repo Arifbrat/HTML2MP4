@@ -16,6 +16,8 @@ import android.graphics.Shader
 import android.graphics.Typeface
 import android.net.Uri
 import java.io.ByteArrayOutputStream
+import java.io.FileInputStream
+import java.io.InputStream
 import java.nio.charset.Charset
 import java.nio.charset.StandardCharsets
 import kotlin.math.PI
@@ -29,6 +31,14 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
+
+fun openMediaInputStream(resolver: ContentResolver, uri: Uri): InputStream? {
+    return if (uri.scheme == "file") {
+        uri.path?.let { FileInputStream(it) }
+    } else {
+        openMediaInputStream(resolver, uri)
+    }
+}
 
 data class LyricLine(val timeSec: Double, val text: String)
 data class Id3Metadata(val title: String? = null, val artist: String? = null, val cover: Bitmap? = null)
@@ -118,7 +128,7 @@ object MediaParsers {
     }
 
     fun readId3(context: Context, uri: Uri): Id3Metadata {
-        val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
+        val bytes = openMediaInputStream(context.contentResolver, uri)?.use { input ->
             val out = ByteArrayOutputStream()
             val buffer = ByteArray(16 * 1024)
             var total = 0
