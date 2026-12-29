@@ -193,7 +193,8 @@ class OfflineExportEngine(
             val bitmap = runCatching { MediaParsers.readId3(context, it).cover }.getOrNull()
             if (bitmap != null) return bitmap
         }
-        return MediaParsers.createDefaultCover()
+        val fonts = InterFonts.load(context)
+        return MediaParsers.createDefaultCover(1024, fonts.light, fonts.regular)
     }
 
     private fun decodeImage(uri: Uri, maxEdge: Int): Bitmap {
@@ -230,7 +231,7 @@ class OfflineExportEngine(
         val inputSurface = codec.createInputSurface()
         val egl = EglOutput(inputSurface)
         val shader = LiquidGlassShader()
-        val overlays = OverlayRenderer()
+        val overlays = OverlayRenderer(context)
         var muxer: MediaMuxer? = null
         var muxerStarted = false
         var trackIndex = -1
