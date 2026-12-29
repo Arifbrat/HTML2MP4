@@ -54,8 +54,7 @@ class LrcPerspectiveRenderer(private val context: Context) {
 
     fun initialize() {
         if (initialized) return
-        font = runCatching { Typeface.createFromAsset(context.assets, "fonts/Inter-SemiBold.ttf") }
-            .getOrElse { Typeface.create("sans-serif", Typeface.BOLD) }
+        font = InterFonts.load(context).semiBold
         program = link(VERTEX_SHADER, FRAGMENT_SHADER)
         val arrays = IntArray(1)
         GLES30.glGenVertexArrays(1, arrays, 0)
