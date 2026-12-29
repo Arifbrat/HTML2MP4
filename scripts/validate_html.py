@@ -104,7 +104,7 @@ def main() -> int:
             "if (uBgVideo > 0.5) cuv.y = 1.0 - cuv.y;",
             "gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);",
             "gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);",
-            "rafPerfLongGaps",
+            "totalDrawGaps25",
             "window.__HTML2MP4_PERF__",
             "window.HTML2MP4Native.postMessage(JSON.stringify({ action: 'perf', value: stats }))",
             ".setup.hidden{opacity:0;pointer-events:none;visibility:hidden;backdrop-filter:none;",
