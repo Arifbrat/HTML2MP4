@@ -923,7 +923,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
                         backgroundTextureHeight = videoReader?.textureHeight ?: 0
                     )
                 } finally {
-                    overlay.recycle()
+                    // PreviewRenderer's OverlayRenderer owns this reusable bitmap.
                 }
                 toRecycle.forEach { old ->
                     if (old !== activeCover && old !== activeBg && !old.isRecycled) old.recycle()
