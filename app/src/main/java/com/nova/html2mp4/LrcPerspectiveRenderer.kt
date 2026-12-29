@@ -50,12 +50,8 @@ class LrcPerspectiveRenderer(private val context: Context) {
     private val projection = FloatArray(16)
     private val view = FloatArray(16)
     private val viewProjection = FloatArray(16)
-    private val innerProjection = FloatArray(16)
-    private val innerView = FloatArray(16)
-    private val innerViewProjection = FloatArray(16)
     private val parentModel = FloatArray(16)
     private val childModel = FloatArray(16)
-    private val nestedModel = FloatArray(16)
     private val model = FloatArray(16)
     private val mvp = FloatArray(16)
 
@@ -280,12 +276,6 @@ class LrcPerspectiveRenderer(private val context: Context) {
         Matrix.setLookAtM(view, 0, 0f, 0f, outerCameraZ, 0f, 0f, 0f, 0f, 1f, 0f)
         Matrix.multiplyMM(viewProjection, 0, projection, 0, view, 0)
 
-        val innerCameraZ = 720f * scale
-        val innerFovy = Math.toDegrees(2.0 * atan(height / (2.0 * innerCameraZ))).toFloat()
-        Matrix.perspectiveM(innerProjection, 0, innerFovy, width.toFloat() / height.toFloat(), 1f, 10000f * scale)
-        Matrix.setLookAtM(innerView, 0, 0f, 0f, innerCameraZ, 0f, 0f, 0f, 0f, 1f, 0f)
-        Matrix.multiplyMM(innerViewProjection, 0, innerProjection, 0, innerView, 0)
-
         GLES30.glUseProgram(program)
         GLES30.glBindVertexArray(vao)
         GLES30.glEnable(GLES30.GL_BLEND)
@@ -342,8 +332,10 @@ class LrcPerspectiveRenderer(private val context: Context) {
                         tex.bitmapHeight * 0.5f * wordScale,
                         1f
                     )
-                    Matrix.multiplyMM(nestedModel, 0, innerViewProjection, 0, childModel, 0)
-                    Matrix.multiplyMM(model, 0, parentModel, 0, nestedModel, 0)
+                    // Compose both CSS transform levels in model space, then apply
+                    // the camera projection exactly once. Projecting the child twice
+                    // collapses its pixel-sized text geometry toward the screen center.
+                    Matrix.multiplyMM(model, 0, parentModel, 0, childModel, 0)
                     Matrix.multiplyMM(mvp, 0, viewProjection, 0, model, 0)
                     GLES30.glUniformMatrix4fv(uMvpLoc, 1, false, mvp, 0)
                     GLES30.glUniform1f(uOpacityLoc, wordAlpha)
