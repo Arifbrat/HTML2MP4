@@ -1,17 +1,35 @@
-# Development notes
+# Native engine development notes
 
-## JavaScript bridge
+## Rendering pipeline
 
-    AndroidRecorder.startRecording();
-    // Start or continue the HTML animation/audio timeline after "recording".
-    AndroidRecorder.stopRecording();
+1. `MainActivity` imports user-selected media into app-private storage and prepares the preview.
+2. `ExactTimeline` defines the frame, audio-sample, intro, outro, fade and silent-tail timing.
+3. `AudioTrackProcessor` decodes the selected track, converts it to 48 kHz stereo PCM, computes EQ features and encodes AAC-LC.
+4. `BgVideoFrameReader` supplies background frames when a video background is selected.
+5. `OverlayRenderer`, `LrcPerspectiveRenderer` and `FxOverlayRenderer` render the UI layers.
+6. `LiquidGlassShader` composites the scene with OpenGL ES 3.0.
+7. `OfflineExportEngine` encodes H.264 frames, muxes the audio/video streams and publishes the MP4 through MediaStore.
+8. `ExportService` owns the foreground export lifecycle and reports progress/cancellation to the Activity.
 
-The page receives `androidrecorderstatus` events. Internal audio uses AudioPlaybackCapture and can be silent when the audio player disallows capture. The app currently loads one self-contained HTML file; relative companion asset folders are not imported.
+## Important invariants
 
-## Capture implementation
+- Keep `scripts/validate_html.py` required markers and the shader call `drawLrcIslands(col, px, scenePx);` intact.
+- The app is offline-first: do not add a network permission or remote dependency to the rendering path.
+- Do not introduce capture APIs or embedded browser components into the Kotlin source or manifest.
+- Keep the export service private to the application.
+- Use monotonic presentation timestamps for both muxed tracks.
+- Release MediaCodec, MediaExtractor, MediaMuxer, EGL, Surface, Bitmap and retriever resources on every success and failure path.
+- Keep progress reporting bounded; do not notify the system for every encoded frame.
+- Use bounded streaming copies for imported media and delete partial files when validation fails.
 
-- The muxer uses a shared monotonic session time base for audio and video.
-- The pre-muxer sample queue has a hard memory limit.
-- Encoder errors propagate to the final recording result.
-- A Stop action is available from the foreground notification.
-- The setup panel is hidden before capture; recording remains controllable from the foreground notification.
+## Validation
+
+Run all three gates before considering a change complete:
+
+```bash
+python3 scripts/validate_html.py
+./gradlew lintDebug
+./gradlew assembleDebug
+```
+
+For visual acceptance, render reference and native frames at the same resolution and timeline positions, then compare image diffs. Record remaining GPU, font-rasterization, codec and color-pipeline differences rather than claiming universal pixel identity.
