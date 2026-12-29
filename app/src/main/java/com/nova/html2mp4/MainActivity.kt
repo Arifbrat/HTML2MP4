@@ -111,6 +111,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
     private var previewAudioPrepared = false
     private var previewRecoveryAttempts = 0
     private var previewStartPending = false
+    private var previewPlaybackConfirmedAt = 0L
     private var previewRecoveryRunnable: Runnable? = null
     private var previewSurfaceActive = false
     private var isResumedState = false
@@ -142,8 +143,13 @@ class MainActivity : androidx.activity.ComponentActivity() {
         override fun run() {
             if (!previewPlaying) return
             if (previewStartPending && mediaPlayer?.isPlaying == true) {
-                previewStartPending = false
-                previewRecoveryAttempts = 0
+                val now = SystemClock.elapsedRealtime()
+                if (previewPlaybackConfirmedAt == 0L) {
+                    previewPlaybackConfirmedAt = now
+                } else if (now - previewPlaybackConfirmedAt >= 1500L) {
+                    previewRecoveryAttempts = 0
+                    previewPlaybackConfirmedAt = now
+                }
             }
             previewTimeSec = previewStartOffset + (SystemClock.elapsedRealtime() - previewStartRealtime) / 1000.0
             val previewDuration = computePreviewDurationSec()
@@ -1167,6 +1173,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 previewRecoveryRunnable = null
                 previewRecoveryAttempts = 0
                 previewStartPending = false
+                previewPlaybackConfirmedAt = 0L
                 val id3 = runCatching { MediaParsers.readId3(this, uri) }.getOrNull()
                 if (!id3?.title.isNullOrBlank()) titleEdit?.setText(id3?.title)
                 else titleEdit?.setText(originalName.substringBeforeLast('.', originalName).take(100))
@@ -1267,6 +1274,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
             player.setOnCompletionListener {
                 previewAudioComplete = true
                 previewStartPending = false
+                previewPlaybackConfirmedAt = 0L
                 previewPlaying = false
                 handler.removeCallbacks(previewTick)
                 previewTimeSec = 0.0
@@ -1276,6 +1284,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
             player.setOnErrorListener { _, what, extra ->
                 Log.e("HTML2MP4", "Audio preview failed: what=$what extra=$extra")
                 previewStartPending = previewStartPending || previewPlaying
+                previewPlaybackConfirmedAt = 0L
                 previewPlaying = false
                 previewAudioPrepared = false
                 handler.removeCallbacks(previewTick)
@@ -1390,6 +1399,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 player.setVolume(readVolume(), readVolume())
                 player.start()
                 previewStartPending = true
+                previewPlaybackConfirmedAt = 0L
                 previewStartOffset = previewTimeSec
                 previewStartRealtime = SystemClock.elapsedRealtime()
                 previewPlaying = true
@@ -1431,6 +1441,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
 
     private fun pausePreview() {
         previewStartPending = false
+        previewPlaybackConfirmedAt = 0L
         previewPlaying = false
         handler.removeCallbacks(previewTick)
         runCatching { if (mediaPlayer?.isPlaying == true) mediaPlayer?.pause() }
