@@ -114,17 +114,20 @@ class MainActivity : Activity() {
                     "preparing" -> {
                         pendingStart = true
                         serviceStartDispatched = true
+                        updateWebViewRendererPriority(true)
                         syncPickerRecordingState()
                     }
                     "recording" -> {
                         pendingStart = false
                         serviceStartDispatched = false
+                        updateWebViewRendererPriority(true)
                         syncPickerRecordingState()
                         resumeHtmlPlaybackAfterReady()
                     }
                     "stopped" -> {
                         pendingStart = false
                         serviceStartDispatched = false
+                        updateWebViewRendererPriority(false)
                         currentTab = "home"
                         setPickerSystemBars()
                         updateNavigationState()
@@ -142,6 +145,7 @@ class MainActivity : Activity() {
                     "error" -> {
                         pendingStart = false
                         serviceStartDispatched = false
+                        updateWebViewRendererPriority(false)
                         currentTab = "home"
                         setPickerSystemBars()
                         updateNavigationState()
@@ -1656,6 +1660,7 @@ class MainActivity : Activity() {
         super.onResume()
         activityResumed = true
         updateKeepScreenOnState()
+        updateWebViewRendererPriority(RecordingService.isRecording || RecordingService.isPreparing)
         if (RecordingService.isRecording || RecordingService.isPreparing) {
             enterImmersiveHtmlMode()
         } else {
@@ -1680,6 +1685,25 @@ class MainActivity : Activity() {
     override fun onPause() {
         activityResumed = false
         super.onPause()
+    }
+
+    /**
+     * Keep the foreground WebView renderer important while MediaProjection,
+     * EGL and H.264 encoding are active. Restore its normal bound policy after
+     * capture so ordinary playback and power use remain unchanged.
+     */
+    private fun updateWebViewRendererPriority(recording: Boolean) {
+        if (!::webView.isInitialized || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val priority = if (recording) {
+            WebView.RENDERER_PRIORITY_IMPORTANT
+        } else {
+            WebView.RENDERER_PRIORITY_BOUND
+        }
+        try {
+            webView.setRendererPriorityPolicy(priority, false)
+        } catch (error: Exception) {
+            android.util.Log.w("HTML2MP4", "WebView renderer priority could not be updated", error)
+        }
     }
 
     private fun updateKeepScreenOnState() {
