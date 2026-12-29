@@ -1255,7 +1255,17 @@ private class ProjectionCropRenderer(
         onVsyncFrame(frameTimeNanos, frameTimeNanos, Long.MAX_VALUE)
     }
     private val frameTimelineVsyncCallback = android.view.Choreographer.VsyncCallback { frameData ->
-        val timeline = frameData.preferredFrameTimeline
+        val nowNs = System.nanoTime()
+        val targetNs = nextOutputDeadlineNs
+        // FrameData can expose several compositor-approved presentation choices.
+        // Pick the earliest one that meets our 60 FPS deadline and is still feasible.
+        val timeline = frameData.frameTimelines
+            .filter { candidate ->
+                candidate.deadlineNanos > nowNs &&
+                    (targetNs == 0L || candidate.expectedPresentationTimeNanos >= targetNs)
+            }
+            .minByOrNull { it.expectedPresentationTimeNanos }
+            ?: frameData.preferredFrameTimeline
         onVsyncFrame(
             frameData.frameTimeNanos,
             timeline.expectedPresentationTimeNanos,
