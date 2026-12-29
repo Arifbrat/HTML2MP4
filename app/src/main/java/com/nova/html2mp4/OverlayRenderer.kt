@@ -34,6 +34,7 @@ class OverlayRenderer(context: Context) {
     private val textTypeface = fonts.regular
     private val mediumTypeface = fonts.medium
     private val semiTypeface = fonts.semiBold
+    private val fxRenderer = FxOverlayRenderer(fonts)
 
     fun renderFrame(
         width: Int,
@@ -290,103 +291,19 @@ class OverlayRenderer(context: Context) {
         c: Canvas, w: Int, h: Int, t: Double, s: Float, accent: Int, accentBright: Int,
         cfg: ExportConfig, cover: Bitmap, timeline: ExactTimeline, lyrics: List<LyricLine>, eq: EqFrame, lrc: Boolean
     ) {
-        val dissolve = if (t <= ExactTimeline.INTRO_DUR) 1f else
-            (1.0 - (t - ExactTimeline.INTRO_DUR) / ExactTimeline.INTRO_DISSOLVE_DUR).toFloat().coerceIn(0f, 1f)
-        c.drawColor(Color.argb((255 * dissolve).toInt(), 4, 7, 14))
-        val glow = Paint(Paint.ANTI_ALIAS_FLAG)
-        glow.shader = RadialGradient(w * .22f, h * .42f, w * .72f,
-            intArrayOf(Color.argb((120 * dissolve).toInt(), Color.red(accent), Color.green(accent), Color.blue(accent)), Color.TRANSPARENT),
-            null, Shader.TileMode.CLAMP)
-        c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), glow)
-        glow.shader = RadialGradient(w * .78f, h * .58f, w * .64f,
-            intArrayOf(Color.argb((78 * dissolve).toInt(), Color.red(accentBright), Color.green(accentBright), Color.blue(accentBright)), Color.TRANSPARENT),
-            null, Shader.TileMode.CLAMP)
-        c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), glow)
-        for (i in 0 until 24) {
-            val seed = i * 2.3999632
-            val phase = t * (0.12 + (i % 5) * .025) + seed
-            val x = w * (.5 + .43 * cos(phase)).toFloat()
-            val y = h * (.5 + .43 * sin(phase * .83)).toFloat()
-            val radius = (1.2f + (i % 4) * 1.4f) * s
-            glow.shader = null; glow.color = Color.argb((120 * dissolve).toInt(), 210, 239, 255)
-            glow.setShadowLayer(radius * 5f, 0f, 0f, accent)
-            c.drawCircle(x, y, radius, glow)
-            glow.clearShadowLayer()
+        fxRenderer.drawIntro(c, w, h, t, cfg, accent, accentBright, lrc) { stage ->
+            drawPlayer(stage, w, h, s, cfg, cover, lyrics, t, timeline, eq, lrc, accent, accentBright)
         }
-        for (i in 0 until 4) {
-            val phase = ((t - ExactTimeline.INTRO_GATHER_T) / (1.42 + i * .10)).toFloat().coerceIn(0f, 1f)
-            if (phase > 0f) {
-                val radius = phase * min(w, h) * .62f + i * 22f * s
-                glow.style = Paint.Style.STROKE
-                glow.strokeWidth = (2.2f - i * .3f) * s
-                glow.color = Color.argb((170 * dissolve * (1f - phase * .55f)).toInt(), Color.red(accentBright), Color.green(accentBright), Color.blue(accentBright))
-                c.drawCircle(w / 2f, h / 2f, radius, glow)
-            }
-        }
-        val open = ((t - ExactTimeline.INTRO_OPEN_T) / (ExactTimeline.INTRO_DUR - ExactTimeline.INTRO_OPEN_T)).toFloat().coerceIn(0f, 1f)
-        val portalP = smoothExp(open)
-        val portalW = w * (.10f + .95f * portalP)
-        val portalH = h * (.06f + .68f * portalP)
-        val portal = RectF(w / 2f - portalW / 2f, h / 2f - portalH / 2f, w / 2f + portalW / 2f, h / 2f + portalH / 2f)
-        val layer = c.saveLayer(0f, 0f, w.toFloat(), h.toFloat(), null)
-        glow.style = Paint.Style.FILL
-        c.drawRoundRect(portal, min(portalW, portalH) * .12f, min(portalW, portalH) * .12f, clearPaint)
-        c.restoreToCount(layer)
-        c.save()
-        c.clipRect(portal)
-        drawPlayer(c, w, h, s, cfg, cover, lyrics, t, timeline, eq, lrc, accent, accentBright)
-        c.restore()
     }
 
     private fun drawOutro(
         c: Canvas, w: Int, h: Int, t: Double, s: Float, accent: Int, accentBright: Int,
         cfg: ExportConfig, cover: Bitmap, lyrics: List<LyricLine>, eq: EqFrame, lrc: Boolean
     ) {
-        val close = smooth5(t / ExactTimeline.OUTRO_CLOSE_DUR).toFloat()
-        drawPlayer(c, w, h, s, cfg, cover, lyrics, t, ExactTimelineForOutro(cfg, t), eq, lrc, accent, accentBright)
-        val layer = c.saveLayer(0f, 0f, w.toFloat(), h.toFloat(), null)
-        p.shader = null; p.color = Color.argb(247, 5, 8, 15)
-        c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)
-        val radius = (1f - close) * max(w, h) * .78f
-        c.drawCircle(w / 2f, h / 2f, radius, clearPaint)
-        c.restoreToCount(layer)
-        p.style = Paint.Style.STROKE; p.strokeWidth = 2.5f * s
-        p.color = Color.argb(170, Color.red(accentBright), Color.green(accentBright), Color.blue(accentBright))
-        c.drawCircle(w / 2f, h / 2f, radius, p)
-        p.style = Paint.Style.FILL
-        val endFade = (1.0 - smooth5((t - 3.28) / .47)).toFloat().coerceIn(0f, 1f)
-        val capsuleIn = smoothSpring(((t - .42) / .52).toFloat())
-        val capW = if (cfg.formatMode == VideoFormatMode.PORTRAIT_916) min(w * .90f, 416f * s) else min(w * .64f, 580f * s)
-        val capH = if (cfg.formatMode == VideoFormatMode.PORTRAIT_916) (capW * .175f).coerceIn(48f * s, 62f * s) else 62f * s
-        val cap = RectF(w / 2f - capW / 2f, h / 2f - capH / 2f + 20f * (1f - capsuleIn), w / 2f + capW / 2f, h / 2f + capH / 2f + 20f * (1f - capsuleIn))
-        p.color = Color.argb((210 * endFade).toInt(), 13, 24, 40)
-        p.setShadowLayer(24f * s, 0f, 8f * s, Color.argb(150, 0, 0, 0))
-        c.drawRoundRect(cap, cap.height() / 2f, cap.height() / 2f, p)
-        p.clearShadowLayer()
-        p.style = Paint.Style.STROKE; p.strokeWidth = 1.4f * s
-        p.color = Color.argb((140 * endFade).toInt(), 220, 242, 255)
-        c.drawRoundRect(cap, cap.height() / 2f, cap.height() / 2f, p)
-        p.style = Paint.Style.FILL
-        val typed = ((t - .80) / max(.50, min(.98, cfg.outroHandle.length * .066))).coerceIn(0.0, 1.0)
-        val chars = cfg.outroHandle.take((cfg.outroHandle.length * typed).toInt().coerceIn(0, cfg.outroHandle.length))
-        p.color = Color.argb((245 * endFade).toInt(), 247, 251, 255)
-        p.textSize = capH * .27f; p.typeface = mediumTypeface
-        c.drawText(chars, cap.left + capH * .45f, cap.centerY() + capH * .09f, p)
-        val done = t >= 2.50
-        val buttonW = capW * .29f
-        val btn = RectF(cap.right - buttonW - cap.height() * .12f, cap.top + cap.height() * .12f, cap.right - cap.height() * .12f, cap.bottom - cap.height() * .12f)
-        p.color = if (done) Color.argb((220 * endFade).toInt(), 18, 145, 112) else Color.argb((220 * endFade).toInt(), Color.red(accent), Color.green(accent), Color.blue(accent))
-        c.drawRoundRect(btn, btn.height() / 2f, btn.height() / 2f, p)
-        p.color = Color.WHITE; p.textSize = capH * .20f; p.textAlign = Paint.Align.CENTER; p.typeface = mediumTypeface
-        c.drawText(if (done) cfg.outroDoneBtn else cfg.outroBtn, btn.centerX(), btn.centerY() + p.textSize * .34f, p)
-        p.textAlign = Paint.Align.LEFT
-        if (cfg.outroCta.isNotBlank()) {
-            p.color = Color.argb((210 * endFade).toInt(), 226, 238, 250)
-            p.textSize = 14f * s; p.textAlign = Paint.Align.CENTER
-            c.drawText(fitText(cfg.outroCta, w * .82f, p), w / 2f, cap.bottom + 34f * s, p)
-            p.textAlign = Paint.Align.LEFT
+        val timeline = ExactTimelineForOutro(cfg, t)
+        fxRenderer.drawOutro(c, w, h, t, cfg, accent, accentBright) { stage ->
+            drawPlayer(stage, w, h, s, cfg, cover, lyrics, t, timeline, eq, lrc, accent, accentBright)
         }
-        if (t >= 3.30) c.drawColor(Color.argb((255 * smooth5((t - 3.30) / .45)).toInt(), 5, 8, 15))
     }
 
     private fun ExactTimelineForOutro(cfg: ExportConfig, t: Double): ExactTimeline =
