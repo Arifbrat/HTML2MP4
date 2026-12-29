@@ -62,13 +62,17 @@ class OverlayRenderer(context: Context) {
         } else if (config.fxOutroEnabled && timeline.isOutroFrame(timeSec)) {
             drawOutro(canvas, width, height, timeline.outroLocalTime(timeSec), scale, accent, accentBright, config, cover, lyrics, eq, lrc)
         } else {
-            val fallbackAlpha = if (!config.fxIntroEnabled && timeSec < ExactTimeline.FALLBACK_INTRO_DUR) {
+            val fallbackProgress = if (!config.fxIntroEnabled && timeSec < ExactTimeline.FALLBACK_INTRO_DUR) {
                 smooth5(timeSec / ExactTimeline.FALLBACK_INTRO_DUR).toFloat()
             } else 1f
-            val scaleIn = if (!config.fxIntroEnabled && timeSec < ExactTimeline.FALLBACK_INTRO_DUR) {
-                0.94f + 0.06f * smooth5(timeSec / ExactTimeline.FALLBACK_INTRO_DUR).toFloat()
-            } else 1f
+            val fallbackAlpha = fallbackProgress
+            val scaleIn = 0.94f + 0.06f * fallbackProgress
+            val fallbackOffset = if (!config.fxIntroEnabled) {
+                (if (config.formatMode == VideoFormatMode.PORTRAIT_916) 12f else 10f) *
+                    scale * (1f - fallbackProgress)
+            } else 0f
             canvas.save()
+            canvas.translate(0f, fallbackOffset)
             canvas.scale(scaleIn, scaleIn, width / 2f, height / 2f)
             canvas.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(), (fallbackAlpha * 255).toInt())
             drawPlayer(canvas, width, height, scale, config, cover, lyrics, timeSec, timeline, eq, lrc, accent, accentBright)
@@ -123,7 +127,10 @@ class OverlayRenderer(context: Context) {
         drawEq(c, info.right - 68f * s, eqY - 14f * s, 64f * s, 28f * s, eq, accentBright)
         val seekY = if (portrait) info.bottom - 70f * s else info.bottom - 50f * s
         drawSeek(c, info.left, seekY, info.width(), timeline.safeClipStartSec + t, timeline, s, accentBright)
-        drawTransport(c, info.centerX(), seekY + 39f * s, s, accentBright, t, !timeline.isSilentTail(t), portrait)
+        drawTransport(
+            c, info.centerX(), seekY + 39f * s, s, accentBright, t,
+            !timeline.isSilentTail(t), portrait, if (cfg.fxIntroEnabled) 0.0 else 1.27
+        )
         drawVolume(c, info.left, info.bottom - 2f * s, info.width(), cfg.volume, s, accentBright)
     }
 
@@ -321,7 +328,8 @@ class OverlayRenderer(context: Context) {
         accent: Int,
         time: Double,
         playing: Boolean,
-        portrait: Boolean
+        portrait: Boolean,
+        rippleStartSec: Double
     ) {
         val primaryRadius = if (portrait) 28f * s else 10f * s
         val skipRadius = if (portrait) 20f * s else 7f * s
@@ -369,8 +377,9 @@ class OverlayRenderer(context: Context) {
         p.style = Paint.Style.FILL
 
         if (playing) {
+            val rippleTime = max(0.0, time - rippleStartSec)
             for (delay in doubleArrayOf(0.0, 1.05)) {
-                val phase = ((time - delay) % 2.1 + 2.1) % 2.1
+                val phase = ((rippleTime - delay) % 2.1 + 2.1) % 2.1
                 val visible = if (phase < 1.85) (1.0 - phase / 1.85).coerceIn(0.0, 1.0) else 0.0
                 if (visible > .005) {
                     val progress = (phase / 1.85).coerceIn(0.0, 1.0)
