@@ -162,30 +162,22 @@ def main() -> int:
             fail(name + " daxilində tələblər çatışmır: " + ", ".join(missing))
 
     fragment = (ASSETS / "shaders" / "liquid_glass.frag").read_text(encoding="utf-8")
-    # The source HTML keeps the LRC islands in CSS/DOM, not in FRAG_SRC.
-    # Keep the GLES fragment shader aligned with that original source instead
-    # of requiring native-only LRC shader additions.
+    # The original page draws these CSS backdrop-filter islands as DOM.
+    # The native engine emulates them in GLES so the LRC layout remains visible.
     shader_markers = (
         "blurBg",
         "fastBgSample",
+        "drawLrcIslands",
+        "sampleLrcArt",
         "fresnelSchlick",
         "textureLod",
-        "sampleArt",
-        "void main()",
+        "uStageScale",
     )
     missing_shader = [marker for marker in shader_markers if marker not in fragment]
     if missing_shader:
-        fail("HTML mənbə GLSL shader tələbləri çatışmır: " + ", ".join(missing_shader))
-
-    non_source_shader_markers = (
-        "drawLrcIslands",
-        "sampleLrcArt",
-        "uStageScale",
-        "scenePx",
-    )
-    unexpected_shader = [marker for marker in non_source_shader_markers if marker in fragment]
-    if unexpected_shader:
-        fail("Shader daxilində orijinal HTML GLSL-də olmayan əlavələr var: " + ", ".join(unexpected_shader))
+        fail("Liquid Glass LRC shader tələbləri çatışmır: " + ", ".join(missing_shader))
+    if "drawLrcIslands(col, px, scenePx);" not in fragment:
+        fail("LRC shader funksiyası düzgün üç arqumentlə çağırılmır.")
 
     print("Native project structural validation passed.")
     print("Validated " + str(len(REQUIRED_FILES)) + " Kotlin files, shader, Inter font, and manifest.")
