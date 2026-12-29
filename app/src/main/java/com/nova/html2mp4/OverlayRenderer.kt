@@ -699,7 +699,8 @@ class OverlayRenderer(context: Context) {
             timeSec = t,
             isLrc = false,
             letterSpacing = -0.035f,
-            withShadow = true
+            withShadow = true,
+            gapBaseCss = layout.cardRect.width() / s
         )
 
         // EQ pill centered vertically on title row
@@ -810,7 +811,8 @@ class OverlayRenderer(context: Context) {
             timeSec = t,
             isLrc = true,
             letterSpacing = -0.025f,
-            withShadow = false
+            withShadow = false,
+            gapBaseCss = c.width.toFloat() / s
         )
 
         textPaint.reset()
@@ -843,7 +845,8 @@ class OverlayRenderer(context: Context) {
         timeSec: Double,
         isLrc: Boolean,
         letterSpacing: Float,
-        withShadow: Boolean
+        withShadow: Boolean,
+        gapBaseCss: Float
     ) {
         val clean = title.trim().ifEmpty { "Midnight Echoes" }
         p.reset()
@@ -867,8 +870,7 @@ class OverlayRenderer(context: Context) {
             return
         }
 
-        val cssMaxW = maxWidth / max(cssScale, 0.01f)
-        val gapCss = if (isLrc) (cssMaxW * 0.04f).coerceIn(24f, 42f) else (cssMaxW * 0.032f).coerceIn(28f, 48f)
+        val gapCss = if (isLrc) (gapBaseCss * 0.04f).coerceIn(24f, 42f) else (gapBaseCss * 0.032f).coerceIn(28f, 48f)
         val gap = gapCss * cssScale
         val dist = textWidth + gap
         val speedCss = if (isLrc) (cssMaxW * 0.16f).coerceIn(24f, 40f) else (cssMaxW * 0.095f).coerceIn(26f, 44f)
