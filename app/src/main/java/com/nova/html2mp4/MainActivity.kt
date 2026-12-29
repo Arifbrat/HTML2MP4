@@ -599,7 +599,7 @@ class MainActivity : Activity() {
                 player.setVolume(readVolume(), readVolume())
                 previewTimeSec = 0.0
                 player.seekTo((readClipStart() * 1000).toInt())
-                currentPosition.text = formatTime(readClipStart())
+                this@MainActivity.currentPosition.text = formatTime(readClipStart())
             }
             setOnErrorListener { _, _, _ ->
                 toast("Musiqi önizləməsi açıla bilmədi.")
