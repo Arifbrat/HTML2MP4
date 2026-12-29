@@ -3,7 +3,7 @@ package com.nova.html2mp4
 import android.content.ContentResolver
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Color
@@ -18,6 +18,7 @@ import android.net.Uri
 import java.io.ByteArrayOutputStream
 import java.io.FileInputStream
 import java.io.InputStream
+import java.nio.ByteBuffer
 import java.nio.charset.Charset
 import java.nio.charset.StandardCharsets
 import kotlin.math.PI
@@ -215,20 +216,18 @@ object MediaParsers {
             }
         }
         if (!mime.startsWith("image/") || imageBytes.size < 64) return null
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-        var sample = 1
-        while (max(bounds.outWidth / sample, bounds.outHeight / sample) > 1024) sample *= 2
-        return BitmapFactory.decodeByteArray(
-            imageBytes,
-            0,
-            imageBytes.size,
-            BitmapFactory.Options().apply {
-                inSampleSize = sample
-                inPreferredConfig = Bitmap.Config.ARGB_8888
+        return runCatching {
+            val source = ImageDecoder.createSource(ByteBuffer.wrap(imageBytes))
+            ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                val ratio = min(1.0, 1024.0 / max(info.size.width, info.size.height).coerceAtLeast(1))
+                decoder.setTargetSize(
+                    max(1, (info.size.width * ratio).roundToInt()),
+                    max(1, (info.size.height * ratio).roundToInt())
+                )
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                decoder.isMutableRequired = true
             }
-        )
+        }.getOrNull()
     }
 
     private fun decodeId3Text(data: ByteArray): String {
