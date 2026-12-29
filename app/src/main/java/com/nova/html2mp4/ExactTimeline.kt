@@ -48,7 +48,7 @@ data class ExactTimeline(
         ceil(sequenceDurationSec * FPS).toInt().coerceAtLeast(1)
 
     val totalAudioSamples: Long =
-        ceil(sequenceDurationSec * AUDIO_SAMPLE_RATE).toLong().coerceAtLeast(1L)
+        totalFrames.toLong() * (AUDIO_SAMPLE_RATE / FPS).toLong()
 
     fun frameTimeSec(frameIndex: Int): Double =
         frameIndex.coerceAtLeast(0) / FPS.toDouble()
