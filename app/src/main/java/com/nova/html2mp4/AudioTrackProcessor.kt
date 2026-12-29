@@ -106,13 +106,15 @@ class AudioTrackProcessor(
 
             val decoderInfo = MediaCodec.BufferInfo()
             val encoderInfo = MediaCodec.BufferInfo()
+            var lastEncodedAudioPts = -1L
             val clipStartUs = (timeline.safeClipStartSec * 1_000_000.0).toLong()
-            runCatching { extractor.seekTo(clipStartUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC) }
+            runCatching { extractor.seekTo(max(0L, clipStartUs - 500_000L), MediaExtractor.SEEK_TO_PREVIOUS_SYNC) }
 
             fun drainEncoder(endOfStream: Boolean) {
                 val codec = encoder ?: return
                 var idlePasses = 0
                 while (true) {
+                    if (cancelled()) throw CancellationException("İxrac ləğv edildi.")
                     val index = codec.dequeueOutputBuffer(encoderInfo, if (endOfStream) 10_000 else 0)
                     when {
                         index == MediaCodec.INFO_TRY_AGAIN_LATER -> {
@@ -131,8 +133,12 @@ class AudioTrackProcessor(
                                 check(muxerStarted && audioTrackIndex >= 0) { "AAC muxer track is not ready." }
                                 encoded.position(encoderInfo.offset)
                                 encoded.limit(encoderInfo.offset + encoderInfo.size)
+                                val pts = if (encoderInfo.presentationTimeUs <= lastEncodedAudioPts) {
+                                    lastEncodedAudioPts + 1L
+                                } else encoderInfo.presentationTimeUs.coerceAtLeast(0L)
+                                lastEncodedAudioPts = pts
                                 val info = MediaCodec.BufferInfo().apply {
-                                    set(0, encoderInfo.size, encoderInfo.presentationTimeUs, encoderInfo.flags)
+                                    set(0, encoderInfo.size, pts, encoderInfo.flags)
                                 }
                                 muxer!!.writeSampleData(audioTrackIndex, encoded, info)
                             }
@@ -178,6 +184,7 @@ class AudioTrackProcessor(
             }
 
             fun processDecodedBuffer(buffer: ByteBuffer, info: MediaCodec.BufferInfo) {
+                if (cancelled()) throw CancellationException("İxrac ləğv edildi.")
                 if (info.size <= 0) return
                 val fmt = decoder!!.outputFormat
                 sourceRate = fmt.intOr(MediaFormat.KEY_SAMPLE_RATE, sourceRate).coerceAtLeast(1)
