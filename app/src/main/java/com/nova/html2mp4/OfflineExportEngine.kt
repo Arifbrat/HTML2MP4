@@ -344,7 +344,8 @@ class OfflineExportEngine(
             for (frame in 0 until timeline.totalFrames) {
                 checkNotCancelled()
                 val time = timeline.frameTimeSec(frame)
-                val bg = bgReader?.frameAt(time) ?: background
+                val bgTextureId = bgReader?.textureAt(time) ?: 0
+                val bg = if (bgTextureId != 0) background else bgReader?.frameAt(time) ?: background
                 val eq = eqFrames.getOrElse(frame) { eqFrames.lastOrNull() ?: EqFrame(FloatArray(5) { 0.24f }, 0f) }
                 val lyricRowCount = if (hasLrc) {
                     LrcPerspectiveRenderer.estimateRowCount(
@@ -391,7 +392,10 @@ class OfflineExportEngine(
                         cardBlur = transform.blurPx,
                         playingSmooth = timeline.playingSmoothAt(time),
                         lyricRowCount = lyricRowCount,
-                        instantLrc = false
+                        instantLrc = false,
+                        backgroundTextureId = bgTextureId,
+                        backgroundTextureWidth = bgReader?.textureWidth ?: 0,
+                        backgroundTextureHeight = bgReader?.textureHeight ?: 0
                     )
                     outputEgl.present(timeline.framePresentationTimeNs(frame))
                 } finally {
