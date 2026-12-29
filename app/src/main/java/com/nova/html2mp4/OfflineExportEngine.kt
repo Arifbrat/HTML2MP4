@@ -485,7 +485,7 @@ class OfflineExportEngine(
                             if (Build.VERSION.SDK_INT >= 29) setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
                             setFloat(MediaFormat.KEY_OPERATING_RATE, ExactTimeline.FPS.toFloat())
                         }
-                        // Let the codec choose a compatible level for the requested dimensions.
+                        // Let the codec choose a compatible level for the requested dimensions and exact 60 FPS timestamps.
                         // Explicit profile is tested, but a fixed AVC level is intentionally omitted.
                         if (profile.second != 0) {
                             setInteger(MediaFormat.KEY_PROFILE, profile.second)
