@@ -325,22 +325,24 @@ object MediaParsers {
         paint.shader = base
         canvas.drawRect(0f, 0f, edge.toFloat(), edge.toFloat(), paint)
 
+        // Approximate the HTML two-circle radial gradient with a broad field plus
+        // a smaller offset core, preserving its teal focus and falloff.
         paint.shader = RadialGradient(
             edge * .18f, edge * .46f, edge * .48f,
-            intArrayOf(Color.argb(173, 64, 218, 214), Color.argb(87, 18, 118, 136), Color.argb(0, 6, 20, 28)),
-            floatArrayOf(0f, .45f, 1f), Shader.TileMode.CLAMP
+            intArrayOf(Color.argb(0, 64, 218, 214), Color.argb(173, 64, 218, 214), Color.argb(87, 18, 118, 136), Color.argb(0, 6, 20, 28)),
+            floatArrayOf(0f, .12f, .45f, 1f), Shader.TileMode.CLAMP
         )
         canvas.drawRect(0f, 0f, edge.toFloat(), edge.toFloat(), paint)
         paint.shader = RadialGradient(
             edge * .56f, edge * .50f, edge * .40f,
-            intArrayOf(Color.argb(158, 244, 158, 108), Color.argb(82, 198, 98, 84), Color.argb(0, 18, 12, 26)),
-            floatArrayOf(0f, .40f, 1f), Shader.TileMode.CLAMP
+            intArrayOf(Color.argb(0, 244, 158, 108), Color.argb(158, 244, 158, 108), Color.argb(82, 198, 98, 84), Color.argb(0, 18, 12, 26)),
+            floatArrayOf(0f, .12f, .40f, 1f), Shader.TileMode.CLAMP
         )
         canvas.drawRect(0f, 0f, edge.toFloat(), edge.toFloat(), paint)
         paint.shader = RadialGradient(
             edge * .84f, edge * .28f, edge * .42f,
-            intArrayOf(Color.argb(112, 104, 96, 192), Color.argb(56, 46, 56, 128), Color.argb(0, 6, 10, 22)),
-            floatArrayOf(0f, .55f, 1f), Shader.TileMode.CLAMP
+            intArrayOf(Color.argb(0, 104, 96, 192), Color.argb(112, 104, 96, 192), Color.argb(56, 46, 56, 128), Color.argb(0, 6, 10, 22)),
+            floatArrayOf(0f, .06f, .55f, 1f), Shader.TileMode.CLAMP
         )
         canvas.drawRect(0f, 0f, edge.toFloat(), edge.toFloat(), paint)
         paint.shader = null
@@ -375,10 +377,11 @@ object MediaParsers {
                 x, y, radius,
                 intArrayOf(
                     rgba(alpha, Color.red(ink), Color.green(ink), Color.blue(ink)),
+                    rgba(alpha, Color.red(ink), Color.green(ink), Color.blue(ink)),
                     rgba(alpha * .4, Color.red(ink), Color.green(ink), Color.blue(ink)),
                     Color.TRANSPARENT
                 ),
-                floatArrayOf(0f, .68f, 1f),
+                floatArrayOf(0f, .08f, .68f, 1f),
                 Shader.TileMode.CLAMP
             )
             canvas.drawCircle(x, y, radius, screenPaint)
@@ -416,6 +419,7 @@ object MediaParsers {
         canvas.restore()
 
         paint.shader = RadialGradient(
+            edge * .50f, edge * .47f, edge * .14f,
             edge * .50f, edge * .50f, edge * .76f,
             intArrayOf(Color.TRANSPARENT, Color.argb(184, 2, 5, 12)),
             floatArrayOf(0f, 1f), Shader.TileMode.CLAMP
@@ -459,9 +463,11 @@ object MediaParsers {
         val widths = text.map { paint.measureText(it.toString()) }
         val total = widths.sum() + gap * (text.length - 1)
         var x = centerX - total * .5f
+        val metrics = paint.fontMetrics
+        val centeredBaseline = y - (metrics.ascent + metrics.descent) * .5f
         text.forEachIndexed { index, char ->
             val width = widths[index]
-            canvas.drawText(char.toString(), x + width * .5f, y, paint)
+            canvas.drawText(char.toString(), x + width * .5f, centeredBaseline, paint)
             x += width + gap
         }
     }
