@@ -1385,8 +1385,10 @@ remove persistable grant        toast("Fayl tətbiqin yaddaşına köçürülür
     private fun buildConfig(validate: Boolean): ExportConfig {
         val config = ExportConfig(
             audioUri = audioUri,
-            title = titleEdit?.text?.toString() ?: "Midnight Echoes",
-            artist = artistEdit?.text?.toString() ?: "Luna Ray",
+            title = titleEdit?.text?.toString()?.takeIf { it.isNotBlank() }
+                ?: preferences.getString("title", "Midnight Echoes") ?: "Midnight Echoes",
+            artist = artistEdit?.text?.toString()?.takeIf { it.isNotBlank() }
+                ?: preferences.getString("artist", "Luna Ray") ?: "Luna Ray",
             coverUri = coverUri,
             bgUri = bgUri,
             bgIsVideo = bgIsVideo,
@@ -1394,16 +1396,20 @@ remove persistable grant        toast("Fayl tətbiqin yaddaşına köçürülür
             themeMode = themeMode,
             formatMode = formatMode,
             resolution = resolution,
-            clipStartSec = if (startEdit != null) readClipStart() else readClipStart(),
+            clipStartSec = readClipStart(),
             clipDurationSec = if (durationEdit != null) {
                 durationEdit!!.text.toString().trim().replace(',', '.').toDoubleOrNull() ?: Double.NaN
             } else selectedDuration,
             fxIntroEnabled = introSwitch?.isChecked ?: true,
             fxOutroEnabled = outroSwitch?.isChecked ?: true,
-            outroHandle = handleEdit?.text?.toString() ?: "@midnight.vibes",
-            outroBtn = buttonEdit?.text?.toString() ?: "İzlə",
-            outroDoneBtn = doneButtonEdit?.text?.toString() ?: "İzlənildi",
-            outroCta = ctaEdit?.text?.toString() ?: "Yeni musiqilər üçün izləmədə qal",
+            outroHandle = handleEdit?.text?.toString()?.takeIf { it.isNotBlank() }
+                ?: preferences.getString("handle", "@midnight.vibes") ?: "@midnight.vibes",
+            outroBtn = buttonEdit?.text?.toString()?.takeIf { it.isNotBlank() }
+                ?: preferences.getString("button", "İzlə") ?: "İzlə",
+            outroDoneBtn = doneButtonEdit?.text?.toString()?.takeIf { it.isNotBlank() }
+                ?: preferences.getString("doneButton", "İzlənildi") ?: "İzlənildi",
+            outroCta = ctaEdit?.text?.toString()?.takeIf { it.isNotBlank() }
+                ?: preferences.getString("cta", "Yeni musiqilər üçün izləmədə qal") ?: "Yeni musiqilər üçün izləmədə qal",
             volume = readVolume()
         )
         return if (validate) config.validated() else config
