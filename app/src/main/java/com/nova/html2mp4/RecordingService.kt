@@ -1431,7 +1431,8 @@ private class ProjectionCropRenderer(
         if (!android.opengl.EGL14.eglMakeCurrent(eglDisplay, eglWindowSurface, eglWindowSurface, eglContext)) {
             throw IllegalStateException("EGL səthi aktivləşdirilmədi: " + eglError())
         }
-        // This is an encoder input surface, not a display: don't wait for screen VSync.
+        // Choreographer handles display VSync. Keep the encoder input-surface swap
+        // non-blocking so it does not wait for a second, unrelated VSync.
         if (!android.opengl.EGL14.eglSwapInterval(eglDisplay, 0)) {
             Log.w("HTML2MP4", "EGL swap interval 0 qəbul edilmədi; sürücü standart rejimdə qalacaq: " + eglError())
         }
