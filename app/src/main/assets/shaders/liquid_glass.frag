@@ -209,9 +209,13 @@ vec3 drawLrcIslands(vec3 baseCol, vec2 px, vec2 scenePx) {
   /* Outer drop shadows matching box-shadow: 0 26px 70px rgba(0,0,0,.50) */
   float dArtSh = sdRoundedBox((scenePx - uLrcArtRect.xy) - vec2(0.0, -26.0 * cs), uLrcArtRect.zw, uLrcArtRad);
   float dMetaSh = sdRoundedBox((scenePx - uLrcMetaRect.xy) - vec2(0.0, -26.0 * cs), uLrcMetaRect.zw, uLrcMetaRad);
-  float shArt = exp(-max(dArtSh, 0.0) / max(34.0 * cs, 1.0)) * 0.50;
-  float shMeta = exp(-max(dMetaSh, 0.0) / max(34.0 * cs, 1.0)) * 0.50;
-  col *= (1.0 - max(shArt, shMeta) * alpha);
+  float shadowSigma = max(35.0 * cs, 1.0);
+  float artShadowDistance = max(dArtSh, 0.0);
+  float metaShadowDistance = max(dMetaSh, 0.0);
+  float shArt = exp(-(artShadowDistance * artShadowDistance) / (2.0 * shadowSigma * shadowSigma)) * 0.50;
+  float shMeta = exp(-(metaShadowDistance * metaShadowDistance) / (2.0 * shadowSigma * shadowSigma)) * 0.50;
+  col *= (1.0 - shArt * alpha);
+  col *= (1.0 - shMeta * alpha);
 
   /* Island 1: Album art glass island + crisp album cover frame */
   float dArt = sdRoundedBox(scenePx - uLrcArtRect.xy, uLrcArtRect.zw, uLrcArtRad);
