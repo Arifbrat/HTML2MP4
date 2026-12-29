@@ -1250,9 +1250,12 @@ private class ProjectionCropRenderer(
     private val glHandler = android.os.Handler(glThread.looper)
     private val renderFrameRunnable = Runnable { renderScheduledFrame() }
     // Keep SurfaceTexture callbacks flowing while the GL thread renders/swaps 720p frames.
+    // SurfaceTexture notifications are tiny, latency-sensitive callbacks.
+    // Give only this callback thread display priority; EGL and encoder drains
+    // retain their balanced scheduling so they do not starve WebView rendering.
     private val frameCallbackThread = android.os.HandlerThread(
         "html2mp4-frame-callback",
-        android.os.Process.THREAD_PRIORITY_MORE_FAVORABLE
+        android.os.Process.THREAD_PRIORITY_DISPLAY
     ).apply { start() }
     private val frameCallbackHandler = android.os.Handler(frameCallbackThread.looper)
     private val released = AtomicBoolean(false)
