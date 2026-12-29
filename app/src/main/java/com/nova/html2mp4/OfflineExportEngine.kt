@@ -3,7 +3,7 @@ package com.nova.html2mp4
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
@@ -252,18 +252,16 @@ class OfflineExportEngine(
     }
 
     private fun decodeImage(uri: Uri, maxEdge: Int): Bitmap {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        openMediaInputStream(context.contentResolver, uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-            ?: throw IllegalArgumentException("Şəkil faylı oxunmadı.")
-        require(bounds.outWidth > 0 && bounds.outHeight > 0) { "Seçilən fayl şəkil deyil." }
-        var sample = 1
-        while (max(bounds.outWidth / sample, bounds.outHeight / sample) > maxEdge * 2) sample *= 2
-        val options = BitmapFactory.Options().apply {
-            inSampleSize = sample
-            inPreferredConfig = Bitmap.Config.ARGB_8888
+        val source = ImageDecoder.createSource(context.contentResolver, uri)
+        return ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            val ratio = min(1.0, maxEdge.toDouble() / max(info.size.width, info.size.height).coerceAtLeast(1))
+            decoder.setTargetSize(
+                max(1, (info.size.width * ratio).roundToInt()),
+                max(1, (info.size.height * ratio).roundToInt())
+            )
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            decoder.isMutableRequired = true
         }
-        return openMediaInputStream(context.contentResolver, uri)?.use { BitmapFactory.decodeStream(it, null, options) }
-            ?: throw IllegalArgumentException("Şəkil dekodlana bilmədi.")
     }
 
     private fun encodeVideo(
