@@ -928,7 +928,7 @@ private class ScreenAudioRecorder(
 
     private fun drainVideo() {
         try {
-            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY)
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_MORE_FAVORABLE)
         } catch (_: Exception) { }
         var eos = false
         var signaled = false
@@ -1252,7 +1252,7 @@ private class ProjectionCropRenderer(
     // Keep SurfaceTexture callbacks flowing while the GL thread renders/swaps 720p frames.
     private val frameCallbackThread = android.os.HandlerThread(
         "html2mp4-frame-callback",
-        android.os.Process.THREAD_PRIORITY_DISPLAY
+        android.os.Process.THREAD_PRIORITY_MORE_FAVORABLE
     ).apply { start() }
     private val frameCallbackHandler = android.os.Handler(frameCallbackThread.looper)
     private val released = AtomicBoolean(false)
@@ -1366,7 +1366,8 @@ private class ProjectionCropRenderer(
 
     private fun initializeGl() {
         try {
-            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY)
+            // EGL work remains responsive without pre-empting WebView animation.
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_MORE_FAVORABLE)
         } catch (_: Exception) { }
         require(sourceWidth > 0 && sourceHeight > 0 && outputWidth > 0 && outputHeight > 0) {
             "Ekran ölçüləri düzgün deyil"
