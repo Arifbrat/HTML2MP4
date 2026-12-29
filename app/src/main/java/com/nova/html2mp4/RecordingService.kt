@@ -1248,7 +1248,9 @@ private class ProjectionCropRenderer(
 
     private val glThread = android.os.HandlerThread("html2mp4-crop-gl").apply { start() }
     private val glHandler = android.os.Handler(glThread.looper)
-    private val renderFrameRunnable = Runnable { renderScheduledFrame() }
+    private val vsyncFrameCallback = android.view.Choreographer.FrameCallback { frameTimeNanos ->
+        onVsyncFrame(frameTimeNanos)
+    }
     // Keep SurfaceTexture callbacks flowing while the GL thread renders/swaps 720p frames.
     // SurfaceTexture notifications are tiny, latency-sensitive callbacks.
     // Give only this callback thread display priority; EGL and encoder drains
@@ -1327,9 +1329,9 @@ private class ProjectionCropRenderer(
     private var texCoordLocation = -1
     private var textureLocation = -1
     private var textureMatrixLocation = -1
-    private var frameLoopStarted = false
-    private var scheduleStartUptimeMs = 0L
-    private var scheduledFrameIndex = 0L
+    private var choreographer: android.view.Choreographer? = null
+    private val frameLoopStarted = AtomicBoolean(false)
+    private var nextOutputDeadlineNs = 0L
     private var lastPresentationNs = 0L
     private var hasRenderedFrame = false
     @Volatile private var hasSubmittedFrame = false
@@ -1369,9 +1371,12 @@ private class ProjectionCropRenderer(
 
     private fun initializeGl() {
         try {
-            // EGL work remains responsive without pre-empting WebView animation.
+            // Keep EGL responsive but leave scheduling room for the WebView renderer.
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_MORE_FAVORABLE)
         } catch (_: Exception) { }
+        // Choreographer must be created on this GL HandlerThread's Looper.
+        // This makes encoder submissions follow display VSync instead of a wall-clock timer.
+        choreographer = android.view.Choreographer.getInstance()
         require(sourceWidth > 0 && sourceHeight > 0 && outputWidth > 0 && outputHeight > 0) {
             "Ekran ölçüləri düzgün deyil"
         }
@@ -1503,12 +1508,18 @@ private class ProjectionCropRenderer(
                     if (callbackGapNs > 25_000_000L) sourceLongGapCount.incrementAndGet()
                 }
                 frameAvailable.set(true)
-                if (!frameLoopStarted) {
-                    frameLoopStarted = true
-                    scheduleStartUptimeMs = SystemClock.uptimeMillis()
-                    scheduledFrameIndex = 0L
-                    // EGL calls remain on the GL thread; this callback only signals new input.
-                    glHandler.post { renderScheduledFrame() }
+                if (frameLoopStarted.compareAndSet(false, true)) {
+                    // The callback thread only signals input. All EGL work and VSync
+                    // scheduling remain serialized on the GL thread.
+                    if (!glHandler.post {
+                            if (!released.get() && !renderingStopped) {
+                                nextOutputDeadlineNs = 0L
+                                choreographer?.postFrameCallback(vsyncFrameCallback)
+                            }
+                        }
+                    ) {
+                        frameLoopStarted.set(false)
+                    }
                 }
             }
         }, frameCallbackHandler)
@@ -1607,91 +1618,90 @@ private class ProjectionCropRenderer(
     }
 
     /**
-     * Emits a constant 60 FPS EGL input timeline. When Android delivers no new
-     * screen buffer for a tick, the last texture is drawn again with the next
-     * 60 FPS presentation timestamp instead of extending the previous frame.
+     * Choreographer callbacks are delivered on display VSync. We schedule the next
+     * 60 FPS presentation deadline on that timeline and submit at the first VSync
+     * at or after the deadline. This avoids Handler timer drift and catch-up bursts
+     * when EGL swap or the encoder is briefly delayed.
      */
-    /**
-     * Emits no faster than 60 FPS. Timestamps use the same monotonic clock as
-     * System.nanoTime(), and late GPU frames are not followed by catch-up bursts.
-     * The output sample PTS therefore cannot imply a physically impossible >60 FPS.
-     */
-    private fun renderScheduledFrame() {
+    private fun onVsyncFrame(frameTimeNanos: Long) {
         if (released.get() || renderingStopped || renderFailed.get()) return
         try {
-            val texture = surfaceTexture ?: return
-            val hasNewSourceFrame = frameAvailable.getAndSet(false)
-            if (hasNewSourceFrame) {
-                texture.updateTexImage()
-                texture.getTransformMatrix(textureMatrix)
-                sourceFramesConsumed.incrementAndGet()
-                hasRenderedFrame = true
-            } else if (hasRenderedFrame) {
-                repeatedOutputFrames.incrementAndGet()
+            if (nextOutputDeadlineNs == 0L) {
+                nextOutputDeadlineNs = frameTimeNanos
             }
-            if (!hasRenderedFrame) return
+            if (frameTimeNanos >= nextOutputDeadlineNs) {
+                renderFrameAt(nextOutputDeadlineNs)
+                nextOutputDeadlineNs += FRAME_INTERVAL_NS
 
-            android.opengl.GLES20.glViewport(0, 0, outputWidth, outputHeight)
-            android.opengl.GLES20.glActiveTexture(android.opengl.GLES20.GL_TEXTURE0)
-            android.opengl.GLES20.glBindTexture(android.opengl.GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId)
-            android.opengl.GLES20.glUniformMatrix4fv(textureMatrixLocation, 1, false, textureMatrix, 0)
-            android.opengl.GLES20.glDrawArrays(android.opengl.GLES20.GL_TRIANGLE_STRIP, 0, 4)
-
-            // Use a monotonic real timestamp but clamp fast renders to 60 FPS.
-            val nowNs = System.nanoTime()
-            val minimumNextNs = if (lastPresentationNs == 0L) {
-                sessionBaseUs * 1_000L
-            } else {
-                lastPresentationNs + FRAME_INTERVAL_NS
+                // If rendering/swap missed one or more display intervals, skip
+                // expired deadlines. Never send several frames back-to-back.
+                while (nextOutputDeadlineNs <= frameTimeNanos) {
+                    nextOutputDeadlineNs += FRAME_INTERVAL_NS
+                }
             }
-            val presentationNs = maxOf(nowNs, minimumNextNs)
-            if (!android.opengl.EGLExt.eglPresentationTimeANDROID(eglDisplay, eglWindowSurface, presentationNs)) {
-                throw IllegalStateException("GPU kadr vaxtı encoder-ə ötürülmədi: " + eglError())
-            }
-            val swapStartedNs = System.nanoTime()
-            if (!android.opengl.EGL14.eglSwapBuffers(eglDisplay, eglWindowSurface)) {
-                throw IllegalStateException("GPU kadrı encoder-ə göndərilmədi: " + eglError())
-            }
-            val swapDurationNs = (System.nanoTime() - swapStartedNs).coerceAtLeast(0L)
-            outputFramesSubmitted.incrementAndGet()
-            firstOutputFrameNs.compareAndSet(0L, swapStartedNs)
-            lastOutputFrameNs.set(System.nanoTime())
-            eglSwapDurationTotalNs.addAndGet(swapDurationNs)
-            while (true) {
-                val previousMax = eglSwapDurationMaxNs.get()
-                if (swapDurationNs <= previousMax || eglSwapDurationMaxNs.compareAndSet(previousMax, swapDurationNs)) break
-            }
-            if (swapDurationNs > FRAME_INTERVAL_NS) slowEglSwapCount.incrementAndGet()
-            hasSubmittedFrame = true
-            lastPresentationNs = presentationNs
-
-            // Preserve the original 60 Hz phase after a slow swap. Skip elapsed
-            // deadlines, but never emit multiple catch-up frames back-to-back.
-            scheduledFrameIndex += 1L
-            val nowUptimeMs = SystemClock.uptimeMillis()
-            val elapsedSinceStartMs = (nowUptimeMs - scheduleStartUptimeMs).coerceAtLeast(0L)
-            val firstFutureIndex = (elapsedSinceStartMs * OUTPUT_FPS) / FRAME_INTERVAL_MS_NUMERATOR + 1L
-            scheduledFrameIndex = maxOf(scheduledFrameIndex, firstFutureIndex)
-            var idealNextUptimeMs = scheduleStartUptimeMs +
-                ((scheduledFrameIndex * FRAME_INTERVAL_MS_NUMERATOR + OUTPUT_FPS / 2L) / OUTPUT_FPS)
-            if (idealNextUptimeMs <= nowUptimeMs) {
-                scheduledFrameIndex += 1L
-                idealNextUptimeMs = scheduleStartUptimeMs +
-                    ((scheduledFrameIndex * FRAME_INTERVAL_MS_NUMERATOR + OUTPUT_FPS / 2L) / OUTPUT_FPS)
-            }
-            glHandler.postAtTime(renderFrameRunnable, idealNextUptimeMs)
         } catch (error: Exception) {
             if (renderFailed.compareAndSet(false, true)) {
-                Log.e("HTML2MP4", "Projection crop rendering failed", error)
-                onFailure(IllegalStateException("Ekran görüntüsü tam ölçüdə emal edilə bilmədi", error))
+                Log.e("HTML2MP4", "VSync-synchronized projection rendering failed", error)
+                onFailure(IllegalStateException("Ekran görüntüsü VSync ilə sinxron emal edilə bilmədi", error))
+            }
+        } finally {
+            if (!released.get() && !renderingStopped && !renderFailed.get()) {
+                choreographer?.postFrameCallback(vsyncFrameCallback)
             }
         }
+    }
+
+    private fun renderFrameAt(presentationNs: Long) {
+        val texture = surfaceTexture ?: return
+        val hasNewSourceFrame = frameAvailable.getAndSet(false)
+        if (hasNewSourceFrame) {
+            texture.updateTexImage()
+            texture.getTransformMatrix(textureMatrix)
+            sourceFramesConsumed.incrementAndGet()
+            hasRenderedFrame = true
+        } else if (hasRenderedFrame) {
+            repeatedOutputFrames.incrementAndGet()
+        }
+        if (!hasRenderedFrame) return
+
+        android.opengl.GLES20.glViewport(0, 0, outputWidth, outputHeight)
+        android.opengl.GLES20.glActiveTexture(android.opengl.GLES20.GL_TEXTURE0)
+        android.opengl.GLES20.glBindTexture(android.opengl.GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId)
+        android.opengl.GLES20.glUniformMatrix4fv(textureMatrixLocation, 1, false, textureMatrix, 0)
+        android.opengl.GLES20.glDrawArrays(android.opengl.GLES20.GL_TRIANGLE_STRIP, 0, 4)
+
+        if (!android.opengl.EGLExt.eglPresentationTimeANDROID(
+                eglDisplay, eglWindowSurface, presentationNs
+            )
+        ) {
+            throw IllegalStateException("GPU kadr vaxtı encoder-ə ötürülmədi: " + eglError())
+        }
+
+        val swapStartedNs = System.nanoTime()
+        if (!android.opengl.EGL14.eglSwapBuffers(eglDisplay, eglWindowSurface)) {
+            throw IllegalStateException("GPU kadrı encoder-ə göndərilmədi: " + eglError())
+        }
+        val swapDurationNs = (System.nanoTime() - swapStartedNs).coerceAtLeast(0L)
+        outputFramesSubmitted.incrementAndGet()
+        firstOutputFrameNs.compareAndSet(0L, swapStartedNs)
+        lastOutputFrameNs.set(System.nanoTime())
+        eglSwapDurationTotalNs.addAndGet(swapDurationNs)
+        while (true) {
+            val previousMax = eglSwapDurationMaxNs.get()
+            if (swapDurationNs <= previousMax || eglSwapDurationMaxNs.compareAndSet(previousMax, swapDurationNs)) break
+        }
+        if (swapDurationNs > FRAME_INTERVAL_NS) slowEglSwapCount.incrementAndGet()
+        hasSubmittedFrame = true
+        lastPresentationNs = presentationNs
     }
 
     fun hasSubmittedFrame(): Boolean = hasSubmittedFrame
 
     fun stopRendering() {
         renderingStopped = true
+        glHandler.post {
+            try { choreographer?.removeFrameCallback(vsyncFrameCallback) } catch (_: Exception) {}
+        }
     }
 
     private fun eglError(): String =
@@ -1702,6 +1712,8 @@ private class ProjectionCropRenderer(
         val cleaned = CountDownLatch(1)
         if (glHandler.post {
                 try {
+                    try { choreographer?.removeFrameCallback(vsyncFrameCallback) } catch (_: Exception) {}
+                    choreographer = null
                     surfaceTexture?.setOnFrameAvailableListener(null)
                     try { projectionSurface?.release() } catch (_: Exception) {}
                     projectionSurface = null
