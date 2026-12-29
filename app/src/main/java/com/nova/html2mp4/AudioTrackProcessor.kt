@@ -1,0 +1,410 @@
+package com.nova.html2mp4
+
+import android.content.Context
+import android.media.AudioFormat
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMuxer
+import android.net.Uri
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.concurrent.CancellationException
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.log10
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+data class EqFrame(
+    val bars: FloatArray,
+    val bassEnergy: Float
+)
+
+data class AudioEncodeResult(
+    val frameFeatures: List<EqFrame>,
+    val sampleFrames: Long,
+    val encoderName: String
+)
+
+/**
+ * Decodes one selected audio stream, converts it to 48 kHz stereo PCM16, applies
+ * clip slicing and the timeline gain envelope, and streams it into an AAC-LC
+ * encoder. PCM is never accumulated as a song-sized in-memory array.
+ */
+class AudioTrackProcessor(
+    private val context: Context,
+    private val timeline: ExactTimeline,
+    private val cancelled: () -> Boolean,
+    private val onProgress: (Long, Long) -> Unit = { _, _ -> }
+) {
+    fun encodeToAac(sourceUri: Uri, output: File): AudioEncodeResult {
+        val extractor = MediaExtractor()
+        var decoder: MediaCodec? = null
+        var encoder: MediaCodec? = null
+        var muxer: MediaMuxer? = null
+        var muxerStarted = false
+        var audioTrackIndex = -1
+        val features = ArrayList<EqFrame>(timeline.totalFrames)
+        var samplesQueued = 0L
+        var decoderEos = false
+        var encoderEos = false
+        var sourceRate = 48_000
+        var sourceChannels = 2
+        var pcmEncoding = AudioFormat.ENCODING_PCM_16BIT
+        var selectedTrack = -1
+        val analyser = FrameAnalyser()
+
+        try {
+            extractor.setDataSource(context, sourceUri, null)
+            for (i in 0 until extractor.trackCount) {
+                val format = extractor.getTrackFormat(i)
+                if (format.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true) {
+                    selectedTrack = i
+                    sourceRate = format.intOr(MediaFormat.KEY_SAMPLE_RATE, 48_000)
+                    sourceChannels = format.intOr(MediaFormat.KEY_CHANNEL_COUNT, 2).coerceIn(1, 8)
+                    break
+                }
+            }
+            require(selectedTrack >= 0) { "Seçilən faylda audio axını tapılmadı." }
+            extractor.selectTrack(selectedTrack)
+            val sourceFormat = extractor.getTrackFormat(selectedTrack)
+            val mime = sourceFormat.getString(MediaFormat.KEY_MIME)
+                ?: throw IllegalArgumentException("Audio MIME tipi müəyyən edilmədi.")
+            decoder = MediaCodec.createDecoderByType(mime)
+            decoder.configure(sourceFormat, null, null, 0)
+            decoder.start()
+
+            val encoderFormat = MediaFormat.createAudioFormat(
+                MediaFormat.MIMETYPE_AUDIO_AAC,
+                ExactTimeline.AUDIO_SAMPLE_RATE,
+                ExactTimeline.AUDIO_CHANNELS
+            ).apply {
+                setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfoCompat.AAC_OBJECT_LC)
+                setInteger(MediaFormat.KEY_BIT_RATE, 192_000)
+                setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 32 * 1024)
+            }
+            encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
+            encoder.configure(encoderFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            encoder.start()
+            muxer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+
+            val decoderInfo = MediaCodec.BufferInfo()
+            val encoderInfo = MediaCodec.BufferInfo()
+            val clipStartUs = (timeline.safeClipStartSec * 1_000_000.0).toLong()
+            runCatching { extractor.seekTo(clipStartUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC) }
+
+            fun drainEncoder(endOfStream: Boolean) {
+                val codec = encoder ?: return
+                var idlePasses = 0
+                while (true) {
+                    val index = codec.dequeueOutputBuffer(encoderInfo, if (endOfStream) 10_000 else 0)
+                    when {
+                        index == MediaCodec.INFO_TRY_AGAIN_LATER -> {
+                            if (!endOfStream || ++idlePasses > 5) return
+                        }
+                        index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                            check(!muxerStarted) { "AAC encoder format changed more than once." }
+                            audioTrackIndex = muxer!!.addTrack(codec.outputFormat)
+                            muxer.start()
+                            muxerStarted = true
+                        }
+                        index >= 0 -> {
+                            val encoded = codec.getOutputBuffer(index)
+                            if (encoded != null && encoderInfo.size > 0) {
+                                check(muxerStarted && audioTrackIndex >= 0) { "AAC muxer track is not ready." }
+                                encoded.position(encoderInfo.offset)
+                                encoded.limit(encoderInfo.offset + encoderInfo.size)
+                                val info = MediaCodec.BufferInfo().apply {
+                                    set(0, encoderInfo.size, encoderInfo.presentationTimeUs, encoderInfo.flags)
+                                }
+                                muxer!!.writeSampleData(audioTrackIndex, encoded, info)
+                            }
+                            val eos = encoderInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                            codec.releaseOutputBuffer(index, false)
+                            if (eos) {
+                                encoderEos = true
+                                return
+                            }
+                        }
+                        else -> return
+                    }
+                }
+            }
+
+            fun queuePcm(pcm: ShortArray, count: Int) {
+                var sampleOffset = 0
+                while (sampleOffset < count) {
+                    if (cancelled()) throw CancellationException("İxrac ləğv edildi.")
+                    val codec = encoder!!
+                    val inputIndex = codec.dequeueInputBuffer(10_000)
+                    if (inputIndex < 0) {
+                        drainEncoder(false)
+                        continue
+                    }
+                    val input = codec.getInputBuffer(inputIndex)
+                        ?: throw IllegalStateException("AAC encoder input buffer əlçatan deyil.")
+                    input.clear()
+                    val capacitySamples = input.remaining() / 2
+                    val copySamples = min(capacitySamples, count - sampleOffset)
+                    val byteCount = copySamples * 2
+                    input.order(ByteOrder.LITTLE_ENDIAN)
+                    for (i in 0 until copySamples) input.putShort(pcm[sampleOffset + i])
+                    val frames = copySamples / ExactTimeline.AUDIO_CHANNELS
+                    val pts = samplesQueued * 1_000_000L / ExactTimeline.AUDIO_SAMPLE_RATE
+                    codec.queueInputBuffer(inputIndex, 0, byteCount, pts, 0)
+                    samplesQueued += frames
+                    sampleOffset += copySamples
+                    drainEncoder(false)
+                }
+            }
+
+            fun processDecodedBuffer(buffer: ByteBuffer, info: MediaCodec.BufferInfo) {
+                if (info.size <= 0) return
+                val fmt = decoder!!.outputFormat
+                sourceRate = fmt.intOr(MediaFormat.KEY_SAMPLE_RATE, sourceRate).coerceAtLeast(1)
+                sourceChannels = fmt.intOr(MediaFormat.KEY_CHANNEL_COUNT, sourceChannels).coerceIn(1, 8)
+                pcmEncoding = fmt.intOr(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
+                val bytesPerSample = if (pcmEncoding == AudioFormat.ENCODING_PCM_FLOAT) 4 else 2
+                val bytesPerFrame = sourceChannels * bytesPerSample
+                val framesInBuffer = info.size / bytesPerFrame
+                if (framesInBuffer <= 0) return
+                val ptsUs = info.presentationTimeUs
+                val firstFrame = if (ptsUs < clipStartUs) {
+                    ceil((clipStartUs - ptsUs).toDouble() * sourceRate / 1_000_000.0).toInt().coerceIn(0, framesInBuffer)
+                } else 0
+                if (firstFrame >= framesInBuffer) return
+
+                val inFrames = framesInBuffer - firstFrame
+                val outFrames = (inFrames.toDouble() * ExactTimeline.AUDIO_SAMPLE_RATE / sourceRate).roundToInt().coerceAtLeast(1)
+                val pcm = ShortArray(outFrames * 2)
+                fun readSample(frame: Int, channel: Int): Float {
+                    val srcChannel = if (sourceChannels == 1) 0 else channel.coerceAtMost(sourceChannels - 1)
+                    val byteIndex = info.offset + (firstFrame + frame) * bytesPerFrame + srcChannel * bytesPerSample
+                    return if (pcmEncoding == AudioFormat.ENCODING_PCM_FLOAT) {
+                        buffer.order(ByteOrder.LITTLE_ENDIAN).getFloat(byteIndex).coerceIn(-1f, 1f)
+                    } else {
+                        buffer.order(ByteOrder.LITTLE_ENDIAN).getShort(byteIndex).toFloat() / 32768f
+                    }
+                }
+                var written = 0
+                for (outFrame in 0 until outFrames) {
+                    if (samplesQueued + written / 2 >= timeline.totalAudioSamples) break
+                    val position = outFrame.toDouble() * sourceRate / ExactTimeline.AUDIO_SAMPLE_RATE
+                    val i0 = floor(position).toInt().coerceIn(0, inFrames - 1)
+                    val i1 = min(i0 + 1, inFrames - 1)
+                    val frac = (position - i0).toFloat()
+                    for (channel in 0..1) {
+                        val raw = readSample(i0, channel) * (1f - frac) + readSample(i1, channel) * frac
+                        val seqSample = samplesQueued + written / 2
+                        val gain = timeline.audioGainAtSample(seqSample)
+                        val value = (raw * gain).coerceIn(-1f, 1f)
+                        pcm[written++] = (value * 32767f).roundToInt().toShort()
+                        analyser.accept(value)
+                    }
+                }
+                if (written > 0) {
+                    queuePcm(pcm, written)
+                    onProgress(samplesQueued, timeline.totalAudioSamples)
+                }
+            }
+
+            val inputBufferTimeoutUs = 10_000L
+            while (!decoderEos) {
+                if (cancelled()) throw CancellationException("İxrac ləğv edildi.")
+                var didWork = false
+                val inputIndex = decoder!!.dequeueInputBuffer(inputBufferTimeoutUs)
+                if (inputIndex >= 0) {
+                    val input = decoder.getInputBuffer(inputIndex)
+                        ?: throw IllegalStateException("Audio decoder input buffer əlçatan deyil.")
+                    input.clear()
+                    val size = extractor.readSampleData(input, 0)
+                    if (size < 0) {
+                        decoder.queueInputBuffer(inputIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                    } else {
+                        decoder.queueInputBuffer(inputIndex, 0, size, extractor.sampleTime, 0)
+                        extractor.advance()
+                    }
+                    didWork = true
+                }
+
+                while (true) {
+                    val outputIndex = decoder.dequeueOutputBuffer(decoderInfo, 0)
+                    when {
+                        outputIndex == MediaCodec.INFO_TRY_AGAIN_LATER -> break
+                        outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                            val outFormat = decoder.outputFormat
+                            sourceRate = outFormat.intOr(MediaFormat.KEY_SAMPLE_RATE, sourceRate)
+                            sourceChannels = outFormat.intOr(MediaFormat.KEY_CHANNEL_COUNT, sourceChannels)
+                            pcmEncoding = outFormat.intOr(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
+                            didWork = true
+                        }
+                        outputIndex >= 0 -> {
+                            val out = decoder.getOutputBuffer(outputIndex)
+                            if (out != null && decoderInfo.size > 0) processDecodedBuffer(out, decoderInfo)
+                            val eos = decoderInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                            decoder.releaseOutputBuffer(outputIndex, false)
+                            if (eos) decoderEos = true
+                            didWork = true
+                        }
+                        else -> break
+                    }
+                }
+                drainEncoder(false)
+                if (!didWork) Thread.sleep(2)
+                if (samplesQueued >= timeline.totalAudioSamples) decoderEos = true
+            }
+
+            // The selected clip can outlast the source track. Keep the visual sequence
+            // duration stable and encode the remainder as digital silence.
+            while (samplesQueued < timeline.totalAudioSamples) {
+                if (cancelled()) throw CancellationException("İxrac ləğv edildi.")
+                val countFrames = min(4096L, timeline.totalAudioSamples - samplesQueued).toInt()
+                val zeros = ShortArray(countFrames * 2)
+                repeat(countFrames * 2) { analyser.accept(0f) }
+                queuePcm(zeros, zeros.size)
+                onProgress(samplesQueued, timeline.totalAudioSamples)
+            }
+
+            while (features.size < timeline.totalFrames) features += analyser.finishFrame()
+            val eosIndex = encoder!!.dequeueInputBuffer(10_000)
+            if (eosIndex < 0) throw IllegalStateException("AAC encoder EOS buffer alınmadı.")
+            val eosPts = samplesQueued * 1_000_000L / ExactTimeline.AUDIO_SAMPLE_RATE
+            encoder.queueInputBuffer(eosIndex, 0, 0, eosPts, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+            while (!encoderEos) drainEncoder(true)
+            check(muxerStarted) { "AAC encoder audio track yaratmadı." }
+            muxer.stop()
+            muxerStarted = false
+            return AudioEncodeResult(features.take(timeline.totalFrames), samplesQueued, encoder.name)
+        } finally {
+            runCatching { decoder?.stop() }
+            runCatching { decoder?.release() }
+            runCatching { encoder?.stop() }
+            runCatching { encoder?.release() }
+            runCatching { if (muxerStarted) muxer?.stop() }
+            runCatching { muxer?.release() }
+            runCatching { extractor.release() }
+        }
+    }
+
+    private class FrameAnalyser {
+        private val ring = FloatArray(256)
+        private val window = FloatArray(256) { i -> (0.5 - 0.5 * cos(2.0 * PI * i / 255.0)).toFloat() }
+        private val real = FloatArray(256)
+        private val imag = FloatArray(256)
+        private val levels = floatArrayOf(0.24f, 0.44f, 0.64f, 0.44f, 0.24f)
+        private val average = floatArrayOf(0.25f, 0.28f, 0.35f, 0.30f, 0.18f)
+        private val peaks = floatArrayOf(0.55f, 0.60f, 0.72f, 0.62f, 0.45f)
+        private var bass = 0f
+        private var sampleCount = 0L
+        private var ringPosition = 0
+        private val ranges = arrayOf(
+            intArrayOf(18, 30), intArrayOf(6, 14), intArrayOf(1, 4),
+            intArrayOf(4, 9), intArrayOf(32, 56)
+        )
+        private val gains = floatArrayOf(1.55f, 1.15f, 0.96f, 1.08f, 2.05f)
+
+        fun accept(sample: Float) {
+            ring[ringPosition] = sample
+            ringPosition = (ringPosition + 1) and 255
+            sampleCount++
+        }
+
+        fun finishFrame(): EqFrame {
+            for (i in 0 until 256) {
+                real[i] = ring[(ringPosition + i) and 255] * window[i]
+                imag[i] = 0f
+            }
+            fft(real, imag)
+            val frequency = IntArray(129)
+            for (i in frequency.indices) {
+                val magnitude = kotlin.math.sqrt(real[i] * real[i] + imag[i] * imag[i]) / 128f
+                val db = 20.0 * log10(max(magnitude, 1e-8f).toDouble())
+                frequency[i] = (((db + 100.0) / 70.0) * 255.0).toInt().coerceIn(0, 255)
+            }
+            val raw = FloatArray(5)
+            var sumRaw = 0f
+            for (i in 0 until 5) {
+                var sum = 0f
+                for (bin in ranges[i][0]..ranges[i][1]) sum += frequency[bin] / 255f
+                val mean = sum / (ranges[i][1] - ranges[i][0] + 1)
+                raw[i] = (mean * gains[i]).coerceIn(0f, 1f)
+                sumRaw += mean
+            }
+            val dt = 1f / 60f
+            for (i in 0 until 5) {
+                val target: Float
+                if (sumRaw > 0.008f) {
+                    average[i] += (raw[i] - average[i]) * (dt * 0.9f).coerceIn(0f, 1f)
+                    peaks[i] = max(raw[i], peaks[i] + (max(raw[i], 0.28f) - peaks[i]) * (dt * 0.35f).coerceIn(0f, 1f))
+                    val relative = ((raw[i] - average[i] * 0.62f) / max(peaks[i] - average[i] * 0.50f, 0.14f)).coerceIn(0f, 1f)
+                    val absolute = raw[i].pow(2.1f)
+                    target = (0.14f + (relative * 0.68f + absolute * 0.32f).pow(1.18f) * 0.86f).coerceIn(0.14f, 1f)
+                } else {
+                    target = (0.46 + 0.30 * sin(sampleCount / 48_000.0 * 5.2 + i * 1.45) +
+                        0.18 * sin(sampleCount / 48_000.0 * 8.4 + i * 2.6)).toFloat().coerceIn(0.16f, 0.96f)
+                }
+                val rate = if (target > levels[i]) (dt * 28f).coerceIn(0f, 1f) else (dt * 10f).coerceIn(0f, 1f)
+                levels[i] += (target - levels[i]) * rate
+            }
+            val bassTarget = if (sumRaw > 0.008f) {
+                ((raw[2] - average[2] * 0.55f) / max(peaks[2] - average[2] * 0.45f, 0.15f)).coerceIn(0f, 1f)
+            } else (0.4 + 0.4 * sin(sampleCount / 48_000.0 * 4.5)).toFloat()
+            bass += (bassTarget - bass) * (dt * 11f).coerceIn(0f, 1f)
+            return EqFrame(levels.copyOf(), bass)
+        }
+
+        private fun fft(re: FloatArray, im: FloatArray) {
+            val n = re.size
+            var j = 0
+            for (i in 1 until n) {
+                var bit = n shr 1
+                while (j and bit != 0) { j = j xor bit; bit = bit shr 1 }
+                j = j xor bit
+                if (i < j) {
+                    val tr = re[i]; re[i] = re[j]; re[j] = tr
+                    val ti = im[i]; im[i] = im[j]; im[j] = ti
+                }
+            }
+            var len = 2
+            while (len <= n) {
+                val angle = -2.0 * PI / len
+                val wLenR = cos(angle).toFloat()
+                val wLenI = sin(angle).toFloat()
+                var base = 0
+                while (base < n) {
+                    var wr = 1f; var wi = 0f
+                    for (k in 0 until len / 2) {
+                        val uR = re[base + k]
+                        val uI = im[base + k]
+                        val vR = re[base + k + len / 2] * wr - im[base + k + len / 2] * wi
+                        val vI = re[base + k + len / 2] * wi + im[base + k + len / 2] * wr
+                        re[base + k] = uR + vR
+                        im[base + k] = uI + vI
+                        re[base + k + len / 2] = uR - vR
+                        im[base + k + len / 2] = uI - vI
+                        val nextWr = wr * wLenR - wi * wLenI
+                        wi = wr * wLenI + wi * wLenR
+                        wr = nextWr
+                    }
+                    base += len
+                }
+                len = len shl 1
+            }
+        }
+    }
+
+    private object MediaCodecInfoCompat {
+        const val AAC_OBJECT_LC = 2
+    }
+
+    private fun MediaFormat.intOr(key: String, fallback: Int): Int =
+        if (containsKey(key)) runCatching { getInteger(key) }.getOrDefault(fallback) else fallback
+}
