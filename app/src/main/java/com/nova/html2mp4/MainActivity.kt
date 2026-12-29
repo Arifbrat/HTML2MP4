@@ -1,6 +1,6 @@
 package com.nova.html2mp4
 
-import android.app.Activity
+import android.Manifest
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -14,6 +14,7 @@ import android.media.MediaPlayer
 import android.net.Uri
 import android.opengl.GLES30
 import android.opengl.GLSurfaceView
+import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
@@ -21,6 +22,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.content.pm.PackageManager
 import android.text.Editable
 import android.text.TextWatcher
 import android.util.Log
@@ -117,6 +119,9 @@ class MainActivity : androidx.activity.ComponentActivity() {
     private var startupFailed = false
     private val handler = Handler(Looper.getMainLooper())
     private var visualPickerLauncher: ActivityResultLauncher<PickVisualMediaRequest>? = null
+    private var audioPickerLauncher: ActivityResultLauncher<Array<String>>? = null
+    private var lrcPickerLauncher: ActivityResultLauncher<Array<String>>? = null
+    private var notificationPermissionLauncher: ActivityResultLauncher<String>? = null
     private val mediaImportLock = Any()
     private val mediaImportsInProgress = mutableSetOf<String>()
     private val recentMediaImports = mutableMapOf<String, Long>()
@@ -180,7 +185,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
                         .putString("export_state", ExportService.STATE_DONE)
                         .apply()
                     toast("MP4 hazırdır.")
-                    if (activeTab == TAB_FILES) renderFiles() else renderHome()
+                    if (activeTab == TAB_FILES) renderFiles()
                     window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 }
                 ExportService.STATE_FAILED -> {
@@ -225,12 +230,27 @@ class MainActivity : androidx.activity.ComponentActivity() {
             window.statusBarColor = Color.rgb(5, 8, 15)
             window.navigationBarColor = Color.rgb(5, 8, 15)
             visualPickerLauncher = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-                uri?.let { importPickedUri(it, pendingVisualRequest, 0) }
+                uri?.let { importPickedUri(it, pendingVisualRequest) }
             }
+            audioPickerLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                uri?.let { importPickedUri(it, PICK_AUDIO) }
+            }
+            lrcPickerLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                uri?.let { importPickedUri(it, PICK_LRC) }
+            }
+            notificationPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
             restoreState()
             buildShell()
             renderHome()
-            if (ExportService.isExporting) showProgress(true)
+            if (ExportService.isExporting) {
+                showProgress(true)
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+            if (Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                notificationPermissionLauncher?.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
         } catch (error: Throwable) {
             startupFailed = true
             Log.e("HTML2MP4", "Activity startup failed", error)
@@ -271,6 +291,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
 
     override fun onPause() {
         isResumedState = false
+        pausePreview()
         pausePreviewSurface()
         if (receiverRegistered) {
             runCatching { unregisterReceiver(statusReceiver) }
@@ -421,8 +442,9 @@ class MainActivity : androidx.activity.ComponentActivity() {
         content.addView(pillButton("LRC faylını sil  ×") {
             lrcUri = null
             lyrics = emptyList()
+            lrcStatus?.text = "LRC söz faylı (ixtiyari) — seçilməyib"
+            previewRenderer?.updateConfig(buildConfig(false), lyrics)
             saveState()
-            renderHome()
         }, margin(0, 4, 0, 10))
 
         content.addView(sectionTitle("02  ·  Rəng və video formatı"))
@@ -496,7 +518,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
         content.addView(stepRow, margin(0, 8, 0, 8))
         content.addView(pillButton("Seçilən yerdən dinlə") { playSelectedPosition() }, margin(0, 0, 0, 12))
 
-        val durationField = editField("Video müddəti · saniyə (0 = sona qədər)", selectedDuration.toInt().toString())
+        val durationField = editField("Video müddəti · saniyə (0 = sona qədər)", selectedDuration.toString())
         durationEdit = durationField
         content.addView(durationField)
         observeField(startField) { updatePreviewConfig(); updateLiveSummary() }
@@ -539,6 +561,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
         val exportBtn = pillButton("MP4 İxrac et") { beginExport() }
         exportBtn.textSize = 16f
         startButton = exportBtn
+        exportBtn.isEnabled = !ExportService.isExporting
         content.addView(exportBtn, LinearLayout.LayoutParams(-1, dp(54)).apply { topMargin = dp(14) })
         if (latestReport.isNotBlank()) {
             val reportCard = LinearLayout(this).apply {
@@ -944,6 +967,14 @@ class MainActivity : androidx.activity.ComponentActivity() {
     }
 
     private fun launchPicker(request: Int) {
+        if (request == PICK_AUDIO) {
+            audioPickerLauncher?.launch(arrayOf("audio/*"))
+            return
+        }
+        if (request == PICK_LRC) {
+            lrcPickerLauncher?.launch(arrayOf("*/*"))
+            return
+        }
         if (request == PICK_COVER || request == PICK_BACKGROUND) {
             pendingVisualRequest = request
             val mediaType = if (request == PICK_COVER) {
@@ -955,28 +986,9 @@ class MainActivity : androidx.activity.ComponentActivity() {
             return
         }
 
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "*/*"
-            if (request == PICK_AUDIO) type = "audio/*"
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
-        }
-        startActivityForResult(intent, request)
     }
 
-    @Deprecated("Document picker callback retained for audio and LRC files.")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-
-        // Photo Picker results are dispatched by ActivityResultRegistry inside super.
-        // Only the legacy audio and LRC document requests are handled here.
-        if (requestCode != PICK_AUDIO && requestCode != PICK_LRC) return
-        if (resultCode != RESULT_OK) return
-        val sourceUri = data?.data ?: return
-        importPickedUri(sourceUri, requestCode, data.flags)
-    }
-
-    private fun importPickedUri(sourceUri: Uri, requestCode: Int, resultFlags: Int) {
+    private fun importPickedUri(sourceUri: Uri, requestCode: Int) {
         val importKey = "$requestCode:$sourceUri"
         val now = SystemClock.elapsedRealtime()
         synchronized(mediaImportLock) {
@@ -992,17 +1004,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
         val sourceName = runCatching { displayName(sourceUri) }
             .getOrDefault(sourceUri.lastPathSegment ?: "media")
         val sourceMime = runCatching { contentResolver.getType(sourceUri) }.getOrNull().orEmpty()
-        val readGrant = resultFlags and Intent.FLAG_GRANT_READ_URI_PERMISSION
-        val persistableGrant = resultFlags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
-        if (readGrant != 0 && persistableGrant != 0) {
-            runCatching {
-                contentResolver.takePersistableUriPermission(sourceUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }.onFailure {
-                Log.w("HTML2MP4", "Persistable URI permission unavailable; importing a private copy", it)
-            }
-        }
-
-        toast("Fayl tətbiqin yaddaşına köçürülür…")
+remove persistable grant        toast("Fayl tətbiqin yaddaşına köçürülür…")
         Thread({
             try {
                 val imported = runCatching {
@@ -1053,26 +1055,51 @@ class MainActivity : androidx.activity.ComponentActivity() {
         val unique = UUID.randomUUID().toString()
         val target = File(directory, "$kind-$unique$suffix")
         val temporary = File(directory, target.name + ".part")
+        val maxBytes = when (requestCode) {
+            PICK_LRC -> 2L * 1024L * 1024L
+            PICK_COVER, PICK_BACKGROUND -> 25L * 1024L * 1024L
+            PICK_AUDIO -> 512L * 1024L * 1024L
+            else -> 1024L * 1024L * 1024L
+        }
 
         try {
+            val reportedSize = contentResolver.query(
+                sourceUri, arrayOf(OpenableColumns.SIZE), null, null, null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getLong(cursor.getColumnIndexOrThrow(OpenableColumns.SIZE))
+                else -1L
+            } ?: -1L
+            if (reportedSize > maxBytes) throw IOException("Fayl ölçüsü icazə verilən həddi keçir.")
             val input = contentResolver.openInputStream(sourceUri)
                 ?: throw IOException("Seçilmiş fayl oxunmadı. Faylı yenidən seçin.")
+            var copied = 0L
             input.use { stream ->
                 temporary.outputStream().buffered().use { output ->
-                    stream.copyTo(output, 64 * 1024)
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val count = stream.read(buffer)
+                        if (count < 0) break
+                        copied += count
+                        if (copied > maxBytes) throw IOException("Fayl ölçüsü icazə verilən həddi keçir.")
+                        output.write(buffer, 0, count)
+                    }
                 }
             }
-            if (temporary.length() <= 0L) throw IOException("Seçilmiş fayl boşdur.")
+            if (copied <= 0L) throw IOException("Seçilmiş fayl boşdur.")
             if (!temporary.renameTo(target)) {
                 throw IOException("Faylı tətbiqin yaddaşına yazmaq mümkün olmadı.")
             }
             return Uri.fromFile(target)
+        } catch (error: Throwable) {
+            if (target.exists()) target.delete()
+            throw error
         } finally {
             if (temporary.exists()) temporary.delete()
         }
     }
 
     private fun applyPickedUri(requestCode: Int, uri: Uri, originalName: String, originalMime: String) {
+        preferences.edit().putString("filename:" + uri, originalName).apply()
         when (requestCode) {
             PICK_AUDIO -> {
                 audioUri = uri
@@ -1296,7 +1323,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
     private fun playSelectedPosition() {
         previewTimeSec = 0.0
         resetPreviewPlayer()
-        handler.postDelayed({ togglePreview() }, 450L)
+        togglePreview()
     }
 
     private fun changeStart(delta: Double) {
@@ -1316,7 +1343,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
             themeMode = themeMode,
             formatMode = formatMode,
             resolution = resolution,
-            clipStartSec = if (startEdit != null) readClipStart() else 0.0,
+            clipStartSec = if (startEdit != null) readClipStart() else readClipStart(),
             clipDurationSec = durationEdit?.text?.toString()?.replace(',', '.')?.toDoubleOrNull() ?: selectedDuration,
             fxIntroEnabled = introSwitch?.isChecked ?: true,
             fxOutroEnabled = outroSwitch?.isChecked ?: true,
@@ -1646,8 +1673,9 @@ class MainActivity : androidx.activity.ComponentActivity() {
     }
 
     private fun displayName(uri: Uri): String {
-        var name = uri.lastPathSegment ?: uri.toString()
-        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+        var name = preferences.getString("filename:" + uri, null)
+            ?: uri.lastPathSegment ?: uri.toString()
+        if (uri.scheme != "file") contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
             if (it.moveToFirst()) name = it.getString(0) ?: name
         }
         return name
@@ -1660,15 +1688,24 @@ class MainActivity : androidx.activity.ComponentActivity() {
 
     private fun parseTime(value: String): Double {
         val parts = value.trim().split(":")
-        return if (parts.size == 2) {
-            val minutes = parts[0].toDoubleOrNull() ?: 0.0
-            val seconds = parts[1].replace(',', '.').toDoubleOrNull() ?: 0.0
-            (minutes * 60.0 + seconds).coerceAtLeast(0.0)
-        } else value.trim().replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+        return when (parts.size) {
+            3 -> {
+                val hours = parts[0].toDoubleOrNull() ?: 0.0
+                val minutes = parts[1].toDoubleOrNull() ?: 0.0
+                val seconds = parts[2].replace(',', '.').toDoubleOrNull() ?: 0.0
+                (hours * 3600.0 + minutes * 60.0 + seconds).coerceAtLeast(0.0)
+            }
+            2 -> {
+                val minutes = parts[0].toDoubleOrNull() ?: 0.0
+                val seconds = parts[1].replace(',', '.').toDoubleOrNull() ?: 0.0
+                (minutes * 60.0 + seconds).coerceAtLeast(0.0)
+            }
+            else -> value.trim().replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+        }
     }
 
     private fun formatTime(seconds: Double): String {
-        val total = (seconds * 100.0).toInt().coerceAtLeast(0)
+        val total = (seconds * 100.0).roundToInt().coerceAtLeast(0)
         return (total / 6000).toString() + ":" + String.format(Locale.US, "%02d.%02d", (total / 100) % 60, total % 100)
     }
 
