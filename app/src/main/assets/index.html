@@ -1206,7 +1206,7 @@
 
         const reducedMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
         const TARGET_RENDER_INTERVAL_MS = 1000 / 60;
-        const RENDER_TOLERANCE_MS = 2.5;
+        const RENDER_TOLERANCE_MS = 4.0;
         const MAX_BG_VIDEO_TEXTURE_EDGE = 256;
         const MAX_BG_VIDEO_UPLOAD_INTERVAL_MS = 1000 / 30;
         const MAX_DPR = 1.5;
@@ -1248,11 +1248,17 @@
         let bgVideoCtx = bgVideoCanvas.getContext('2d');
         let lastBgVidUpload = 0;
         let lastBgVideoTime = -1;
-        let rafPerfWindowStart = 0;
-        let rafPerfFrames = 0;
-        let rafPerfLongGaps = 0;
-        let rafPerfMaxGapMs = 0;
-        let rafPerfLastNow = 0;
+        let rafIntervalEmaMs = 16.667;
+        let lastRafNowMs = 0;
+        let skipToggle120 = false;
+        let nextDrawAt90Ms = 0;
+        let totalDrawnFrames = 0;
+        let totalSkippedFrames = 0;
+        let totalDrawGaps25 = 0;
+        let totalMaxDrawGapMs = 0;
+        let lastDrawNowMs = 0;
+        let perfStartMs = 0;
+        let lastPerfReportMs = 0;
         let adaptiveAccent = null;
         let lastArtTap = 0;
         let lastScreenTap = 0;
@@ -2504,35 +2510,49 @@
         function renderFrame(now) {
           if (!loopRunning || document.visibilityState === 'hidden') { rafId = 0; return; }
           rafId = requestAnimationFrame(renderFrame);
-          if (rafPerfLastNow > 0) {
-            const rafGap = now - rafPerfLastNow;
-            if (rafGap > 25) rafPerfLongGaps++;
-            if (rafGap > rafPerfMaxGapMs) rafPerfMaxGapMs = rafGap;
+          const rawGap = lastRafNowMs > 0 ? now - lastRafNowMs : 16.667;
+          lastRafNowMs = now;
+          if (rawGap > 4 && rawGap < 40) {
+            rafIntervalEmaMs = rafIntervalEmaMs * 0.9 + rawGap * 0.1;
           }
-          rafPerfLastNow = now;
-          rafPerfFrames++;
-          if (!rafPerfWindowStart) rafPerfWindowStart = now;
-          if (now - rafPerfWindowStart >= 5000) {
+          if (rafIntervalEmaMs < 10.0 && rawGap < 12.0) {
+            skipToggle120 = !skipToggle120;
+            if (skipToggle120) { totalSkippedFrames++; return; }
+          } else if (rafIntervalEmaMs < 10.0) {
+            skipToggle120 = false;
+          } else if (rafIntervalEmaMs < 13.5) {
+            if (nextDrawAt90Ms === 0) nextDrawAt90Ms = now;
+            if (now + RENDER_TOLERANCE_MS < nextDrawAt90Ms) {
+              totalSkippedFrames++;
+              return;
+            }
+            nextDrawAt90Ms += TARGET_RENDER_INTERVAL_MS;
+            while (nextDrawAt90Ms <= now) nextDrawAt90Ms += TARGET_RENDER_INTERVAL_MS;
+          }
+          if (!perfStartMs) perfStartMs = now;
+          if (lastDrawNowMs > 0) {
+            const drawGap = now - lastDrawNowMs;
+            if (drawGap > 25) totalDrawGaps25++;
+            if (drawGap > totalMaxDrawGapMs) totalMaxDrawGapMs = drawGap;
+          }
+          lastDrawNowMs = now;
+          totalDrawnFrames++;
+          if (!lastPerfReportMs || now - lastPerfReportMs >= 5000) {
+            const elapsedMs = Math.max(1, now - perfStartMs);
             const stats = {
-              rafFps: Math.round(rafPerfFrames * 1000 / (now - rafPerfWindowStart) * 100) / 100,
-              longGapsOver25ms: rafPerfLongGaps,
-              maxGapMs: Math.round(rafPerfMaxGapMs * 100) / 100
+              rafFps: Math.round(totalDrawnFrames * 1000 / elapsedMs * 100) / 100,
+              drawnFrames: totalDrawnFrames,
+              skippedFrames: totalSkippedFrames,
+              longGapsOver25ms: totalDrawGaps25,
+              maxGapMs: Math.round(totalMaxDrawGapMs * 100) / 100,
+              callbackIntervalMs: Math.round(rafIntervalEmaMs * 100) / 100
             };
             window.__HTML2MP4_PERF__ = stats;
             try { console.info('[HTML2MP4_PERF]', JSON.stringify(stats)); } catch (_) {}
             if (window.HTML2MP4Native && typeof window.HTML2MP4Native.postMessage === 'function') {
               try { window.HTML2MP4Native.postMessage(JSON.stringify({ action: 'perf', value: stats })); } catch (_) {}
             }
-            rafPerfWindowStart = now;
-            rafPerfFrames = 0;
-            rafPerfLongGaps = 0;
-            rafPerfMaxGapMs = 0;
-          }
-          if (nextRenderAtMs === 0) nextRenderAtMs = now;
-          if (now + RENDER_TOLERANCE_MS < nextRenderAtMs) return;
-          nextRenderAtMs += TARGET_RENDER_INTERVAL_MS;
-          while (nextRenderAtMs <= now) {
-            nextRenderAtMs += TARGET_RENDER_INTERVAL_MS;
+            lastPerfReportMs = now;
           }
           const dt = clamp((now - lastFrameClock) * 0.001, 0.001, 0.05);
           lastFrameClock = now;
