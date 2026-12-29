@@ -49,6 +49,18 @@ class NativeEngineTest {
     }
 
     @Test
+    fun lrcParserSupportsCommaFractionAndInlineTimestamps() {
+        val parsed = MediaParsers.parseLrc(
+            "[00:01,25]Birinci <00:01,75>ikinci\\n[00:02,5]Üçüncü".toByteArray(StandardCharsets.UTF_8)
+        )
+        assertEquals(2, parsed.size)
+        assertEquals(1.25, parsed[0].timeSec, 0.000001)
+        assertEquals("Birinci ikinci", parsed[0].text)
+        assertEquals(2.5, parsed[1].timeSec, 0.000001)
+        assertEquals("Üçüncü", parsed[1].text)
+    }
+
+    @Test
     fun lrcParserSupportsUtf16AndWindows1254() {
         val utf16Text = "[00:01.00]Salam".toByteArray(StandardCharsets.UTF_16LE)
         val utf16 = byteArrayOf(0xFF.toByte(), 0xFE.toByte()) + utf16Text
