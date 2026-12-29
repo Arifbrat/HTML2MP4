@@ -209,6 +209,7 @@ class BgVideoFrameReader(
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, externalTexture)
         GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(program, "uTransform"), 1, false, transform, 0)
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(program, "uRotation"), rotation.toFloat())
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
         GLES30.glFinish()
         GLES30.glPixelStorei(GLES30.GL_PACK_ALIGNMENT, 1)
@@ -238,7 +239,20 @@ class BgVideoFrameReader(
         var steps = 0
         while (decodedUntilUs < targetUs && !outputEos && steps++ < 600) {
             var worked = false
-            if (!inputEos) {
+            if (pendingOutputIndex >= 0) {
+                if (pendingOutputPtsUs <= targetUs) {
+                    codec.releaseOutputBuffer(pendingOutputIndex, true)
+                    awaitFrame()
+                    surfaceTexture?.updateTexImage()
+                    decodedUntilUs = max(decodedUntilUs, pendingOutputPtsUs)
+                    pendingOutputIndex = -1
+                    pendingOutputPtsUs = -1L
+                    worked = true
+                } else {
+                    break
+                }
+            }
+            if (!inputEos && pendingOutputIndex < 0) {
                 val inputIndex = codec.dequeueInputBuffer(0)
                 if (inputIndex >= 0) {
                     val input = codec.getInputBuffer(inputIndex)
@@ -254,6 +268,11 @@ class BgVideoFrameReader(
                     }
                     worked = true
                 }
+            }
+            if (pendingOutputIndex >= 0) {
+                if (worked) idle = 0 else idle++
+                if (idle > 30) break
+                continue
             }
             val out = codec.dequeueOutputBuffer(info, 0)
             when {
@@ -411,10 +430,14 @@ class BgVideoFrameReader(
             precision highp float;
             uniform samplerExternalOES uVideo;
             uniform mat4 uTransform;
+            uniform float uRotation;
             in vec2 vUv;
             out vec4 outColor;
             void main() {
                 vec2 uv = (uTransform * vec4(vUv, 0.0, 1.0)).xy;
+                if (uRotation > 45.0 && uRotation < 135.0) uv = vec2(uv.y, 1.0 - uv.x);
+                else if (uRotation >= 135.0 && uRotation < 225.0) uv = vec2(1.0 - uv.x, 1.0 - uv.y);
+                else if (uRotation >= 225.0 && uRotation < 315.0) uv = vec2(1.0 - uv.y, uv.x);
                 outColor = texture(uVideo, uv);
             }"""
     }
