@@ -51,7 +51,7 @@ class NativeEngineTest {
     @Test
     fun lrcParserSupportsCommaFractionAndInlineTimestamps() {
         val parsed = MediaParsers.parseLrc(
-            "[00:01,25]Birinci <00:01,75>ikinci\\n[00:02,5]Üçüncü".toByteArray(StandardCharsets.UTF_8)
+            "[00:01,25]Birinci <00:01,75>ikinci\n[00:02,5]Üçüncü".toByteArray(StandardCharsets.UTF_8)
         )
         assertEquals(2, parsed.size)
         assertEquals(1.25, parsed[0].timeSec, 0.000001)
