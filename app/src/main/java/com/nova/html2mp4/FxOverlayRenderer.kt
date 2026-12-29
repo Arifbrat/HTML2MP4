@@ -273,7 +273,7 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
         val textLeft = r.left + cap.lens + 24f
         val available = cap.buttonRect.left - textLeft - 8f
         fill.textSize = fitFont(handle, available, 18f, 10.5f)
-        fill.color = withAlpha(Color.rgb(248, 251, 255), alpha)
+        fill.color = withAlpha(Color.rgb(248, 251, 255), alpha.toDouble())
         fill.textAlign = Paint.Align.LEFT
         var x = textLeft
         for (index in 0 until min(typed, handle.length)) {
