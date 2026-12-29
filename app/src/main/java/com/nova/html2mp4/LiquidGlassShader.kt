@@ -101,7 +101,10 @@ class LiquidGlassShader {
         cardBlur: Float = 0f,
         playingSmooth: Float = if (playing) 1f else 0f,
         lyricRowCount: Int = 1,
-        instantLrc: Boolean = false
+        instantLrc: Boolean = false,
+        backgroundTextureId: Int = 0,
+        backgroundTextureWidth: Int = 0,
+        backgroundTextureHeight: Int = 0
     ) {
         check(initialized) { "LiquidGlassShader.initialize(context) çağırılmayıb." }
         GLES30.glViewport(0, 0, width, height)
@@ -120,17 +123,22 @@ class LiquidGlassShader {
             cachedAdaptivePalette = null
         }
 
-        val useCustomBg = background !== cover
+        val useCustomBg = backgroundTextureId != 0 || background !== cover
         if (useCustomBg) {
-            val bgMaxEdge = if (config.bgIsVideo) 384 else 768
-            val bgGen = background.generationId
-            if (lastBackground !== background || lastBgGen != bgGen || lastBgMaxEdge != bgMaxEdge) {
-                val dims = uploadTexture(textures[1], background, bgMaxEdge, true)
-                bgTexW = dims.first
-                bgTexH = dims.second
-                lastBackground = background
-                lastBgGen = bgGen
-                lastBgMaxEdge = bgMaxEdge
+            if (backgroundTextureId != 0) {
+                bgTexW = backgroundTextureWidth.coerceAtLeast(1).toFloat()
+                bgTexH = backgroundTextureHeight.coerceAtLeast(1).toFloat()
+            } else {
+                val bgMaxEdge = if (config.bgIsVideo) 384 else 768
+                val bgGen = background.generationId
+                if (lastBackground !== background || lastBgGen != bgGen || lastBgMaxEdge != bgMaxEdge) {
+                    val dims = uploadTexture(textures[1], background, bgMaxEdge, true)
+                    bgTexW = dims.first
+                    bgTexH = dims.second
+                    lastBackground = background
+                    lastBgGen = bgGen
+                    lastBgMaxEdge = bgMaxEdge
+                }
             }
         }
 
@@ -156,7 +164,10 @@ class LiquidGlassShader {
 
         if (useCustomBg) {
             GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
-            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textures[1])
+            GLES30.glBindTexture(
+                GLES30.GL_TEXTURE_2D,
+                if (backgroundTextureId != 0) backgroundTextureId else textures[1]
+            )
             GLES30.glUniform1i(loc("uBgTex"), 1)
             uniform2("uBgSize", bgTexW, bgTexH)
         } else {
