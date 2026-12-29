@@ -1890,11 +1890,11 @@
           vec2 sc = (bA > tA) ? vec2(1.0, tA / bA) : vec2(bA / tA, 1.0);
           return (uv - 0.5) * sc / max(zoom, 0.01) + 0.5;
         }
-        vec3 boostSat(vec3 col, float sat) {
+        mediump vec3 boostSat(vec3 col, float sat) {
           float l = dot(col, vec3(0.299, 0.587, 0.114));
           return max(mix(vec3(l), col, sat), 0.0);
         }
-        vec3 blurBg(vec2 uv, float radiusUv, float lod) {
+        mediump vec3 blurBg(vec2 uv, float radiusUv, float lod) {
           // The high mip level is already blurred; four directional taps retain
           // softness while avoiding the old 13-read sample kernel.
           vec3 acc = textureLod(uBgTex, mirrorUV(uv), lod).rgb * 0.28;
@@ -1953,7 +1953,7 @@
           }
           return moteGlow;
         }
-        vec3 ambientField(vec2 px, float lodShift, float bright, float moteGlow) {
+        mediump vec3 ambientField(vec2 px, float lodShift, float bright, float moteGlow) {
           vec2 uv = px / max(uRes, vec2(1.0));
           vec2 drift = vec2(sin(uTime * 0.09), cos(uTime * 0.07)) * 0.011;
           float zoom = 1.08 + uBass * 0.036 * uPlaying;
@@ -1971,13 +1971,13 @@
           col *= mix(1.0, 0.34, vig);
           return max(col, 0.0);
         }
-        vec3 smokedCardAt(vec2 px, float lodShift, float bright, float moteGlow) {
+        mediump vec3 smokedCardAt(vec2 px, float lodShift, float bright, float moteGlow) {
           vec3 bg = ambientField(px, lodShift, bright, moteGlow);
           float luma = dot(bg, vec3(0.299, 0.587, 0.114));
           float smokeAmt = mix(0.38, 0.64, smoothstep(0.20, 0.76, luma));
           return mix(bg, vec3(0.032, 0.036, 0.048), smokeAmt);
         }
-        vec3 sampleArt(vec2 px, float zoom, float lod) {
+        mediump vec3 sampleArt(vec2 px, float zoom, float lod) {
           vec2 artMin = uArtRect.xy - uArtRect.zw;
           vec2 artSize = max(uArtRect.zw * 2.0, vec2(1.0));
           vec2 cuv = coverUV((px - artMin) / artSize, artSize, uCoverSize, zoom);
@@ -1986,8 +1986,16 @@
 
         void main() {
           vec2 px = gl_FragCoord.xy;
-          float moteGlow = ambientMoteGlow(px);
-          vec3 col = ambientField(px, 0.0, mix(0.56, 0.50, uLrcMode), moteGlow);
+          vec2 aRel = px - uArtRect.xy;
+          float dArt = uLrcMode < 0.5 ? sdRoundedBox(aRel, uArtRect.zw, uArtRad) : 1e6;
+          float artMask = uLrcMode < 0.5 ? 1.0 - smoothstep(-0.9, 0.9, dArt) : 0.0;
+          float moteGlow = 0.0;
+          mediump vec3 col = vec3(0.0);
+          // Opaque album artwork does not need the expensive ambient background pass.
+          if (uLrcMode > 0.5 || artMask < 0.999) {
+            moteGlow = ambientMoteGlow(px);
+            col = ambientField(px, 0.0, mix(0.56, 0.50, uLrcMode), moteGlow);
+          }
 
           if (uLrcMode < 0.5) {
             float s = max(uScale, 0.4);
@@ -2007,10 +2015,10 @@
 
             float cardMask = 1.0 - smoothstep(-0.9, 0.9, dCard);
             if (cardMask > 0.001) {
-              vec2 gCard = boxGrad(cRel, uCardRect.zw, uCardRad);
               float cBezel = clamp(min(uCardRect.z, uCardRect.w) * 0.105, 14.0 * s, 36.0 * s);
               float cEdgeU = clamp(-dCard / max(cBezel, 1.0), 0.0, 1.0);
-              vec3 nCard = squircleNormal(gCard, dCard, cBezel, 1.68);
+              vec2 gCard = cEdgeU < 0.98 ? boxGrad(cRel, uCardRect.zw, uCardRad) : vec2(0.0, 1.0);
+              vec3 nCard = cEdgeU < 0.98 ? squircleNormal(gCard, dCard, cBezel, 1.68) : vec3(0.0, 0.0, 1.0);
 
               float rAge = uRipple.z;
               float rActive = 0.0;
@@ -2028,7 +2036,8 @@
               float bevelSharp = (1.0 - cEdgeU) * (1.0 - cEdgeU);
               float bgLodShift = mix(0.28, -1.35, bevelSharp);
               float bgBright = mix(0.72, 0.94, bevelSharp);
-              vec3 panelCol;
+              mediump vec3 panelCol = vec3(0.0);
+              if (artMask < 0.999) {
               if (cEdgeU < 0.98 || rActive > 0.004) {
                 vec3 rr = refract(-viewDir, nCard, 1.0 / 1.46);
                 vec3 rg = refract(-viewDir, nCard, 1.0 / 1.50);
@@ -2082,14 +2091,13 @@
                 vCol += vec3(0.96, 0.98, 1.0) * (vFr * 0.28 * (1.0 - vU * 0.7) + vSp * 0.38 + vRim * 0.52 * vRimDir);
                 panelCol = mix(panelCol, vCol, vMask);
               }
+              }
 
-              vec2 aRel = px - uArtRect.xy;
-              float dArt = sdRoundedBox(aRel, uArtRect.zw, uArtRad);
+              
               float shDir = mix(smoothstep(4.0 * s, -2.0 * s, aRel.x), smoothstep(4.0 * s, -2.0 * s, aRel.y), uVertical);
               panelCol *= (1.0 - exp(-max(dArt, 0.0) / max(24.0 * s, 1.0)) * 0.38 * shDir * smoothstep(-1.0, 1.0, dArt));
               panelCol += uAccent * exp(-max(dArt, 0.0) / max(32.0 * s, 1.0)) * smoothstep(-1.0, 1.0, dArt) * (0.04 + uBass * 0.20) * uPlaying;
 
-              float artMask = 1.0 - smoothstep(-0.9, 0.9, dArt);
               if (artMask > 0.001) {
                 vec2 gArt = boxGrad(aRel, uArtRect.zw, uArtRad);
                 float aBezel = clamp(min(uArtRect.z, uArtRect.w) * 0.088, 10.0 * s, 26.0 * s);
