@@ -182,14 +182,18 @@ class AudioTrackProcessor(
                 if (framesInBuffer <= 0) return
 
                 val bufferStartUs = info.presentationTimeUs
-                val bufferEndUs = bufferStartUs + framesInBuffer.toLong() * 1_000_000L / sourceRate
+                val bufferEndUs = bufferStartUs.toDouble() + framesInBuffer.toDouble() * 1_000_000.0 / sourceRate
                 val clipStartUs = (timeline.safeClipStartSec * 1_000_000.0).toLong()
-                if (bufferEndUs <= clipStartUs) return
+                if (bufferEndUs <= clipStartUs.toDouble()) return
 
-                val estimatedFrames = ceil(
-                    (bufferEndUs - maxOf(bufferStartUs, clipStartUs)).toDouble() *
+                val endOutputFrame = ceil(
+                    (bufferEndUs - clipStartUs.toDouble()) *
                         ExactTimeline.AUDIO_SAMPLE_RATE / 1_000_000.0
-                ).toInt().coerceAtLeast(1) + 2
+                ).toLong()
+                val estimatedFrames = min(
+                    timeline.totalAudioSamples - nextOutputSampleFrame,
+                    endOutputFrame - nextOutputSampleFrame
+                ).coerceAtLeast(1L).toInt() + 2
                 val pcm = ShortArray(estimatedFrames * 2)
                 var written = 0
 
@@ -215,10 +219,10 @@ class AudioTrackProcessor(
                 // Use absolute output sample timestamps. This carries the fractional resampling
                 // phase across decoder buffers and avoids per-buffer rounding gaps/duplicates.
                 while (nextOutputSampleFrame < timeline.totalAudioSamples) {
-                    val sequenceTimeUs = nextOutputSampleFrame * 1_000_000L / ExactTimeline.AUDIO_SAMPLE_RATE
-                    val sourceTimeUs = clipStartUs + sequenceTimeUs
+                    val sequenceTimeUs = nextOutputSampleFrame.toDouble() * 1_000_000.0 / ExactTimeline.AUDIO_SAMPLE_RATE
+                    val sourceTimeUs = clipStartUs.toDouble() + sequenceTimeUs
                     if (sourceTimeUs >= bufferEndUs) break
-                    if (sourceTimeUs < bufferStartUs) {
+                    if (sourceTimeUs < bufferStartUs.toDouble()) {
                         // A timestamp gap in the source stream is represented as digital silence.
                         pcm[written++] = 0
                         pcm[written++] = 0
@@ -226,7 +230,7 @@ class AudioTrackProcessor(
                         nextOutputSampleFrame++
                         continue
                     }
-                    val sourcePosition = (sourceTimeUs - bufferStartUs).toDouble() *
+                    val sourcePosition = (sourceTimeUs - bufferStartUs.toDouble()) *
                         sourceRate / 1_000_000.0
                     val i0 = floor(sourcePosition).toInt().coerceIn(0, framesInBuffer - 1)
                     val i1 = min(i0 + 1, framesInBuffer - 1)
