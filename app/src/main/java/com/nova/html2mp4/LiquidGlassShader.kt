@@ -8,6 +8,7 @@ import android.graphics.RectF
 import android.opengl.GLES30
 import android.opengl.GLUtils
 import kotlin.math.max
+import kotlin.math.ln
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -155,6 +156,11 @@ class LiquidGlassShader {
         val stageCenterX = classic?.stageCenterX ?: lrcLayout!!.stageCenterX
         val stageCenterY = classic?.stageCenterY ?: lrcLayout!!.stageCenterY
         val smoothPlay = playingSmooth.coerceIn(0f, 1f)
+        val lrcZoomElapsed = -ln((1f - smoothPlay).coerceAtLeast(0.000001f).toDouble()) / 5.0
+        val lrcZoomProgress = ExactTimeline.cubicBezier(
+            (lrcZoomElapsed / 1.1).coerceIn(0.0, 1.0),
+            0.2, 0.75, 0.2, 1.0
+        ).toFloat()
 
         GLES30.glUseProgram(sceneProgram)
         GLES30.glBindVertexArray(vao)
@@ -235,7 +241,7 @@ class LiquidGlassShader {
             uniform1("uLrcInnerArtRad", lrc.innerArtRad)
             uniformRectGl("uLrcMetaRect", lrc.metaRect, height)
             uniform1("uLrcMetaRad", lrc.metaRad)
-            uniform1("uLrcZoom", 1.01f + smoothPlay * 0.035f)
+            uniform1("uLrcZoom", 1.01f + lrcZoomProgress * 0.035f)
         }
 
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
