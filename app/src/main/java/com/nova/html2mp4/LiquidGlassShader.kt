@@ -29,10 +29,9 @@ class LiquidGlassShader {
         if (initialized) return
         sceneProgram = link(VERTEX_SHADER, SCENE_FRAGMENT_SHADER)
         overlayProgram = link(VERTEX_SHADER, OVERLAY_FRAGMENT_SHADER)
-        GLES30.glGenVertexArrays(1, intArrayOf(0).also {
-            GLES30.glGenVertexArrays(1, it, 0)
-            vao = it[0]
-        }, 0)
+        val vaoIds = IntArray(1)
+        GLES30.glGenVertexArrays(1, vaoIds, 0)
+        vao = vaoIds[0]
         GLES30.glGenTextures(3, textures, 0)
         textures.forEachIndexed { index, texture ->
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texture)
@@ -66,7 +65,10 @@ class LiquidGlassShader {
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
         GLES30.glClearColor(0.02f, 0.03f, 0.06f, 1f)
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
-        uploadTexture(textures[0], background, 768, true)
+        if (lastBackground !== background) {
+            uploadTexture(textures[0], background, 768, true)
+            lastBackground = background
+        }
         if (lastCover !== cover) {
             uploadTexture(textures[1], cover, 1024, true)
             lastCover = cover
@@ -110,7 +112,6 @@ class LiquidGlassShader {
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
         GLES30.glDisable(GLES30.GL_BLEND)
         GLES30.glBindVertexArray(0)
-        GLES30.glFinish()
     }
 
     private fun uploadTexture(id: Int, source: Bitmap, maxEdge: Int, mipmap: Boolean) {
