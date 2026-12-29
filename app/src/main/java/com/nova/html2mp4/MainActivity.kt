@@ -15,6 +15,9 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.MotionEvent
 import android.provider.MediaStore
 import android.view.Gravity
 import android.view.View
@@ -46,6 +49,7 @@ class MainActivity : Activity() {
     private lateinit var progressBar: ProgressBar
     private lateinit var progressText: TextView
     private lateinit var progressDetail: TextView
+    private lateinit var liveSummary: TextView
     private lateinit var startButton: Button
     private lateinit var lrcStatus: TextView
     private lateinit var audioLabel: TextView
@@ -84,6 +88,7 @@ class MainActivity : Activity() {
     private var bgBitmap: Bitmap? = null
     private var lyrics: List<LyricLine> = emptyList()
     private var latestReport = ""
+    private var latestExportUri: Uri? = null
     private var receiverRegistered = false
     private val handler = Handler(Looper.getMainLooper())
     private val preferences by lazy { getSharedPreferences(PREFS_NAME, MODE_PRIVATE) }
@@ -94,7 +99,8 @@ class MainActivity : Activity() {
                 seekPreview.progress = (previewTimeSec * 100).toInt()
                 currentPosition.text = formatTime(previewTimeSec)
                 previewRenderer.updateTime(previewTimeSec, true)
-                if (selectedDuration > 0.0 && previewTimeSec >= selectedDuration) stopPreview()
+                val previewDuration = readDurationSec()
+                if (previewDuration > 0.0 && previewTimeSec >= previewDuration) stopPreview()
                 else handler.postDelayed(this, 33L)
             }
         }
@@ -108,7 +114,14 @@ class MainActivity : Activity() {
                     val total = intent.getIntExtra(ExportService.EXTRA_TOTAL, 0)
                     progressBar.progress = if (total > 0) done * 100 / total else 0
                     progressText.text = progressBar.progress.toString() + "%"
-                    progressDetail.text = intent.getStringExtra(ExportService.EXTRA_MESSAGE) ?: ""
+                    val detail = intent.getStringExtra(ExportService.EXTRA_MESSAGE) ?: ""
+                    val elapsed = intent.getLongExtra(ExportService.EXTRA_ELAPSED, 0L)
+                    val eta = intent.getLongExtra(ExportService.EXTRA_ETA, -1L)
+                    progressDetail.text = buildString {
+                        append(detail)
+                        append("\nKeçən vaxt: ").append(formatDuration(elapsed))
+                        append(" · Təxmini qalan: ").append(if (eta >= 0L) formatDuration(eta) else "hesablanır")
+                    }
                     showProgress(true)
                 }
                 ExportService.STATE_CANCELLING -> progressDetail.text = "Ləğv edilir…"
@@ -123,10 +136,14 @@ class MainActivity : Activity() {
                     progressBar.progress = 100
                     latestReport = intent.getStringExtra(ExportService.EXTRA_MESSAGE) ?: "İxrac tamamlandı."
                     val uri = intent.getStringExtra(ExportService.EXTRA_URI)
+                    latestExportUri = uri?.let(Uri::parse)
                     if (uri != null) preferences.edit().putString("report:" + uri, latestReport).apply()
-                    preferences.edit().putString("latestReport", latestReport).apply()
+                    preferences.edit().putString("latestReport", latestReport)
+                        .putString("latestExportUri", uri)
+                        .putString("export_state", ExportService.STATE_DONE)
+                        .apply()
                     toast("MP4 hazırdır.")
-                    showFilesPageIfActive()
+                    if (activeTab == TAB_FILES) renderFiles() else renderHome()
                     window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 }
                 ExportService.STATE_FAILED -> {
@@ -164,6 +181,7 @@ class MainActivity : Activity() {
             }
             receiverRegistered = true
         }
+        restoreExportStatus()
     }
 
     override fun onPause() {
@@ -296,8 +314,12 @@ class MainActivity : Activity() {
         content.addView(text("Musiqinin başlama saniyəsini 0.01s dəqiqliklə seçin.", 12, MUTED))
         startEdit = editField("Başlanğıc vaxtı (MM:SS.cc)", formatTimeCentiseconds(readClipStart()))
         val stepRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        stepRow.addView(pillButton("-0.01s") { changeStart(-0.01) }, LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(6) })
-        stepRow.addView(pillButton("+0.01s") { changeStart(0.01) }, LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(6) })
+        val minusStep = pillButton("-0.01s") { changeStart(-0.01); updatePreviewConfig() }
+        val plusStep = pillButton("+0.01s") { changeStart(0.01); updatePreviewConfig() }
+        installRepeatStep(minusStep, -0.01)
+        installRepeatStep(plusStep, 0.01)
+        stepRow.addView(minusStep, LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(6) })
+        stepRow.addView(plusStep, LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(6) })
         stepRow.addView(pillButton("Cari yeri götür") {
             val seconds = mediaPlayer?.currentPosition?.div(1000.0) ?: previewTimeSec
             startEdit.setText(formatTimeCentiseconds(seconds))
@@ -307,14 +329,20 @@ class MainActivity : Activity() {
         content.addView(pillButton("Seçilən yerdən dinlə") { playSelectedPosition() }, margin(0, 0, 0, 12))
         durationEdit = editField("Video müddəti · saniyə (0 = sona qədər)", selectedDuration.toInt().toString())
         content.addView(durationEdit)
+        observeField(startEdit) { updatePreviewConfig(); updateLiveSummary() }
+        observeField(durationEdit) { updatePreviewConfig(); updateLiveSummary() }
         val presets = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         listOf("15s" to 15.0, "30s" to 30.0, "60s" to 60.0, "Tam" to 0.0).forEach { item ->
             presets.addView(pillButton(item.first) {
                 selectedDuration = item.second
                 durationEdit.setText(if (item.second == 0.0) "0" else item.second.toInt().toString())
+                updateLiveSummary()
+                updatePreviewConfig()
             }, LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(5) })
         }
         content.addView(presets, margin(0, 8, 0, 10))
+        liveSummary = text("", 12, MUTED)
+        content.addView(liveSummary, margin(0, 2, 0, 8))
         volumeBar = SeekBar(this).apply {
             max = 100
             progress = (preferences.getFloat("volume", .72f) * 100).toInt()
@@ -335,7 +363,21 @@ class MainActivity : Activity() {
         startButton = pillButton("MP4 İxrac et") { beginExport() }
         startButton.textSize = 16f
         content.addView(startButton, LinearLayout.LayoutParams(-1, dp(54)).apply { topMargin = dp(14) })
+        if (latestReport.isNotBlank()) {
+            val reportCard = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = rounded(Color.rgb(13, 23, 41), dp(18))
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+            }
+            reportCard.addView(text("Son ixrac hesabatı", 15, Color.WHITE, true))
+            reportCard.addView(text(latestReport, 12, MUTED), margin(0, 7, 0, 8))
+            latestExportUri?.let { uri ->
+                reportCard.addView(pillButton("Videonu aç") { openExport(uri) })
+            }
+            content.addView(reportCard, margin(0, 14, 0, 0))
+        }
         pageHost.addView(scroll)
+        updateLiveSummary()
         previewRenderer.updateConfig(buildConfig(false))
         if (audioUri != null && mediaPlayer == null) runCatching { resetPreviewPlayer() }
     }
@@ -418,8 +460,9 @@ class MainActivity : Activity() {
             val cfg = config
             val w = maxOf(1, previewSurface.width)
             val h = maxOf(1, previewSurface.height)
-            val duration = if (selectedDuration == 0.0) 180.0 else selectedDuration + cfg.clipStartSec
-            val timeline = ExactTimeline(cfg, duration)
+            val actualTrackDuration = mediaPlayer?.let { runCatching { it.duration / 1000.0 }.getOrDefault(0.0) } ?: 0.0
+            val fallbackTrackDuration = cfg.clipStartSec + max(readDurationSec(), 180.0)
+            val timeline = ExactTimeline(cfg, if (actualTrackDuration > 0.0) actualTrackDuration else fallbackTrackDuration)
             val features = EqFrame(floatArrayOf(.24f, .44f, .64f, .44f, .24f), .05f)
             val overlay = runCatching {
                 overlays.renderFrame(w, h, timeSec, cfg, timeline, c, lyrics, features)
@@ -605,6 +648,13 @@ class MainActivity : Activity() {
                 player.seekTo((readClipStart() * 1000).toInt())
                 this@MainActivity.currentPosition.text = formatTime(readClipStart())
             }
+            setOnCompletionListener {
+                previewPlaying = false
+                handler.removeCallbacks(previewTick)
+                previewTimeSec = 0.0
+                currentPosition.text = formatTime(0.0)
+                previewRenderer.updateTime(0.0, false)
+            }
             setOnErrorListener { _, _, _ ->
                 toast("Musiqi önizləməsi açıla bilmədi.")
                 true
@@ -734,6 +784,7 @@ class MainActivity : Activity() {
         formatMode = if (preferences.getString("format", "PORTRAIT_916") == "LANDSCAPE_169") VideoFormatMode.LANDSCAPE_169 else VideoFormatMode.PORTRAIT_916
         resolution = if (preferences.getString("resolution", "HD_720") == "FHD_1080") ExportResolution.FHD_1080 else ExportResolution.HD_720
         latestReport = preferences.getString("latestReport", "") ?: ""
+        latestExportUri = preferences.getString("latestExportUri", null)?.let(Uri::parse)
         if (audioUri != null) {
             runCatching {
                 val id3 = MediaParsers.readId3(this, audioUri!!)
@@ -766,7 +817,119 @@ class MainActivity : Activity() {
         if (::startEdit.isInitialized) editor.putString("clipStart", startEdit.text.toString())
         if (::introSwitch.isInitialized) editor.putBoolean("intro", introSwitch.isChecked)
         if (::outroSwitch.isInitialized) editor.putBoolean("outro", outroSwitch.isChecked)
-        editor.putString("latestReport", latestReport).apply()
+        editor.putString("latestReport", latestReport)
+            .putString("latestExportUri", latestExportUri?.toString())
+            .apply()
+    }
+
+
+    private fun installRepeatStep(button: Button, delta: Double) {
+        var repeated = false
+        val repeat = object : Runnable {
+            override fun run() {
+                repeated = true
+                changeStart(delta)
+                updatePreviewConfig()
+                handler.postDelayed(this, 85L)
+            }
+        }
+        button.setOnClickListener {
+            changeStart(delta)
+            updatePreviewConfig()
+        }
+        button.setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    repeated = false
+                    handler.postDelayed(repeat, 420L)
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    handler.removeCallbacks(repeat)
+                    if (!repeated) view.performClick()
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    handler.removeCallbacks(repeat)
+                    true
+                }
+                else -> true
+            }
+        }
+    }
+
+    private fun observeField(edit: EditText, changed: () -> Unit) {
+        edit.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { changed() }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+    }
+
+    private fun readDurationSec(): Double {
+        val raw = if (::durationEdit.isInitialized) durationEdit.text.toString() else selectedDuration.toString()
+        return raw.replace(',', '.').toDoubleOrNull()?.coerceIn(0.0, 3600.0) ?: selectedDuration
+    }
+
+    private fun updateLiveSummary() {
+        if (!::liveSummary.isInitialized) return
+        val start = readClipStart()
+        val duration = readDurationSec()
+        val trackDuration = mediaPlayer?.let { runCatching { it.duration / 1000.0 }.getOrDefault(0.0) } ?: 0.0
+        val effective = if (duration > 0.0) duration else max(0.0, trackDuration - start)
+        val end = start + effective
+        val lineCount = lyrics.count { it.timeSec >= start && it.timeSec <= end }
+        val shortTail = duration > 0.0 && trackDuration > 0.0 && trackDuration - start < duration
+        liveSummary.text = buildString {
+            append("Musiqi hissəsi: ").append(formatTime(start)).append(" → ").append(formatTime(end))
+            append("\nÜmumi müddət: ").append(formatTime(effective))
+            append(" · LRC sətirləri: ").append(lineCount)
+            if (shortTail) append("\nMusiqi faylı qısa olduğuna görə son hissə səssiz olacaq.")
+        }
+    }
+
+    private fun restoreExportStatus() {
+        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        val state = prefs.getString("export_state", null) ?: return
+        val done = prefs.getInt("export_completed", 0)
+        val total = prefs.getInt("export_total", 0)
+        val message = prefs.getString("export_message", "") ?: ""
+        val elapsed = prefs.getLong("export_elapsed", 0L)
+        val eta = prefs.getLong("export_eta", -1L)
+        when (state) {
+            ExportService.STATE_PROGRESS -> {
+                if (ExportService.isExporting) {
+                    progressBar.progress = if (total > 0) done * 100 / total else 0
+                    progressText.text = progressBar.progress.toString() + "%"
+                    progressDetail.text = message + "\nKeçən vaxt: " + formatDuration(elapsed) +
+                        " · Təxmini qalan: " + if (eta >= 0L) formatDuration(eta) else "hesablanır"
+                    showProgress(true)
+                } else {
+                    latestReport = "Tətbiq bağlandığı üçün əvvəlki ixrac dayandırılıb."
+                    preferences.edit().putString("latestReport", latestReport).putString("export_state", ExportService.STATE_FAILED).apply()
+                }
+            }
+            ExportService.STATE_DONE -> {
+                latestReport = message
+                latestExportUri = prefs.getString("export_uri", null)?.let(Uri::parse)
+            }
+            ExportService.STATE_FAILED, ExportService.STATE_CANCELLED -> {
+                latestReport = message
+                if (latestReport.isBlank()) latestReport = if (state == ExportService.STATE_CANCELLED) "İxrac ləğv edildi." else "İxrac tamamlanmadı."
+            }
+        }
+    }
+
+    private fun formatDuration(milliseconds: Long): String {
+        val seconds = (milliseconds.coerceAtLeast(0L) / 1000L).toInt()
+        return "%d:%02d".format(seconds / 60, seconds % 60)
+    }
+
+    private fun openExport(uri: Uri) {
+        val open = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "video/mp4")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        runCatching { startActivity(open) }
+            .onFailure { toast("Video açmaq üçün uyğun tətbiq tapılmadı.") }
     }
 
     private fun statusText(uri: Uri?, empty: String): TextView =
