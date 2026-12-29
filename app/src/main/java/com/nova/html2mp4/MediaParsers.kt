@@ -195,7 +195,20 @@ object MediaParsers {
             }
         }
         if (!mime.startsWith("image/") || imageBytes.size < 64) return null
-        return BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (max(bounds.outWidth / sample, bounds.outHeight / sample) > 1024) sample *= 2
+        return BitmapFactory.decodeByteArray(
+            imageBytes,
+            0,
+            imageBytes.size,
+            BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+        )
     }
 
     private fun decodeId3Text(data: ByteArray): String {
