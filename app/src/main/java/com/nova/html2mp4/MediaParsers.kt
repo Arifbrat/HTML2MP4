@@ -419,10 +419,9 @@ object MediaParsers {
         canvas.restore()
 
         paint.shader = RadialGradient(
-            edge * .50f, edge * .47f, edge * .14f,
             edge * .50f, edge * .50f, edge * .76f,
             intArrayOf(Color.TRANSPARENT, Color.argb(184, 2, 5, 12)),
-            floatArrayOf(0f, 1f), Shader.TileMode.CLAMP
+            floatArrayOf(.18f, 1f), Shader.TileMode.CLAMP
         )
         canvas.drawRect(0f, 0f, edge.toFloat(), edge.toFloat(), paint)
         paint.shader = null
