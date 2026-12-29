@@ -117,6 +117,9 @@ class MainActivity : androidx.activity.ComponentActivity() {
     private var startupFailed = false
     private val handler = Handler(Looper.getMainLooper())
     private var visualPickerLauncher: ActivityResultLauncher<PickVisualMediaRequest>? = null
+    private val mediaImportLock = Any()
+    private val mediaImportsInProgress = mutableSetOf<String>()
+    private val recentMediaImports = mutableMapOf<String, Long>()
     private var pendingVisualRequest = PICK_COVER
     private val preferences by lazy { getSharedPreferences(PREFS_NAME, MODE_PRIVATE) }
 
@@ -970,6 +973,18 @@ class MainActivity : androidx.activity.ComponentActivity() {
     }
 
     private fun importPickedUri(sourceUri: Uri, requestCode: Int, resultFlags: Int) {
+        val importKey = "$requestCode:$sourceUri"
+        val now = SystemClock.elapsedRealtime()
+        synchronized(mediaImportLock) {
+            val previous = recentMediaImports[importKey] ?: 0L
+            if (importKey in mediaImportsInProgress || now - previous < 2000L) {
+                Log.w("HTML2MP4", "Duplicate media import ignored: $importKey")
+                return
+            }
+            mediaImportsInProgress.add(importKey)
+            recentMediaImports[importKey] = now
+            recentMediaImports.entries.removeAll { now - it.value > 10000L }
+        }
         val sourceName = runCatching { displayName(sourceUri) }
             .getOrDefault(sourceUri.lastPathSegment ?: "media")
         val sourceMime = runCatching { contentResolver.getType(sourceUri) }.getOrNull().orEmpty()
@@ -985,22 +1000,31 @@ class MainActivity : androidx.activity.ComponentActivity() {
 
         toast("Fayl tətbiqin yaddaşına köçürülür…")
         Thread({
-            val imported = runCatching {
-                copyPickedUriToAppStorage(sourceUri, requestCode, sourceName)
-            }
-            runOnUiThread {
-                if (isFinishing || isDestroyed) return@runOnUiThread
-                imported.onSuccess { localUri ->
-                    runCatching {
-                        applyPickedUri(requestCode, localUri, sourceName, sourceMime)
-                    }.onFailure {
-                        Log.e("HTML2MP4", "Selected media could not be prepared", it)
-                        toast(it.message ?: "Seçilmiş faylı hazırlamaq mümkün olmadı.")
-                    }
-                }.onFailure {
-                    Log.e("HTML2MP4", "Selected media import failed", it)
-                    toast(it.message ?: "Faylı tətbiq yaddaşına köçürmək mümkün olmadı.")
+            try {
+                val imported = runCatching {
+                    copyPickedUriToAppStorage(sourceUri, requestCode, sourceName)
                 }
+                runOnUiThread {
+                    try {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        imported.onSuccess { localUri ->
+                            runCatching {
+                                applyPickedUri(requestCode, localUri, sourceName, sourceMime)
+                            }.onFailure {
+                                Log.e("HTML2MP4", "Selected media could not be prepared", it)
+                                toast(it.message ?: "Seçilmiş faylı hazırlamaq mümkün olmadı.")
+                            }
+                        }.onFailure {
+                            Log.e("HTML2MP4", "Selected media import failed", it)
+                            toast(it.message ?: "Faylı tətbiq yaddaşına köçürmək mümkün olmadı.")
+                        }
+                    } finally {
+                        synchronized(mediaImportLock) { mediaImportsInProgress.remove(importKey) }
+                    }
+                }
+            } catch (error: Throwable) {
+                synchronized(mediaImportLock) { mediaImportsInProgress.remove(importKey) }
+                Log.e("HTML2MP4", "Unexpected media import failure", error)
             }
         }, "HTML2MP4-MediaImport").start()
     }
