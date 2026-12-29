@@ -196,6 +196,9 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         stopPreview()
+        if (::previewSurface.isInitialized) {
+            runCatching { previewSurface.queueEvent { previewRenderer.releaseOnGlThread() } }
+        }
         mediaPlayer?.release()
         mediaPlayer = null
         coverBitmap?.recycle()
@@ -428,6 +431,8 @@ class MainActivity : Activity() {
         private var background: Bitmap? = null
         private var ownedFallback: Bitmap? = null
         private var shader: LiquidGlassShader? = null
+        private var videoReader: BgVideoFrameReader? = null
+        private var videoReaderUri: Uri? = null
         private val overlays = OverlayRenderer(this@MainActivity)
 
         fun updateConfig(value: ExportConfig) {
@@ -438,12 +443,45 @@ class MainActivity : Activity() {
             background = bgBitmap ?: c
         }
 
+        private fun ensureVideoReader(cfg: ExportConfig) {
+            val uri = if (cfg.bgIsVideo) cfg.bgUri else null
+            if (uri == videoReaderUri && videoReader != null) return
+            videoReader?.let { old ->
+                runCatching { old.releaseGl() }
+                runCatching { old.close() }
+            }
+            videoReader = null
+            videoReaderUri = uri
+            if (uri != null) {
+                videoReader = runCatching {
+                    BgVideoFrameReader(this@MainActivity, uri, 384).apply { initializeGl() }
+                }.onFailure { toast("Video fonu açıla bilmədi: " + (it.message ?: "xəta")) }.getOrNull()
+            }
+        }
+
+        fun releaseOnGlThread() {
+            videoReader?.let {
+                runCatching { it.releaseGl() }
+                runCatching { it.close() }
+            }
+            videoReader = null
+            videoReaderUri = null
+            runCatching { shader?.release() }
+            shader = null
+            runCatching { ownedFallback?.recycle() }
+            ownedFallback = null
+        }
+
         fun updateTime(time: Double, isPlaying: Boolean) {
             timeSec = time.coerceAtLeast(0.0)
             playing = isPlaying
         }
 
         override fun onSurfaceCreated(gl: GL10?, eglConfig: EGLConfig?) {
+            // EGL context recreation invalidates previous GL ids; release only CPU/media resources.
+            runCatching { videoReader?.close() }
+            videoReader = null
+            videoReaderUri = null
             shader = LiquidGlassShader().apply { initialize(this@MainActivity) }
             if (coverBitmap == null && ownedFallback == null) ownedFallback = MediaParsers.createDefaultCover(512)
             cover = coverBitmap ?: ownedFallback
@@ -457,8 +495,9 @@ class MainActivity : Activity() {
         override fun onDrawFrame(gl: GL10?) {
             val s = shader ?: return
             val c = cover ?: return
-            val b = background ?: c
             val cfg = config
+            ensureVideoReader(cfg)
+            val b = videoReader?.let { runCatching { it.frameAt(timeSec) }.getOrNull() } ?: background ?: c
             val w = maxOf(1, previewSurface.width)
             val h = maxOf(1, previewSurface.height)
             val actualTrackDuration = mediaPlayer?.let { runCatching { it.duration / 1000.0 }.getOrDefault(0.0) } ?: 0.0
