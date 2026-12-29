@@ -1,0 +1,467 @@
+package com.nova.html2mp4
+
+import android.content.ContentValues
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaCodecList
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMetadataRetriever
+import android.media.MediaMuxer
+import android.net.Uri
+import android.opengl.EGL14
+import android.opengl.EGLExt
+import android.opengl.EGLConfig
+import android.opengl.EGLDisplay
+import android.opengl.EGLContext
+import android.opengl.EGLSurface
+import android.os.Build
+import android.os.Environment
+import android.os.SystemClock
+import android.provider.MediaStore
+import android.view.Surface
+import java.io.File
+import java.io.FileInputStream
+import java.nio.ByteBuffer
+import java.util.Locale
+import java.util.concurrent.CancellationException
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+
+data class ExportReport(
+    val uri: Uri,
+    val frames: Int,
+    val targetFrames: Int,
+    val measuredFps: Double,
+    val width: Int,
+    val height: Int,
+    val durationSec: Double,
+    val encoderName: String,
+    val encoderProfile: String,
+    val bitrate: Int,
+    val fileSizeBytes: Long,
+    val elapsedMs: Long,
+    val timestampSpacingValid: Boolean
+) {
+    fun toDisplayText(): String {
+        return buildString {
+            append(width).append("×").append(height).append(" · ")
+            append(String.format(Locale.US, "%.2f FPS", measuredFps))
+            append("\nKadr: ").append(frames).append(" / ").append(targetFrames)
+            append("\nMüddət: ").append(String.format(Locale.US, "%.2f", durationSec)).append(" s")
+            append("\nEncoder: ").append(encoderName)
+            append("\nProfil: ").append(encoderProfile).append(" · ").append(bitrate / 1_000_000.0).append(" Mbps")
+            append("\nFayl: ").append(fileSizeBytes / 1024).append(" KB")
+            append("\nİxrac: ").append(String.format(Locale.US, "%.1f", elapsedMs / 1000.0)).append(" san")
+        }
+    }
+}
+
+class OfflineExportEngine(
+    private val context: Context,
+    private val cancelled: () -> Boolean,
+    private val onProgress: (Int, Int, String) -> Unit
+) {
+    private data class EncoderChoice(val codec: MediaCodec, val profile: String, val bitrate: Int)
+    private data class VideoStats(val codecName: String, val profile: String, val bitrate: Int, val ptsUs: LongArray)
+
+    private class EglOutput(inputSurface: Surface) : AutoCloseable {
+        private val display: EGLDisplay = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+        private val eglContext: EGLContext
+        private val eglSurface: EGLSurface
+
+        init {
+            check(display != EGL14.EGL_NO_DISPLAY) { "EGL display əldə edilmədi." }
+            val versions = IntArray(2)
+            check(EGL14.eglInitialize(display, versions, 0, versions, 1)) { "EGL initialize alınmadı." }
+            val attrs = intArrayOf(
+                EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8,
+                EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_ALPHA_SIZE, 8,
+                EGL14.EGL_RENDERABLE_TYPE, 0x0040,
+                0x3142, 1,
+                EGL14.EGL_NONE
+            )
+            val configs = arrayOfNulls<EGLConfig>(1)
+            val count = IntArray(1)
+            check(EGL14.eglChooseConfig(display, attrs, 0, configs, 0, 1, count, 0) && count[0] > 0) {
+                "EGL_RECORDABLE ES3 konfiqurasiyası tapılmadı."
+            }
+            val contextAttrs = intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE)
+            eglContext = EGL14.eglCreateContext(display, configs[0], EGL14.EGL_NO_CONTEXT, contextAttrs, 0)
+            check(eglContext != EGL14.EGL_NO_CONTEXT) { "OpenGL ES 3.0 context yaradıla bilmədi." }
+            eglSurface = EGL14.eglCreateWindowSurface(display, configs[0], inputSurface, intArrayOf(EGL14.EGL_NONE), 0)
+            check(eglSurface != EGL14.EGL_NO_SURFACE) { "Encoder EGL surface yaradıla bilmədi." }
+            check(EGL14.eglMakeCurrent(display, eglSurface, eglSurface, eglContext)) { "EGL context aktivləşdirilmədi." }
+        }
+
+        fun present(ns: Long) {
+            check(EGLExt.eglPresentationTimeANDROID(display, eglSurface, ns)) { "EGL presentation timestamp alınmadı." }
+            check(EGL14.eglSwapBuffers(display, eglSurface)) { "EGL swap alınmadı." }
+        }
+
+        override fun close() {
+            runCatching { EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT) }
+            runCatching { EGL14.eglDestroySurface(display, eglSurface) }
+            runCatching { EGL14.eglDestroyContext(display, eglContext) }
+            runCatching { EGL14.eglReleaseThread() }
+            runCatching { EGL14.eglTerminate(display) }
+        }
+    }
+
+    fun export(input: ExportConfig): ExportReport {
+        val startMs = SystemClock.elapsedRealtime()
+        val config = input.validated()
+        cleanupStalePending()
+        val trackDuration = config.audioUri?.let { durationOf(it) } ?: 0.0
+        val timeline = ExactTimeline(config, trackDuration)
+        val cover = loadCover(config)
+        val background = if (!config.bgIsVideo && config.bgUri != null) decodeImage(config.bgUri, 768) else cover
+        val lyrics = config.lrcUri?.let { MediaParsers.readLrc(context.contentResolver, it) } ?: emptyList()
+        val videoFile = File(context.cacheDir, "offline-video-" + SystemClock.uptimeMillis() + ".mp4")
+        val audioFile = File(context.cacheDir, "offline-audio-" + SystemClock.uptimeMillis() + ".m4a")
+        val joinedFile = File(context.cacheDir, "offline-joined-" + SystemClock.uptimeMillis() + ".mp4")
+        var bgReader: BgVideoFrameReader? = null
+        var published: Uri? = null
+        try {
+            if (config.bgIsVideo && config.bgUri != null) bgReader = BgVideoFrameReader(context, config.bgUri, 384)
+            val audioResult = if (config.audioUri != null) {
+                onProgress(0, timeline.totalFrames, "Audio 48 kHz PCM və AAC-LC hazırlanır")
+                AudioTrackProcessor(context, timeline, cancelled).encodeToAac(config.audioUri, audioFile)
+            } else null
+            checkNotCancelled()
+            val eq = audioResult?.frameFeatures ?: List(timeline.totalFrames) {
+                EqFrame(floatArrayOf(.24f, .44f, .64f, .44f, .24f), 0f)
+            }
+            onProgress(0, timeline.totalFrames, "H.264 encoder və OpenGL hazırlanır")
+            val stats = encodeVideo(videoFile, config, timeline, cover, background, bgReader, lyrics, eq)
+            check(stats.ptsUs.size == timeline.totalFrames) { "Encoder kadr sayı düzgün deyil." }
+            check(validateFrameTimestamps(stats.ptsUs, timeline)) { "Encoder-in MP4 PTS aralığı 60 FPS deyil; natamam fayl saxlanmadı." }
+            val finalFile = if (audioResult != null) {
+                onProgress(timeline.totalFrames, timeline.totalFrames, "Audio və video MP4-də birləşdirilir")
+                muxStreams(videoFile, audioFile, joinedFile)
+                joinedFile
+            } else videoFile
+            checkNotCancelled()
+            published = publish(finalFile)
+            val elapsed = SystemClock.elapsedRealtime() - startMs
+            val fps = if (stats.ptsUs.size > 1) {
+                (stats.ptsUs.size - 1) * 1_000_000.0 / (stats.ptsUs.last() - stats.ptsUs.first())
+            } else 60.0
+            return ExportReport(
+                published, stats.ptsUs.size, timeline.totalFrames, fps,
+                config.outputWidth, config.outputHeight, timeline.sequenceDurationSec,
+                stats.codecName, stats.profile, stats.bitrate, finalFile.length(),
+                elapsed, true
+            )
+        } catch (t: Throwable) {
+            published?.let { runCatching { context.contentResolver.delete(it, null, null) } }
+            throw t
+        } finally {
+            bgReader?.close()
+            if (background !== cover) background.recycle()
+            cover.recycle()
+            videoFile.delete()
+            audioFile.delete()
+            joinedFile.delete()
+        }
+    }
+
+    private fun checkNotCancelled() {
+        if (cancelled()) throw CancellationException("İxrac ləğv edildi.")
+    }
+
+    private fun durationOf(uri: Uri): Double {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(context, uri)
+            (retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L) / 1000.0
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
+    private fun loadCover(config: ExportConfig): Bitmap {
+        config.coverUri?.let { return decodeImage(it, 1024) }
+        config.audioUri?.let {
+            val bitmap = runCatching { MediaParsers.readId3(context, it).cover }.getOrNull()
+            if (bitmap != null) return bitmap
+        }
+        return MediaParsers.createDefaultCover()
+    }
+
+    private fun decodeImage(uri: Uri, maxEdge: Int): Bitmap {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            ?: throw IllegalArgumentException("Şəkil faylı oxunmadı.")
+        require(bounds.outWidth > 0 && bounds.outHeight > 0) { "Seçilən fayl şəkil deyil." }
+        var sample = 1
+        while (max(bounds.outWidth / sample, bounds.outHeight / sample) > maxEdge * 2) sample *= 2
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        return context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+            ?: throw IllegalArgumentException("Şəkil dekodlana bilmədi.")
+    }
+
+    private fun encodeVideo(
+        output: File,
+        config: ExportConfig,
+        timeline: ExactTimeline,
+        cover: Bitmap,
+        background: Bitmap,
+        bgReader: BgVideoFrameReader?,
+        lyrics: List<LyricLine>,
+        eqFrames: List<EqFrame>
+    ): VideoStats {
+        val choice = selectEncoder(config.outputWidth, config.outputHeight)
+        val codec = choice.codec
+        val inputSurface = codec.createInputSurface()
+        val egl = EglOutput(inputSurface)
+        val shader = LiquidGlassShader()
+        val overlays = OverlayRenderer()
+        var muxer: MediaMuxer? = null
+        var muxerStarted = false
+        var trackIndex = -1
+        var eos = false
+        var written = 0
+        val pts = LongArray(timeline.totalFrames)
+        val info = MediaCodec.BufferInfo()
+        try {
+            muxer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            shader.initialize()
+            codec.start()
+
+            fun drain(end: Boolean) {
+                var idle = 0
+                while (true) {
+                    val index = codec.dequeueOutputBuffer(info, if (end) 10_000 else 0)
+                    when {
+                        index == MediaCodec.INFO_TRY_AGAIN_LATER -> {
+                            if (!end || ++idle > 8) return
+                        }
+                        index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                            check(!muxerStarted) { "Video encoder output format iki dəfə dəyişdi." }
+                            trackIndex = muxer!!.addTrack(codec.outputFormat)
+                            muxer.start()
+                            muxerStarted = true
+                        }
+                        index >= 0 -> {
+                            val encoded = codec.getOutputBuffer(index)
+                            if (encoded != null && info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
+                                check(muxerStarted && trackIndex >= 0) { "Video muxer hazır deyil." }
+                                encoded.position(info.offset)
+                                encoded.limit(info.offset + info.size)
+                                val sample = MediaCodec.BufferInfo()
+                                sample.set(0, info.size, info.presentationTimeUs, info.flags)
+                                muxer!!.writeSampleData(trackIndex, encoded, sample)
+                                if (written < pts.size) pts[written] = info.presentationTimeUs
+                                written++
+                            }
+                            val isEos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                            codec.releaseOutputBuffer(index, false)
+                            if (isEos) {
+                                eos = true
+                                return
+                            }
+                        }
+                        else -> return
+                    }
+                }
+            }
+
+            for (frame in 0 until timeline.totalFrames) {
+                checkNotCancelled()
+                val time = timeline.frameTimeSec(frame)
+                val bg = bgReader?.frameAt(time) ?: background
+                val eq = eqFrames.getOrElse(frame) { eqFrames.lastOrNull() ?: EqFrame(FloatArray(5) { .24f }, 0f) }
+                val overlay = overlays.renderFrame(
+                    config.outputWidth, config.outputHeight, time, config, timeline, cover, lyrics, eq
+                )
+                try {
+                    shader.drawFrame(config.outputWidth, config.outputHeight, time, bg, cover, overlay, config, eq, true)
+                    egl.present(timeline.framePresentationTimeNs(frame))
+                } finally {
+                    overlay.recycle()
+                }
+                drain(false)
+                onProgress(frame + 1, timeline.totalFrames, "Kadr " + (frame + 1) + " / " + timeline.totalFrames)
+            }
+            codec.signalEndOfInputStream()
+            val deadline = SystemClock.elapsedRealtime() + 30_000L
+            while (!eos && SystemClock.elapsedRealtime() < deadline) drain(true)
+            check(eos) { "Video encoder EOS vermədi." }
+            check(muxerStarted) { "Video encoder output format vermədi." }
+            muxer.stop()
+            muxerStarted = false
+            return VideoStats(codec.name, choice.profile, choice.bitrate, pts.copyOf(min(written, pts.size)))
+        } finally {
+            runCatching { shader.release() }
+            egl.close()
+            runCatching { codec.stop() }
+            runCatching { codec.release() }
+            runCatching { inputSurface.release() }
+            runCatching { if (muxerStarted) muxer?.stop() }
+            runCatching { muxer?.release() }
+        }
+    }
+
+    private fun selectEncoder(width: Int, height: Int): EncoderChoice {
+        val infos = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
+            .filter { it.isEncoder && it.supportedTypes.any { t -> t.equals(MediaFormat.MIMETYPE_VIDEO_AVC, true) } }
+            .sortedByDescending { runCatching { it.isHardwareAccelerated }.getOrDefault(false) }
+        val bitrates = if (width >= 1000) intArrayOf(16, 12, 10, 8, 6, 4) else intArrayOf(8, 6, 5, 4, 3, 2)
+        val profiles = listOf(
+            Triple("high-vbr", MediaCodecInfo.CodecProfileLevel.AVCProfileHigh, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR),
+            Triple("high-cbr", MediaCodecInfo.CodecProfileLevel.AVCProfileHigh, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR),
+            Triple("baseline-cbr", MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR),
+            Triple("default-vbr", 0, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR),
+            Triple("default-cbr", 0, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR),
+            Triple("default-auto", 0, -1),
+            Triple("minimal", 0, -1)
+        )
+        for (info in infos) {
+            val caps = runCatching { info.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC) }.getOrNull() ?: continue
+            val videoCaps = caps.videoCapabilities ?: continue
+            if (!runCatching { videoCaps.areSizeAndRateSupported(width, height, 60.0) }.getOrDefault(false)) continue
+            for (mbit in bitrates) for (profile in profiles) {
+                val codec = runCatching { MediaCodec.createByCodecName(info.name) }.getOrNull() ?: continue
+                val bitrate = (mbit * 1_000_000).let { if (profile.first == "minimal") max(2_000_000, it / 2) else it }
+                try {
+                    val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
+                        setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+                        setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
+                        setInteger(MediaFormat.KEY_FRAME_RATE, ExactTimeline.FPS)
+                        setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+                        if (profile.second != 0) setInteger(MediaFormat.KEY_PROFILE, profile.second)
+                        if (profile.third >= 0) setInteger(MediaFormat.KEY_BITRATE_MODE, profile.third)
+                        if (Build.VERSION.SDK_INT >= 29) setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
+                        setInteger(MediaFormat.KEY_OPERATING_RATE, ExactTimeline.FPS)
+                    }
+                    codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                    return EncoderChoice(codec, profile.first, bitrate)
+                } catch (_: Throwable) {
+                    runCatching { codec.release() }
+                }
+            }
+        }
+        throw IllegalStateException("Bu cihazda uyğun 60 FPS H.264 encoder tapılmadı.")
+    }
+
+    private fun validateFrameTimestamps(pts: LongArray, timeline: ExactTimeline): Boolean {
+        if (pts.size != timeline.totalFrames || pts.isEmpty()) return false
+        for (i in pts.indices) {
+            val expected = timeline.framePresentationTimeNs(i) / 1000L
+            if (abs(pts[i] - expected) > 2L) return false
+            if (i > 0 && pts[i] - pts[i - 1] !in 16_665L..16_668L) return false
+        }
+        return true
+    }
+
+    private fun muxStreams(video: File, audio: File, output: File) {
+        val ve = MediaExtractor()
+        val ae = MediaExtractor()
+        var muxer: MediaMuxer? = null
+        try {
+            ve.setDataSource(video.absolutePath)
+            ae.setDataSource(audio.absolutePath)
+            val vt = findTrack(ve, "video/")
+            val at = findTrack(ae, "audio/")
+            require(vt >= 0 && at >= 0) { "MP4 daxilində video və audio axınları tapılmadı." }
+            ve.selectTrack(vt)
+            ae.selectTrack(at)
+            muxer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            val outV = muxer.addTrack(ve.getTrackFormat(vt))
+            val outA = muxer.addTrack(ae.getTrackFormat(at))
+            muxer.start()
+            var lastAudioPts = -1L
+            val vBuf = ByteBuffer.allocateDirect(8 * 1024 * 1024)
+            val aBuf = ByteBuffer.allocateDirect(1024 * 1024)
+            val info = MediaCodec.BufferInfo()
+            while (true) {
+                checkNotCancelled()
+                val vTime = if (ve.sampleTrackIndex >= 0) ve.sampleTime else Long.MAX_VALUE
+                val aTime = if (ae.sampleTrackIndex >= 0) ae.sampleTime else Long.MAX_VALUE
+                if (vTime == Long.MAX_VALUE && aTime == Long.MAX_VALUE) break
+                val isVideo = vTime <= aTime
+                val extractor = if (isVideo) ve else ae
+                val buffer = if (isVideo) vBuf else aBuf
+                val time = extractor.sampleTime
+                buffer.clear()
+                val size = extractor.readSampleData(buffer, 0)
+                if (size < 0) {
+                    extractor.advance()
+                    continue
+                }
+                val pts = if (isVideo) time else {
+                    if (time <= lastAudioPts) lastAudioPts + 1L else time
+                }
+                if (!isVideo) lastAudioPts = pts
+                info.set(0, size, pts, extractor.sampleFlags)
+                buffer.position(0)
+                buffer.limit(size)
+                muxer.writeSampleData(if (isVideo) outV else outA, buffer, info)
+                extractor.advance()
+            }
+            muxer.stop()
+        } finally {
+            runCatching { muxer?.release() }
+            runCatching { ve.release() }
+            runCatching { ae.release() }
+        }
+    }
+
+    private fun findTrack(extractor: MediaExtractor, prefix: String): Int {
+        for (i in 0 until extractor.trackCount) {
+            if (extractor.getTrackFormat(i).getString(MediaFormat.KEY_MIME)?.startsWith(prefix) == true) return i
+        }
+        return -1
+    }
+
+    private fun publish(file: File): Uri {
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "HTML2MP4_" + System.currentTimeMillis() + ".mp4")
+            put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/HTML2MP4")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val uri = context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+            ?: throw IllegalStateException("MediaStore MP4 sətri yarada bilmədi.")
+        try {
+            context.contentResolver.openOutputStream(uri, "w")?.use { out ->
+                FileInputStream(file).use { it.copyTo(out, 1024 * 1024) }
+            } ?: throw IllegalStateException("MP4 faylı yaddaşa yazılmadı.")
+            val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+            check(context.contentResolver.update(uri, done, null, null) == 1) { "MP4 faylı yayımlanmadı." }
+            return uri
+        } catch (t: Throwable) {
+            runCatching { context.contentResolver.delete(uri, null, null) }
+            throw t
+        }
+    }
+
+    private fun cleanupStalePending() {
+        val cutoff = System.currentTimeMillis() / 1000L - 86400L
+        val selection = MediaStore.MediaColumns.RELATIVE_PATH + "=? AND " + MediaStore.MediaColumns.IS_PENDING + "=1"
+        context.contentResolver.query(
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+            arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DATE_ADDED),
+            selection,
+            arrayOf(Environment.DIRECTORY_MOVIES + "/HTML2MP4/"),
+            null
+        )?.use { cursor ->
+            val idCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+            val dateCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_ADDED)
+            while (cursor.moveToNext()) {
+                if (cursor.getLong(dateCol) < cutoff) {
+                    val stale = Uri.withAppendedPath(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, cursor.getLong(idCol).toString())
+                    runCatching { context.contentResolver.delete(stale, null, null) }
+                }
+            }
+        }
+    }
+}
