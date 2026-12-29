@@ -309,8 +309,24 @@ class MainActivity : Activity() {
         content.addView(buttonEdit)
         content.addView(doneButtonEdit)
         content.addView(ctaEdit)
-        introSwitch = Switch(this).apply { text = "I-04 Giriş"; setTextColor(Color.WHITE); isChecked = preferences.getBoolean("intro", true) }
-        outroSwitch = Switch(this).apply { text = "O-06 Bitiş"; setTextColor(Color.WHITE); isChecked = preferences.getBoolean("outro", true) }
+        observeField(titleEdit) { updatePreviewConfig() }
+        observeField(artistEdit) { updatePreviewConfig() }
+        observeField(handleEdit) { updatePreviewConfig() }
+        observeField(buttonEdit) { updatePreviewConfig() }
+        observeField(doneButtonEdit) { updatePreviewConfig() }
+        observeField(ctaEdit) { updatePreviewConfig() }
+        introSwitch = Switch(this).apply {
+            text = "I-04 Giriş"
+            setTextColor(Color.WHITE)
+            isChecked = preferences.getBoolean("intro", true)
+            setOnCheckedChangeListener { _, _ -> updatePreviewConfig() }
+        }
+        outroSwitch = Switch(this).apply {
+            text = "O-06 Bitiş"
+            setTextColor(Color.WHITE)
+            isChecked = preferences.getBoolean("outro", true)
+            setOnCheckedChangeListener { _, _ -> updatePreviewConfig() }
+        }
         content.addView(introSwitch)
         content.addView(outroSwitch)
 
@@ -352,10 +368,12 @@ class MainActivity : Activity() {
             progress = (preferences.getFloat("volume", .72f) * 100).toInt()
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    val volume = progress / 100f
+                    runCatching { mediaPlayer?.setVolume(volume, volume) }
                     previewRenderer.updateConfig(buildConfig(false))
                 }
                 override fun onStartTrackingTouch(seekBar: SeekBar?) {}
-                override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+                override fun onStopTrackingTouch(seekBar: SeekBar?) { saveState() }
             })
         }
         content.addView(text("Səs səviyyəsi", 13, MUTED), margin(0, 10, 0, 0))
