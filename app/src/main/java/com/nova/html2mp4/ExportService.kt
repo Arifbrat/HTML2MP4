@@ -37,6 +37,7 @@ class ExportService : Service() {
 
     private fun startExport(intent: Intent, startId: Int) {
         exporting = true
+        isExporting = true
         cancelled.set(false)
         createChannel()
         startAsForeground(buildNotification("İxrac hazırlanır", 0))
@@ -44,6 +45,7 @@ class ExportService : Service() {
             sendStatus(STATE_FAILED, 0, 0, it.message ?: "Parametrlər düzgün deyil.", null)
             stopForeground(STOP_FOREGROUND_REMOVE)
             exporting = false
+            isExporting = false
             stopSelf(startId)
             return
         }
@@ -68,6 +70,7 @@ class ExportService : Service() {
                 updateNotification("İxrac xətası", 0)
             } finally {
                 exporting = false
+                isExporting = false
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf(startId)
             }
@@ -153,6 +156,9 @@ class ExportService : Service() {
     }
 
     companion object {
+        @Volatile var isExporting: Boolean = false
+            private set
+
         const val ACTION_START = "com.nova.html2mp4.export.START"
         const val ACTION_CANCEL = "com.nova.html2mp4.export.CANCEL"
         const val ACTION_STATUS = "com.nova.html2mp4.export.STATUS"
