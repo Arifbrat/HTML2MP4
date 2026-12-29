@@ -2,6 +2,7 @@ package com.nova.html2mp4
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.graphics.Matrix
 import android.opengl.GLES30
 import android.opengl.GLUtils
