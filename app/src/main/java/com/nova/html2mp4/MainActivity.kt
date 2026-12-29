@@ -61,6 +61,7 @@ import java.util.UUID
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.max
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 class MainActivity : androidx.activity.ComponentActivity() {
