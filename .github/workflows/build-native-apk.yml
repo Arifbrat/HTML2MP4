@@ -36,6 +36,7 @@ jobs:
           unzip -q native-source.zip -d .
           test -f liquid_glass_native/app/build.gradle.kts
           test -f liquid_glass_native/app/src/main/java/com/nova/liquidglass/MainActivity.kt
+          echo "Extracted source files: $(find liquid_glass_native -type f | wc -l)"
 
       - name: Apply Android Kotlin compatibility fixes
         run: |
@@ -50,18 +51,35 @@ jobs:
                       addRoundRect(boundsF, r, r, android.graphics.Path.Direction.CW)
                   }
                   canvas.clipPath(clip)"""
-          if source.count(old) != 1:
-              raise SystemExit(f"Expected one clipRoundRect call, found {source.count(old)}")
-          glass.write_text(source.replace(old, new))
+          if old in source:
+              if source.count(old) != 1:
+                  raise SystemExit(f"Expected one clipRoundRect call, found {source.count(old)}")
+              source = source.replace(old, new)
+              glass.write_text(source)
+          elif "canvas.clipPath(clip)" not in source:
+              raise SystemExit("GlassViews.kt clip compatibility state is unknown")
 
           activity = root / "MainActivity.kt"
           source = activity.read_text()
-          old = "singleLine = true"
-          new = "setSingleLine(true)"
-          if source.count(old) != 1:
-              raise SystemExit(f"Expected one singleLine assignment, found {source.count(old)}")
-          activity.write_text(source.replace(old, new))
+          if "singleLine = true" in source:
+              if source.count("singleLine = true") != 1:
+                  raise SystemExit("Unexpected number of singleLine assignments")
+              source = source.replace("singleLine = true", "setSingleLine(true)")
+              activity.write_text(source)
           PY
+
+      - name: Commit extracted Kotlin project into repository
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add liquid_glass_native
+          git rm -f native-source.zip
+          if ! git diff --cached --quiet; then
+            git commit -m "Add extracted native Kotlin project sources"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          else
+            echo "No source changes to commit."
+          fi
 
       - name: Build debug APK
         working-directory: liquid_glass_native
