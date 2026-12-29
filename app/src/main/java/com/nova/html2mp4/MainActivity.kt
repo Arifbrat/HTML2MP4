@@ -37,6 +37,7 @@ import android.opengl.GLSurfaceView
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import java.util.Locale
+import kotlin.math.max
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 
@@ -652,7 +653,7 @@ class MainActivity : Activity() {
                 previewPlaying = false
                 handler.removeCallbacks(previewTick)
                 previewTimeSec = 0.0
-                currentPosition.text = formatTime(0.0)
+                this@MainActivity.currentPosition.text = formatTime(0.0)
                 previewRenderer.updateTime(0.0, false)
             }
             setOnErrorListener { _, _, _ ->
