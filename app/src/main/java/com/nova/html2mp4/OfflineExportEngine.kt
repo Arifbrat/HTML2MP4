@@ -398,7 +398,7 @@ class OfflineExportEngine(
                     )
                     outputEgl.present(timeline.framePresentationTimeNs(frame))
                 } finally {
-                    overlay.recycle()
+                    // OverlayRenderer owns and reuses this bitmap until release().
                 }
                 drain(false)
                 val now = SystemClock.elapsedRealtime()
