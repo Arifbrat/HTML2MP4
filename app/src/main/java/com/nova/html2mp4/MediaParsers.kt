@@ -77,7 +77,7 @@ object MediaParsers {
             val lyric = inlineTimestamp.replace(
                 timestamp.replace(rawLine, ""),
                 ""
-            ).replace(Regex("""\[[a-zA-Z]{1,3}:[^]]*]"""), "").trim()
+            ).replace(Regex("""\[[a-zA-Z][^]]*]"""), "").trim()
             if (lyric.isEmpty()) continue
             for (match in stamps) {
                 val minutes = match.groupValues[1].toLongOrNull() ?: continue
@@ -85,6 +85,7 @@ object MediaParsers {
                 val fraction = match.groupValues[4].toLongOrNull() ?: 0L
                 val fractionSec = when {
                     match.groupValues[3] == ":" -> fraction / 1000.0
+                    match.groupValues[4].length == 1 -> fraction / 10.0
                     match.groupValues[4].length == 2 -> fraction / 100.0
                     else -> fraction / 1000.0
                 }
