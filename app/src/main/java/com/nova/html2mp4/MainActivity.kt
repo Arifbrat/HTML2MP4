@@ -17,6 +17,7 @@ import android.os.Handler
 import android.os.Looper
 import android.text.Editable
 import android.text.TextWatcher
+import android.util.Log
 import android.view.MotionEvent
 import android.provider.MediaStore
 import android.view.Gravity
@@ -46,6 +47,7 @@ class MainActivity : Activity() {
     private lateinit var pageHost: FrameLayout
     private lateinit var previewSurface: GLSurfaceView
     private lateinit var previewRenderer: PreviewRenderer
+    private lateinit var previewErrorLabel: TextView
     private lateinit var progressBox: LinearLayout
     private lateinit var progressBar: ProgressBar
     private lateinit var progressText: TextView
@@ -424,6 +426,15 @@ class MainActivity : Activity() {
             renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
         }
         frame.addView(previewSurface, FrameLayout.LayoutParams(-1, -1))
+        previewErrorLabel = text("", 12, Color.WHITE).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            background = rounded(Color.rgb(13, 23, 41), dp(16))
+            visibility = View.GONE
+        }
+        frame.addView(previewErrorLabel, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER).apply {
+            setMargins(dp(18), dp(18), dp(18), dp(18))
+        })
         val height = if (formatMode == VideoFormatMode.PORTRAIT_916) 470 else 230
         parent.addView(frame, LinearLayout.LayoutParams(-1, dp(height)).apply { bottomMargin = dp(8) })
         val tools = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
@@ -504,14 +515,34 @@ class MainActivity : Activity() {
         }
 
         override fun onSurfaceCreated(gl: GL10?, eglConfig: EGLConfig?) {
-            // EGL context recreation invalidates previous GL ids; release only CPU/media resources.
+            // GL initialization must never be allowed to terminate the Activity process.
             runCatching { videoReader?.close() }
             videoReader = null
             videoReaderUri = null
-            shader = LiquidGlassShader().apply { initialize(this@MainActivity) }
-            if (coverBitmap == null && ownedFallback == null) ownedFallback = MediaParsers.createDefaultCover(512)
-            cover = coverBitmap ?: ownedFallback
-            background = bgBitmap ?: cover
+            try {
+                val readyShader = LiquidGlassShader()
+                readyShader.initialize(this@MainActivity)
+                shader = readyShader
+                if (coverBitmap == null && ownedFallback == null) {
+                    ownedFallback = runCatching { MediaParsers.createDefaultCover(512) }
+                        .getOrElse { Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(12, 30, 48)) } }
+                }
+                cover = coverBitmap ?: ownedFallback
+                background = bgBitmap ?: cover
+                runOnUiThread {
+                    if (::previewErrorLabel.isInitialized) previewErrorLabel.visibility = View.GONE
+                }
+            } catch (error: Throwable) {
+                shader = null
+                Log.e("HTML2MP4", "Preview OpenGL initialization failed", error)
+                runOnUiThread {
+                    if (::previewErrorLabel.isInitialized) {
+                        previewErrorLabel.text = "OpenGL önizləməsi başlatılmadı. İxrac funksiyası ayrıca yoxlanıla bilər.\n" +
+                            (error.message ?: error.javaClass.simpleName)
+                        previewErrorLabel.visibility = View.VISIBLE
+                    }
+                }
+            }
         }
 
         override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
@@ -519,31 +550,38 @@ class MainActivity : Activity() {
         }
 
         override fun onDrawFrame(gl: GL10?) {
-            val s = shader ?: return
-            val c = cover ?: return
-            val cfg = config
-            ensureVideoReader(cfg)
-            val b = videoReader?.let { runCatching { it.frameAt(timeSec) }.getOrNull() } ?: background ?: c
-            val w = maxOf(1, previewSurface.width)
-            val h = maxOf(1, previewSurface.height)
-            val actualTrackDuration = mediaPlayer?.let { runCatching { it.duration / 1000.0 }.getOrDefault(0.0) } ?: 0.0
-            val fallbackTrackDuration = cfg.clipStartSec + max(readDurationSec(), 180.0)
-            val timeline = ExactTimeline(cfg, if (actualTrackDuration > 0.0) actualTrackDuration else fallbackTrackDuration)
-            val features = EqFrame(floatArrayOf(.24f, .44f, .64f, .44f, .24f), .05f)
-            val overlay = runCatching {
-                overlays.renderFrame(w, h, timeSec, cfg, timeline, c, lyrics, features)
-            }.getOrNull() ?: return
             try {
-                s.drawFrame(
-                    w, h, timeSec, b, c, overlay, cfg, features, playing && !timeline.isSilentTail(timeSec),
-                    lyrics.isNotEmpty(), lyrics, cfg.clipStartSec,
-                    timeline.lyricsAllowed(timeSec), overlays.stageScaleAt(timeSec, cfg, timeline)
-                )
-            } catch (_: Throwable) {
-                android.opengl.GLES30.glClearColor(.02f, .03f, .06f, 1f)
-                android.opengl.GLES30.glClear(android.opengl.GLES30.GL_COLOR_BUFFER_BIT)
-            } finally {
-                overlay.recycle()
+                val s = shader ?: run {
+                    android.opengl.GLES30.glClearColor(.02f, .03f, .06f, 1f)
+                    android.opengl.GLES30.glClear(android.opengl.GLES30.GL_COLOR_BUFFER_BIT)
+                    return
+                }
+                val c = cover ?: return
+                val cfg = config
+                ensureVideoReader(cfg)
+                val b = videoReader?.let { runCatching { it.frameAt(timeSec) }.getOrNull() } ?: background ?: c
+                val w = maxOf(1, previewSurface.width)
+                val h = maxOf(1, previewSurface.height)
+                val actualTrackDuration = mediaPlayer?.let { runCatching { it.duration / 1000.0 }.getOrDefault(0.0) } ?: 0.0
+                val fallbackTrackDuration = cfg.clipStartSec + max(readDurationSec(), 180.0)
+                val timeline = ExactTimeline(cfg, if (actualTrackDuration > 0.0) actualTrackDuration else fallbackTrackDuration)
+                val features = EqFrame(floatArrayOf(.24f, .44f, .64f, .44f, .24f), .05f)
+                val overlay = overlays.renderFrame(w, h, timeSec, cfg, timeline, c, lyrics, features)
+                try {
+                    s.drawFrame(
+                        w, h, timeSec, b, c, overlay, cfg, features, playing && !timeline.isSilentTail(timeSec),
+                        lyrics.isNotEmpty(), lyrics, cfg.clipStartSec,
+                        timeline.lyricsAllowed(timeSec), overlays.stageScaleAt(timeSec, cfg, timeline)
+                    )
+                } finally {
+                    overlay.recycle()
+                }
+            } catch (error: Throwable) {
+                Log.e("HTML2MP4", "Preview frame failed", error)
+                runCatching {
+                    android.opengl.GLES30.glClearColor(.02f, .03f, .06f, 1f)
+                    android.opengl.GLES30.glClear(android.opengl.GLES30.GL_COLOR_BUFFER_BIT)
+                }
             }
         }
     }
