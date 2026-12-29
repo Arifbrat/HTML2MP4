@@ -944,6 +944,17 @@ class MainActivity : Activity() {
                 }
             }
             "stop" -> onHtmlStopRequested()
+            "perf" -> {
+                payload.optJSONObject("value")?.let { perf ->
+                    RecordingService.lastWebPerf = String.format(
+                        Locale.US,
+                        "rAF %.1f FPS (>25 ms: %d, max %.1f ms)",
+                        perf.optDouble("rafFps", 0.0),
+                        perf.optInt("longGapsOver25ms"),
+                        perf.optDouble("maxGapMs", 0.0)
+                    )
+                }
+            }
             "format" -> {
                 if (pendingStart || RecordingService.isPreparing || RecordingService.isRecording) return
                 outputFormat = if (payload.optString("value") == "169") "169" else "916"
@@ -1472,8 +1483,13 @@ class MainActivity : Activity() {
         if (preRecordingDisplayModeId == null) {
             preRecordingDisplayModeId = window.attributes.preferredDisplayModeId
         }
-        if (window.attributes.preferredDisplayModeId != mode60.modeId) {
-            window.attributes = window.attributes.apply { preferredDisplayModeId = mode60.modeId }
+        if (window.attributes.preferredDisplayModeId != mode60.modeId ||
+            kotlin.math.abs(window.attributes.preferredRefreshRate - mode60.refreshRate) > 0.5f
+        ) {
+            window.attributes = window.attributes.apply {
+                preferredDisplayModeId = mode60.modeId
+                preferredRefreshRate = mode60.refreshRate
+            }
         }
     }
 
