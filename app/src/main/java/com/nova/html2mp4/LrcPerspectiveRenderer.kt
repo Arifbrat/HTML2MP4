@@ -470,10 +470,11 @@ class LrcPerspectiveRenderer(private val context: Context) {
             clipStartSec: Double,
             lines: List<LyricLine>,
             formatMode: VideoFormatMode,
-            boldTypeface: Typeface
+            boldTypeface: Typeface,
+            freezeTransitions: Boolean = false
         ): Int {
             if (lines.isEmpty()) return 1
-            val lyricTime = clipStartSec + sequenceTimeSec
+            val lyricTime = clipStartSec + if (freezeTransitions) 0.0 else sequenceTimeSec
             val active = lines.indexOfLast { it.timeSec <= lyricTime }
             if (active < 0) return 1
             val selectedLine = if (active > 0 && lyricTime - lines[active].timeSec < EXIT_DUR_SEC) {
