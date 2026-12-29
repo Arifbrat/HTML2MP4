@@ -189,7 +189,11 @@ class OfflineExportEngine(
     private fun durationOf(uri: Uri): Double {
         val retriever = MediaMetadataRetriever()
         return try {
-            retriever.setDataSource(context, uri)
+            if (uri.scheme == "file") {
+                retriever.setDataSource(uri.path ?: throw IOException("Media faylının yolu tapılmadı."))
+            } else {
+                retriever.setDataSource(context, uri)
+            }
             (retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L) / 1000.0
         } finally {
             runCatching { retriever.release() }
@@ -217,7 +221,7 @@ class OfflineExportEngine(
             inSampleSize = sample
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
-        return context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+        return openMediaInputStream(context.contentResolver, uri)?.use { BitmapFactory.decodeStream(it, null, options) }
             ?: throw IllegalArgumentException("Şəkil dekodlana bilmədi.")
     }
 
