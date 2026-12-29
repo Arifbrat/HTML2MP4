@@ -2,7 +2,6 @@ package com.nova.html2mp4
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.SurfaceTexture
 import android.media.MediaCodec
@@ -18,8 +17,6 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
 import android.view.Surface
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
@@ -58,8 +55,6 @@ class BgVideoFrameReader(
     private var uRotationLoc = -1
     private var fboWidth = 1
     private var fboHeight = 1
-    private var pixelBuffer: ByteBuffer? = null
-    private var argbBuffer: IntArray? = null
     private val transform = FloatArray(16)
     private val frameLock = Object()
     @Volatile private var frameAvailable = false
@@ -72,17 +67,28 @@ class BgVideoFrameReader(
     private var selectedVideoTrack = -1
     private var decodedUntilUs = -1L
     private var cachedSlot = Long.MIN_VALUE
-    private var cachedFrame: Bitmap? = null
     private var cachedFallbackFrame: Bitmap? = null
+    private var cachedFallbackSlot = Long.MIN_VALUE
 
     init {
-        if (uri.scheme == "file") retriever.setDataSource(uri.path ?: throw IllegalArgumentException("Fon videosunun yolu tapılmadı."))
-        else retriever.setDataSource(appContext, uri)
-        durationSec = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-            ?.toDoubleOrNull()?.div(1000.0) ?: 0.0
-        rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
-            ?.toIntOrNull()?.let { ((it % 360) + 360) % 360 } ?: 0
+        try {
+            if (uri.scheme == "file") retriever.setDataSource(uri.path ?: throw IllegalArgumentException("Fon videosunun yolu tapılmadı."))
+            else retriever.setDataSource(appContext, uri)
+            durationSec = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toDoubleOrNull()?.div(1000.0) ?: 0.0
+            rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
+                ?.toIntOrNull()?.let { ((it % 360) + 360) % 360 } ?: 0
+        } catch (error: Throwable) {
+            runCatching { retriever.release() }
+            throw error
+        }
     }
+
+    val textureWidth: Int
+        get() = fboWidth
+
+    val textureHeight: Int
+        get() = fboHeight
 
     fun initializeGl() {
         if (glReady || glFailed) return
@@ -128,8 +134,6 @@ class BgVideoFrameReader(
             val ratio = min(1.0, maxEdge.toDouble() / max(sourceW, sourceH).coerceAtLeast(1))
             fboWidth = max(1, (sourceW * ratio).roundToInt())
             fboHeight = max(1, (sourceH * ratio).roundToInt())
-            pixelBuffer = ByteBuffer.allocateDirect(fboWidth * fboHeight * 4).order(ByteOrder.nativeOrder())
-            argbBuffer = IntArray(fboWidth * fboHeight)
 
             val thread = HandlerThread("BgVideoFrameListener").apply { start() }
             frameThread = thread
@@ -188,45 +192,46 @@ class BgVideoFrameReader(
     }
 
     @Synchronized
+    fun textureAt(sequenceTimeSec: Double): Int {
+        if (durationSec <= 0.0 || !glReady || glFailed) return 0
+        val loopTime = ((sequenceTimeSec % durationSec) + durationSec) % durationSec
+        val slot = (floor(loopTime * 30.0) / 30.0 * 1_000_000.0).toLong()
+        if (cachedSlot == slot) return fboTexture
+        return try {
+            if (decodeToFbo(slot)) {
+                cachedSlot = slot
+                fboTexture
+            } else 0
+        } catch (error: Throwable) {
+            glFailed = true
+            releaseGl()
+            releaseDecoder()
+            0
+        }
+    }
+
+    @Synchronized
     fun frameAt(sequenceTimeSec: Double): Bitmap? {
         if (durationSec <= 0.0) return null
         val loopTime = ((sequenceTimeSec % durationSec) + durationSec) % durationSec
-        // Match HTML's 30 FPS background video upload cadence (33ms).
         val slot = (floor(loopTime * 30.0) / 30.0 * 1_000_000.0).toLong()
-        if (cachedSlot == slot) return cachedFrame ?: cachedFallbackFrame
-
-        val glBitmap = if (glReady && !glFailed) {
-            runCatching { decodeToFbo(slot) }.getOrElse {
-                glFailed = true
-                releaseGl()
-                releaseDecoder()
-                null
-            }
-        } else null
-
-        val result = glBitmap ?: fallbackFrameAt(slot)
+        if (cachedFallbackSlot == slot) return cachedFallbackFrame
+        val result = fallbackFrameAt(slot)
         if (result != null) {
-            cachedFrame?.takeIf { it !== result }?.recycle()
             cachedFallbackFrame?.takeIf { it !== result }?.recycle()
-            if (glBitmap != null) {
-                cachedFrame = result
-                cachedFallbackFrame = null
-            } else {
-                cachedFallbackFrame = result
-                cachedFrame = null
-            }
-            cachedSlot = slot
+            cachedFallbackFrame = result
+            cachedFallbackSlot = slot
         }
         return result
     }
 
-    private fun decodeToFbo(targetUs: Long): Bitmap? {
-        decoder ?: return null
-        extractor ?: return null
+    private fun decodeToFbo(targetUs: Long): Boolean {
+        decoder ?: return false
+        extractor ?: return false
         if (targetUs < decodedUntilUs - 16_000L) resetDecoder()
         if (targetUs > decodedUntilUs) pumpTo(targetUs)
         if (decodedUntilUs < 0L && pendingOutputIndex >= 0) {
-            val codec = decoder ?: return null
+            val codec = decoder ?: return false
             codec.releaseOutputBuffer(pendingOutputIndex, true)
             awaitFrame()
             surfaceTexture?.updateTexImage()
@@ -234,11 +239,9 @@ class BgVideoFrameReader(
             pendingOutputIndex = -1
             pendingOutputPtsUs = -1L
         }
-        if (decodedUntilUs < 0L) return null
+        if (decodedUntilUs < 0L) return false
 
-        val texture = surfaceTexture ?: return null
-        val pixels = pixelBuffer ?: return null
-        val argb = argbBuffer ?: return null
+        val texture = surfaceTexture ?: return false
         texture.getTransformMatrix(transform)
 
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, framebuffer)
@@ -256,24 +259,8 @@ class BgVideoFrameReader(
         GLES30.glBindVertexArray(0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, fboTexture)
         GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
-        GLES30.glFinish()
-        GLES30.glPixelStorei(GLES30.GL_PACK_ALIGNMENT, 1)
-
-        pixels.clear()
-        GLES30.glReadPixels(0, 0, fboWidth, fboHeight, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, pixels)
-        pixels.rewind()
-        for (y in 0 until fboHeight) {
-            val targetRow = (fboHeight - 1 - y) * fboWidth
-            for (x in 0 until fboWidth) {
-                val r = pixels.get().toInt() and 0xff
-                val g = pixels.get().toInt() and 0xff
-                val b = pixels.get().toInt() and 0xff
-                val a = pixels.get().toInt() and 0xff
-                argb[targetRow + x] = Color.argb(a, r, g, b)
-            }
-        }
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
-        return Bitmap.createBitmap(argb, fboWidth, fboHeight, Bitmap.Config.ARGB_8888)
+        return true
     }
 
     private fun pumpTo(targetUs: Long) {
@@ -415,8 +402,6 @@ class BgVideoFrameReader(
         frameThread = null
         runCatching { extractor?.release() }
         extractor = null
-        pixelBuffer = null
-        argbBuffer = null
     }
 
     fun releaseGl() {
@@ -440,10 +425,10 @@ class BgVideoFrameReader(
 
     @Synchronized
     override fun close() {
-        cachedFrame?.recycle()
         cachedFallbackFrame?.recycle()
-        cachedFrame = null
         cachedFallbackFrame = null
+        cachedFallbackSlot = Long.MIN_VALUE
+        cachedSlot = Long.MIN_VALUE
         releaseDecoder()
         runCatching { retriever.release() }
     }
