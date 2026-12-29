@@ -1778,7 +1778,7 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (!RecordingService.isRecording && !RecordingService.isPreparing) restoreOrientationAfterRecording()
-        try { unregisterReceiver(statusReceiver) catch (_: Exception) {}
+        try { unregisterReceiver(statusReceiver) } catch (_: Exception) {}
         fileChooserCallback?.onReceiveValue(null)
         fileChooserCallback = null
         htmlLoader.shutdownNow()
