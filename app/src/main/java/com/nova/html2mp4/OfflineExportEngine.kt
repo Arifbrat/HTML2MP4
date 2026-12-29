@@ -519,28 +519,42 @@ class OfflineExportEngine(
             val outA = muxer.addTrack(ae.getTrackFormat(at))
             muxer.start()
             var lastAudioPts = -1L
-            val vBuf = ByteBuffer.allocateDirect(8 * 1024 * 1024)
-            val aBuf = ByteBuffer.allocateDirect(1024 * 1024)
+            var lastVideoPts = -1L
+            var videoDone = false
+            var audioDone = false
+            var vBuf = ByteBuffer.allocateDirect(8 * 1024 * 1024)
+            var aBuf = ByteBuffer.allocateDirect(1024 * 1024)
             val info = MediaCodec.BufferInfo()
             while (true) {
                 checkNotCancelled()
-                val vTime = if (ve.sampleTrackIndex >= 0) ve.sampleTime else Long.MAX_VALUE
-                val aTime = if (ae.sampleTrackIndex >= 0) ae.sampleTime else Long.MAX_VALUE
+                val vTime = if (!videoDone && ve.sampleTrackIndex >= 0) ve.sampleTime else Long.MAX_VALUE
+                val aTime = if (!audioDone && ae.sampleTrackIndex >= 0) ae.sampleTime else Long.MAX_VALUE
                 if (vTime == Long.MAX_VALUE && aTime == Long.MAX_VALUE) break
                 val isVideo = vTime <= aTime
                 val extractor = if (isVideo) ve else ae
-                val buffer = if (isVideo) vBuf else aBuf
                 val time = extractor.sampleTime
+                val sampleSize = extractor.sampleSize
+                if (sampleSize > 256L * 1024L * 1024L) {
+                    throw IOException("MP4 sample ölçüsü təhlükəsiz yaddaş limitini keçir.")
+                }
+                if (isVideo && sampleSize > vBuf.capacity()) {
+                    vBuf = ByteBuffer.allocateDirect(sampleSize.toInt())
+                } else if (!isVideo && sampleSize > aBuf.capacity()) {
+                    aBuf = ByteBuffer.allocateDirect(sampleSize.toInt())
+                }
+                val buffer = if (isVideo) vBuf else aBuf
                 buffer.clear()
                 val size = extractor.readSampleData(buffer, 0)
                 if (size < 0) {
-                    extractor.advance()
+                    if (isVideo) videoDone = true else audioDone = true
                     continue
                 }
-                val pts = if (isVideo) time else {
-                    if (time <= lastAudioPts) lastAudioPts + 1L else time
+                val pts = if (isVideo) {
+                    if (time <= lastVideoPts) lastVideoPts + 1L else time.coerceAtLeast(0L)
+                } else {
+                    if (time <= lastAudioPts) lastAudioPts + 1L else time.coerceAtLeast(0L)
                 }
-                if (!isVideo) lastAudioPts = pts
+                if (isVideo) lastVideoPts = pts else lastAudioPts = pts
                 val sampleFlags = extractor.sampleFlags
                 var muxerFlags = 0
                 if (sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) {
@@ -553,7 +567,9 @@ class OfflineExportEngine(
                 buffer.position(0)
                 buffer.limit(size)
                 muxer.writeSampleData(if (isVideo) outV else outA, buffer, info)
-                extractor.advance()
+                if (!extractor.advance()) {
+                    if (isVideo) videoDone = true else audioDone = true
+                }
             }
             muxer.stop()
         } finally {
