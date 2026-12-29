@@ -39,24 +39,24 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
     private data class Particle(val x: Double, val y: Double, val phase: Double, val radius: Float, val speed: Double)
     private data class Spark(val angle: Double, val speed: Float, val size: Float, val life: Double, val phase: Double)
 
-    private val motes = List(24) { i ->
+    private val motes: List<Particle> = (0 until 24).map { index ->
         Particle(
-            frac(sin(i * 19.31 + 1.7) * 43758.5),
-            frac(sin(i * 73.13 + 3.1) * 24634.6),
-            i * 1.91,
-            (1.0 + frac(sin(i * 41.7 + 5.9) * 19532.1) * 2.2).toFloat(),
-            .011 + frac(sin(i * 12.3) * 9912.3) * .02
+            fxFrac(sin(index * 19.31 + 1.7) * 43758.5),
+            fxFrac(sin(index * 73.13 + 3.1) * 24634.6),
+            index * 1.9,
+            (1.0 + fxFrac(sin(index * 41.7 + 5.9) * 19532.1) * 2.2).toFloat(),
+            .011 + fxFrac(sin(index * 12.3) * 9912.3) * .02
         )
     }
-    private val sparks = List(18) { i ->
+    private val sparks: List<Spark> = (0 until 18).map { index ->
         Spark(
-            i / 18.0 * FX_TAU + (frac(sin(i * 11.7) * 43758.0) - .5) * .22,
-            (58.0 + frac(sin(i * 37.9) * 24634.0) * 104.0).toFloat(),
-            (1.4 + frac(sin(i * 23.1) * 19532.0) * 2.1).toFloat(),
-            .44 + frac(sin(i * 17.3) * 12345.0) * .28,
-            i * .37
+            index / 18.0 * FX_TAU + (fxFrac(sin(index * 11.7) * 43758.0) - .5) * .22,
+            (58.0 + fxFrac(sin(index * 37.9) * 24634.0) * 104.0).toFloat(),
+            (1.4 + fxFrac(sin(index * 23.1) * 19532.1) * 2.1).toFloat(),
+            .44 + fxFrac(sin(index * 17.3) * 12345.0) * .28,
+            index * .37
         )
-    )
+    }
 
     fun stageScaleAt(timeSec: Double, config: ExportConfig, sequenceDurationSec: Double): Float {
         if (config.fxIntroEnabled && timeSec < ExactTimeline.INTRO_DUR + ExactTimeline.INTRO_DISSOLVE_DUR) {
@@ -671,5 +671,4 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
     private fun lerp(a:Double,b:Double,t:Double)=a+(b-a)*t
     private fun withAlpha(color:Int,alpha:Double)=Color.argb((alpha.coerceIn(0.0,1.0)*255).toInt(),Color.red(color),Color.green(color),Color.blue(color))
 
-    companion object { private const val FX_TAU=6.283185307179586 }
 }
