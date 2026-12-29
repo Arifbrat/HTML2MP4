@@ -967,6 +967,10 @@ class MainActivity : androidx.activity.ComponentActivity() {
     @Deprecated("Document picker callback retained for audio and LRC files.")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+
+        // Photo Picker results are dispatched by ActivityResultRegistry inside super.
+        // Only the legacy audio and LRC document requests are handled here.
+        if (requestCode != PICK_AUDIO && requestCode != PICK_LRC) return
         if (resultCode != RESULT_OK) return
         val sourceUri = data?.data ?: return
         importPickedUri(sourceUri, requestCode, data.flags)
@@ -1167,6 +1171,11 @@ class MainActivity : androidx.activity.ComponentActivity() {
             player.setVolume(readVolume(), readVolume())
             player.setOnCompletionListener {
                 previewAudioComplete = true
+                previewPlaying = false
+                handler.removeCallbacks(previewTick)
+                previewTimeSec = 0.0
+                currentPosition?.setText(formatTime(0.0))
+                previewRenderer?.updateTime(0.0, false)
             }
             player.setOnErrorListener { _, what, extra ->
                 Log.e("HTML2MP4", "Audio preview failed: what=$what extra=$extra")
@@ -1231,7 +1240,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
             pausePreview()
             return
         }
-        val player = mediaPlayer
+        var player = mediaPlayer
         if (player == null) {
             toast("Əvvəlcə musiqi seçin.")
             return
@@ -1240,13 +1249,21 @@ class MainActivity : androidx.activity.ComponentActivity() {
             toast("Musiqi hazırlanır. Bir az gözləyin və yenidən başladın.")
             return
         }
-        if (!player.isPlaying) {
-            runCatching {
-                if (previewAudioComplete) {
-                    previewTimeSec = 0.0
-                    previewAudioComplete = false
-                }
-                player.seekTo(((readClipStart() + previewTimeSec) * 1000.0).toInt())
+
+        val previewDuration = computePreviewDurationSec()
+        if (previewAudioComplete || (previewDuration > 0.0 && previewTimeSec >= previewDuration - 0.05)) {
+            previewTimeSec = 0.0
+            resetPreviewPlayer()
+            player = mediaPlayer
+            if (player == null || !previewAudioPrepared) return
+        }
+
+        runCatching {
+            if (!player.isPlaying) {
+                val startMs = ((readClipStart() + previewTimeSec) * 1000.0)
+                    .toLong()
+                    .coerceIn(0L, (player.duration - 1L).coerceAtLeast(0L))
+                player.seekTo(startMs.toInt())
                 player.setVolume(readVolume(), readVolume())
                 player.start()
                 previewStartOffset = previewTimeSec
@@ -1255,7 +1272,12 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 previewRenderer?.updateTime(previewTimeSec, true)
                 handler.removeCallbacks(previewTick)
                 handler.post(previewTick)
-            }.onFailure { toast(it.message ?: "Önizləmə başlatmaq mümkün olmadı.") }
+            }
+        }.onFailure {
+            Log.e("HTML2MP4", "Audio preview start failed", it)
+            previewPlaying = false
+            handler.removeCallbacks(previewTick)
+            toast(it.message ?: "Önizləmə başlatmaq mümkün olmadı.")
         }
     }
 
