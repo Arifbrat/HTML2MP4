@@ -106,7 +106,7 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
         }
         if (!config.fxIntroEnabled && timeSec < ExactTimeline.FALLBACK_INTRO_DUR) {
             val p = ExactTimeline.cubicBezier(timeSec / ExactTimeline.FALLBACK_INTRO_DUR, 0.18, 0.9, 0.26, 1.0)
-            val offsetStart = if (config.formatMode == VideoFormatMode.PORTRAIT_916) 12.0 else 10.0
+            val offsetStart = 10.0
             return StageTransform(
                 scale = (0.94 + 0.06 * p).toFloat(),
                 offsetYCss = (offsetStart * (1.0 - p)).toFloat(),
@@ -283,7 +283,7 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
                     line.style = Paint.Style.STROKE
                     line.color = withAlpha(bright, rimAlpha)
                     line.strokeWidth = 2.4f
-                    line.setShadowLayer(16f, 0f, 0f, withAlpha(accent, 0.85 * rimAlpha))
+                    line.setShadowLayer(cssBlurToSkiaRadius(16f), 0f, 0f, withAlpha(accent, 0.85 * rimAlpha))
                     canvas.drawCircle(cx, cy, r, line)
                     line.clearShadowLayer()
                 }
@@ -424,7 +424,7 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
             floatArrayOf(0f, 0.55f, 1f),
             Shader.TileMode.CLAMP
         )
-        fill.setShadowLayer(34f, 0f, 14f, withAlpha(Color.BLACK, 0.62 * capAl))
+        fill.setShadowLayer(cssBlurToSkiaRadius(34f), 0f, 14f, withAlpha(Color.BLACK, 0.62 * capAl))
         canvas.drawRoundRect(r, capRad, capRad, fill)
         fill.shader = null
         fill.clearShadowLayer()
@@ -488,7 +488,7 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
             val chH = hPx * 1.02f
             fill.color = withAlpha(if (typingFlash) Color.WHITE else bright, capAl * caretGlow)
             fill.setShadowLayer(
-                if (typingFlash) 14f else 8f, 0f, 0f,
+                if (typingFlash) cssBlurToSkiaRadius(14f) else cssBlurToSkiaRadius(8f), 0f, 0f,
                 withAlpha(accent, 0.95 * capAl * caretGlow)
             )
             canvas.drawRoundRect(
@@ -531,7 +531,7 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
             canvas.drawRoundRect(bRect, bRad, bRad, fill)
             line.strokeWidth = 1.55f
             line.color = withAlpha(bright, capAl * 0.92 * btnMorph)
-            line.setShadowLayer(12f, 0f, 0f, withAlpha(bright, capAl * 0.45 * btnMorph))
+            line.setShadowLayer(cssBlurToSkiaRadius(12f), 0f, 0f, withAlpha(bright, capAl * 0.45 * btnMorph))
             canvas.drawRoundRect(bRect, bRad, bRad, line)
             line.clearShadowLayer()
         }
@@ -671,7 +671,7 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
                 else -> accent
             }
             fill.color = withAlpha(color, al)
-            fill.setShadowLayer(7f, 0f, 0f, withAlpha(color, al * 0.75))
+            fill.setShadowLayer(cssBlurToSkiaRadius(7f), 0f, 0f, withAlpha(color, al * 0.75))
             canvas.drawCircle(x, y, rad, fill)
             fill.clearShadowLayer()
         }
@@ -722,7 +722,7 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
         val fm = fill.fontMetrics
         val middleOffset = -(fm.ascent + fm.descent) * 0.5f
         fill.color = withAlpha(Color.rgb(234, 244, 254), 0.92 * cAl)
-        fill.setShadowLayer(12f, 0f, 0f, withAlpha(Color.BLACK, 0.65 * cAl))
+        fill.setShadowLayer(cssBlurToSkiaRadius(12f), 0f, 0f, withAlpha(Color.BLACK, 0.65 * cAl))
         lines.forEachIndexed { idx, row ->
             canvas.drawText(row, cx, baseY + idx * (fPx * 1.42f) + middleOffset, fill)
         }
@@ -765,7 +765,7 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
         }
         fill.shader = null
         fill.color = withAlpha(Color.rgb(248, 252, 255), curAl)
-        fill.setShadowLayer(12f, 0f, 4f, withAlpha(Color.BLACK, 0.58 * curAl))
+        fill.setShadowLayer(cssBlurToSkiaRadius(12f), 0f, 4f, withAlpha(Color.BLACK, 0.58 * curAl))
         canvas.drawPath(path, fill)
         fill.clearShadowLayer()
         line.shader = null
@@ -893,7 +893,7 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
                 line.color = withAlpha(w.col, alpha)
             }
             line.strokeWidth = max(0.7f, (w.lw * (1.0 - p * 0.55)).toFloat())
-            if (!w.soft) line.setShadowLayer(16f, 0f, 0f, withAlpha(accent, alpha * 0.85))
+            if (!w.soft) line.setShadowLayer(cssBlurToSkiaRadius(16f), 0f, 0f, withAlpha(accent, alpha * 0.85))
             canvas.drawCircle(cx, cy, radius, line)
             line.clearShadowLayer()
             line.shader = null
@@ -914,7 +914,7 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
         fill.xfermode = null
         canvas.drawColor(Color.rgb(4, 7, 14))
         val md = max(width, height)
-        val g1x = width * (0.28 + sin(time * 0.46) * 0.14).toFloat()
+        val g1x = width * (0.30 + sin(time * 0.46) * 0.14).toFloat()
         val g1y = height * (0.28 + cos(time * 0.40) * 0.10).toFloat()
         fill.shader = RadialGradient(
             g1x, g1y, md * (0.56 + boost * 0.14).toFloat(),
@@ -924,7 +924,7 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
         )
         canvas.drawRect(0f, 0f, width, height, fill)
 
-        val g2x = width * (0.74 + cos(time * 0.42) * 0.14).toFloat()
+        val g2x = width * (0.72 + cos(time * 0.42) * 0.14).toFloat()
         val g2y = height * (0.72 + sin(time * 0.36) * 0.11).toFloat()
         fill.shader = RadialGradient(
             g2x, g2y, md * (0.52 + boost * 0.12).toFloat(),
@@ -965,7 +965,7 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
             Shader.TileMode.CLAMP
         )
         line.strokeWidth = 2.1f
-        line.setShadowLayer(16f, 0f, 0f, withAlpha(accent, 0.78 * alpha))
+        line.setShadowLayer(cssBlurToSkiaRadius(16f), 0f, 0f, withAlpha(accent, 0.78 * alpha))
         canvas.drawRoundRect(rect, radius, radius, line)
         line.clearShadowLayer()
         line.shader = null
