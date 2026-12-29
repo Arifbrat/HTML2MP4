@@ -17,6 +17,9 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
 
+private const val FX_TAU = 6.283185307179586
+private fun fxFrac(value: Double): Double = value - kotlin.math.floor(value)
+
 /**
  * Deterministic Android Canvas port of the supplied HTML I-04 and O-06 effects.
  * Particle locations are seeded once; every animated property is calculated from
@@ -47,7 +50,7 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
     }
     private val sparks = List(18) { i ->
         Spark(
-            i / 18.0 * TAU + (frac(sin(i * 11.7) * 43758.0) - .5) * .22,
+            i / 18.0 * FX_TAU + (frac(sin(i * 11.7) * 43758.0) - .5) * .22,
             (58.0 + frac(sin(i * 37.9) * 24634.0) * 104.0).toFloat(),
             (1.4 + frac(sin(i * 23.1) * 19532.0) * 2.1).toFloat(),
             .44 + frac(sin(i * 17.3) * 12345.0) * .28,
@@ -647,7 +650,6 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
         return if(end==text.length) text else text.substring(0,end)+"…"
     }
 
-    private fun frac(v:Double):Double=v-kotlin.math.floor(v)
     private fun inv(a:Double,b:Double,t:Double)=((t-a)/max(1e-5,b-a)).coerceIn(0.0,1.0)
     private fun smoother(a:Double,b:Double,t:Double):Double { val x=inv(a,b,t); return x*x*x*(x*(x*6-15)+10) }
     private fun pulse(a:Double,b:Double,t:Double):Double { val x=inv(a,b,t); return if(x<=0||x>=1) 0.0 else sin(x*PI) }
@@ -669,5 +671,5 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
     private fun lerp(a:Double,b:Double,t:Double)=a+(b-a)*t
     private fun withAlpha(color:Int,alpha:Double)=Color.argb((alpha.coerceIn(0.0,1.0)*255).toInt(),Color.red(color),Color.green(color),Color.blue(color))
 
-    companion object { private const val TAU=2.0*PI }
+    companion object { private const val FX_TAU=6.283185307179586 }
 }
