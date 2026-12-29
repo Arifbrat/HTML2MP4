@@ -116,7 +116,6 @@ class OfflineExportEngine(
             runCatching { EGL14.eglDestroySurface(display, eglSurface) }
             runCatching { EGL14.eglDestroyContext(display, eglContext) }
             runCatching { EGL14.eglReleaseThread() }
-            runCatching { EGL14.eglTerminate(display) }
         }
     }
 
@@ -130,16 +129,23 @@ class OfflineExportEngine(
         val cover = loadCover(config)
         val background = if (!config.bgIsVideo && config.bgUri != null) decodeImage(config.bgUri, 768) else cover
         val lyrics = config.lrcUri?.let { MediaParsers.readLrc(context.contentResolver, it) } ?: emptyList()
-        val videoFile = File(context.cacheDir, "offline-video-" + SystemClock.uptimeMillis() + ".mp4")
-        val audioFile = File(context.cacheDir, "offline-audio-" + SystemClock.uptimeMillis() + ".m4a")
-        val joinedFile = File(context.cacheDir, "offline-joined-" + SystemClock.uptimeMillis() + ".mp4")
+        cleanupStaleTemporaryFiles()
+        val videoFile = File.createTempFile("offline-video-", ".mp4", context.cacheDir)
+        val audioFile = File.createTempFile("offline-audio-", ".m4a", context.cacheDir)
+        val joinedFile = File.createTempFile("offline-joined-", ".mp4", context.cacheDir)
         var bgReader: BgVideoFrameReader? = null
         var published: Uri? = null
         try {
             if (config.bgIsVideo && config.bgUri != null) bgReader = BgVideoFrameReader(context, config.bgUri, 384)
             val audioResult = if (config.audioUri != null) {
                 onProgress(0, timeline.totalFrames, "Audio 48 kHz PCM və AAC-LC hazırlanır")
-                AudioTrackProcessor(context, timeline, cancelled).encodeToAac(config.audioUri, audioFile)
+                AudioTrackProcessor(context, timeline, cancelled) { done, total ->
+                    val completed = if (total > 0L) {
+                        (done * timeline.totalFrames / total).toInt().coerceIn(0, timeline.totalFrames)
+                    } else 0
+                    onProgress(completed, timeline.totalFrames, "Audio emalı: " +
+                        if (total > 0L) (done * 100L / total).toString() + "%" else "hazırlanır")
+                }.encodeToAac(config.audioUri, audioFile)
             } else null
             checkNotCancelled()
             val eq = audioResult?.frameFeatures ?: List(timeline.totalFrames) {
@@ -180,6 +186,15 @@ class OfflineExportEngine(
             videoFile.delete()
             audioFile.delete()
             joinedFile.delete()
+        }
+    }
+
+    private fun cleanupStaleTemporaryFiles() {
+        val cutoff = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
+        context.cacheDir.listFiles()?.forEach { file ->
+            if (file.name.startsWith("offline-") && file.lastModified() < cutoff) {
+                runCatching { file.delete() }
+            }
         }
     }
 
@@ -242,8 +257,8 @@ class OfflineExportEngine(
             config.resolution == ExportResolution.FHD_1080
         )
         val codec = choice.codec
-        val inputSurface = codec.createInputSurface()
-        val egl = EglOutput(inputSurface)
+        var inputSurface: Surface? = null
+        var egl: EglOutput? = null
         val shader = LiquidGlassShader()
         val overlays = OverlayRenderer(context)
         var muxer: MediaMuxer? = null
@@ -255,6 +270,9 @@ class OfflineExportEngine(
         val info = MediaCodec.BufferInfo()
         val hasLrc = lyrics.isNotEmpty()
         try {
+            inputSurface = codec.createInputSurface()
+            val outputEgl = EglOutput(inputSurface)
+            egl = outputEgl
             muxer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             shader.initialize(context)
             bgReader?.initializeGl()
@@ -298,6 +316,8 @@ class OfflineExportEngine(
                 }
             }
 
+            var lastProgressAt = 0L
+            var lastProgressPercent = -1
             for (frame in 0 until timeline.totalFrames) {
                 checkNotCancelled()
                 val time = timeline.frameTimeSec(frame)
@@ -350,12 +370,18 @@ class OfflineExportEngine(
                         lyricRowCount = lyricRowCount,
                         instantLrc = false
                     )
-                    egl.present(timeline.framePresentationTimeNs(frame))
+                    outputEgl.present(timeline.framePresentationTimeNs(frame))
                 } finally {
                     overlay.recycle()
                 }
                 drain(false)
-                onProgress(frame + 1, timeline.totalFrames, "Kadr " + (frame + 1) + " / " + timeline.totalFrames)
+                val now = SystemClock.elapsedRealtime()
+                val percent = (frame + 1) * 100 / timeline.totalFrames
+                if (percent != lastProgressPercent || now - lastProgressAt >= 200L) {
+                    onProgress(frame + 1, timeline.totalFrames, "Kadr " + (frame + 1) + " / " + timeline.totalFrames)
+                    lastProgressAt = now
+                    lastProgressPercent = percent
+                }
             }
             codec.signalEndOfInputStream()
             val deadline = SystemClock.elapsedRealtime() + 30_000L
@@ -369,10 +395,10 @@ class OfflineExportEngine(
             runCatching { overlays.release() }
             runCatching { shader.release() }
             runCatching { bgReader?.releaseGl() }
-            egl.close()
+            runCatching { egl?.close() }
             runCatching { codec.stop() }
             runCatching { codec.release() }
-            runCatching { inputSurface.release() }
+            runCatching { inputSurface?.release() }
             runCatching { if (muxerStarted) muxer?.stop() }
             runCatching { muxer?.release() }
         }
@@ -426,8 +452,9 @@ class OfflineExportEngine(
         if (pts.size != timeline.totalFrames || pts.isEmpty()) return false
         for (i in pts.indices) {
             val expected = timeline.framePresentationTimeNs(i) / 1000L
-            if (abs(pts[i] - expected) > 2L) return false
-            if (i > 0 && pts[i] - pts[i - 1] !in 16_665L..16_668L) return false
+            if (abs(pts[i] - expected) > 500L) return false
+            if (i > 0 && pts[i] <= pts[i - 1]) return false
+            if (i > 0 && pts[i] - pts[i - 1] !in 16_000L..17_500L) return false
         }
         return true
     }
