@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -18,6 +19,7 @@ class ExportService : Service() {
     private val cancelled = AtomicBoolean(false)
     private val worker = Executors.newSingleThreadExecutor()
     @Volatile private var exporting = false
+    private var exportStartedElapsed = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -39,6 +41,7 @@ class ExportService : Service() {
         exporting = true
         isExporting = true
         cancelled.set(false)
+        exportStartedElapsed = SystemClock.elapsedRealtime()
         createChannel()
         startAsForeground(buildNotification("İxrac hazırlanır", 0))
         val config = runCatching { ExportConfig.fromIntent(intent).validated() }.getOrElse {
@@ -56,7 +59,9 @@ class ExportService : Service() {
                     { cancelled.get() },
                     { completed, total, detail ->
                         val percent = if (total > 0) (completed * 100 / total).coerceIn(0, 100) else 0
-                        sendStatus(STATE_PROGRESS, completed, total, detail, null)
+                        val elapsed = SystemClock.elapsedRealtime() - exportStartedElapsed
+                        val eta = if (completed > 0 && total > completed) elapsed * (total - completed) / completed else -1L
+                        sendStatus(STATE_PROGRESS, completed, total, detail, null, elapsed, eta)
                         updateNotification(detail, percent)
                     }
                 ).export(config)
@@ -131,14 +136,27 @@ class ExportService : Service() {
         completed: Int,
         total: Int,
         message: String,
-        uri: String?
+        uri: String?,
+        elapsedMs: Long = 0L,
+        etaMs: Long = -1L
     ) {
+        getSharedPreferences("lgmp_tiktok_prefs_v2", MODE_PRIVATE).edit()
+            .putString("export_state", state)
+            .putInt("export_completed", completed)
+            .putInt("export_total", total)
+            .putString("export_message", message)
+            .putString("export_uri", uri)
+            .putLong("export_elapsed", elapsedMs)
+            .putLong("export_eta", etaMs)
+            .apply()
         val intent = Intent(ACTION_STATUS).setPackage(packageName).apply {
             putExtra(EXTRA_STATE, state)
             putExtra(EXTRA_COMPLETED, completed)
             putExtra(EXTRA_TOTAL, total)
             putExtra(EXTRA_MESSAGE, message)
             putExtra(EXTRA_URI, uri)
+            putExtra(EXTRA_ELAPSED, elapsedMs)
+            putExtra(EXTRA_ETA, etaMs)
         }
         sendBroadcast(intent)
     }
@@ -168,6 +186,8 @@ class ExportService : Service() {
         const val EXTRA_TOTAL = "total"
         const val EXTRA_MESSAGE = "message"
         const val EXTRA_URI = "uri"
+        const val EXTRA_ELAPSED = "elapsed_ms"
+        const val EXTRA_ETA = "eta_ms"
         const val STATE_PROGRESS = "progress"
         const val STATE_CANCELLING = "cancelling"
         const val STATE_CANCELLED = "cancelled"
