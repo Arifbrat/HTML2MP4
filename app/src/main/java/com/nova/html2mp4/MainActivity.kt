@@ -109,6 +109,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
     private var previewPlaying = false
     private var previewAudioComplete = false
     private var previewAudioPrepared = false
+    private var previewRecoveryAttempts = 0
     private var previewSurfaceActive = false
     private var isResumedState = false
     private var activeTab = TAB_HOME
@@ -1156,6 +1157,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
         when (requestCode) {
             PICK_AUDIO -> {
                 audioUri = uri
+                previewRecoveryAttempts = 0
                 val id3 = runCatching { MediaParsers.readId3(this, uri) }.getOrNull()
                 if (!id3?.title.isNullOrBlank()) titleEdit?.setText(id3?.title)
                 else titleEdit?.setText(originalName.substringBeforeLast('.', originalName).take(100))
@@ -1266,7 +1268,15 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 handler.removeCallbacks(previewTick)
                 if (mediaPlayer === player) mediaPlayer = null
                 runCatching { player.release() }
-                toast("Musiqi önizləməsi açıla bilmədi (kod $what/$extra).")
+                if (previewRecoveryAttempts < 1 && audioUri == uri) {
+                    previewRecoveryAttempts++
+                    Log.w("HTML2MP4", "Retrying audio preview initialization after media-server error")
+                    handler.postDelayed({
+                        if (audioUri == uri && mediaPlayer == null) resetPreviewPlayer()
+                    }, 300L)
+                } else {
+                    toast("Musiqi önizləməsi açıla bilmədi (kod $what/$extra). Yenidən musiqi seçin.")
+                }
                 true
             }
             previewTimeSec = 0.0
@@ -1350,6 +1360,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 player.seekTo(startMs.toInt())
                 player.setVolume(readVolume(), readVolume())
                 player.start()
+                previewRecoveryAttempts = 0
                 previewStartOffset = previewTimeSec
                 previewStartRealtime = SystemClock.elapsedRealtime()
                 previewPlaying = true
