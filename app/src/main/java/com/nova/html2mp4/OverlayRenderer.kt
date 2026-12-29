@@ -875,6 +875,7 @@ class OverlayRenderer(context: Context) {
             return
         }
 
+        val cssMaxW = maxWidth / max(cssScale, 0.01f)
         val gapCss = if (isLrc) (gapBaseCss * 0.04f).coerceIn(24f, 42f) else (gapBaseCss * 0.032f).coerceIn(28f, 48f)
         val gap = gapCss * cssScale
         val dist = textWidth + gap
