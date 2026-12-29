@@ -374,8 +374,8 @@ object MediaParsers {
             screenPaint.shader = RadialGradient(
                 x, y, radius,
                 intArrayOf(
-                    rgba(alpha, ink[0], ink[1], ink[2]),
-                    rgba(alpha * .4, ink[0], ink[1], ink[2]),
+                    rgba(alpha, Color.red(ink), Color.green(ink), Color.blue(ink)),
+                    rgba(alpha * .4, Color.red(ink), Color.green(ink), Color.blue(ink)),
                     Color.TRANSPARENT
                 ),
                 floatArrayOf(0f, .68f, 1f),
