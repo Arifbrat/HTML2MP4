@@ -47,7 +47,7 @@ jobs:
           test -s release.keystore
 
       - name: Build signed release APK
-        if: env.HAS_RELEASE_SIGNING == 'true'
+        if: env.HAS_RELEASE_SIGNING == 'true' && github.ref == 'refs/heads/main'
         env:
           ANDROID_KEYSTORE_PATH: release.keystore
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -55,20 +55,16 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: gradle --no-daemon lintRelease assembleRelease
 
-      - name: Build debug APK when release signing is not configured
-        if: env.HAS_RELEASE_SIGNING != 'true' && github.ref == 'refs/heads/main'
-        run: gradle --no-daemon lintDebug assembleDebug
-
-      - name: Build native branch without publishing a release
-        if: github.ref != 'refs/heads/main'
+      - name: Build debug APK for native branch or unsigned main configuration
+        if: (github.ref == 'refs/heads/native-offline-export-engine') || (github.ref == 'refs/heads/main' && env.HAS_RELEASE_SIGNING != 'true')
         run: gradle --no-daemon lintDebug assembleDebug
 
       - name: Select APK for GitHub Release
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/native-offline-export-engine'
         id: release_apk
         shell: bash
         run: |
-          if [ "${HAS_RELEASE_SIGNING}" = "true" ]; then
+          if [ "${HAS_RELEASE_SIGNING}" = "true" ] && [ "${GITHUB_REF}" = "refs/heads/main" ]; then
             APK_PATH="app/build/outputs/apk/release/app-release.apk"
             BUILD_KIND="signed release"
           else
@@ -77,22 +73,32 @@ jobs:
           fi
           test -s "$APK_PATH"
           sha256sum "$APK_PATH" > "$APK_PATH.sha256"
+          if [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            RELEASE_TAG="v1.1.${GITHUB_RUN_NUMBER}"
+            RELEASE_NAME="HTML2MP4 v1.1.${GITHUB_RUN_NUMBER}"
+          else
+            RELEASE_TAG="native-v1.1.${GITHUB_RUN_NUMBER}"
+            RELEASE_NAME="HTML2MP4 Native Preview v1.1.${GITHUB_RUN_NUMBER}"
+          fi
           echo "path=$APK_PATH" >> "$GITHUB_OUTPUT"
           echo "kind=$BUILD_KIND" >> "$GITHUB_OUTPUT"
+          echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          echo "release_name=$RELEASE_NAME" >> "$GITHUB_OUTPUT"
           {
             echo "### APK publication"
             echo "- Destination: GitHub Releases"
             echo "- Build: $BUILD_KIND"
             echo "- APK: $APK_PATH"
+            echo "- Release: $RELEASE_TAG"
             echo "- SHA-256: $(cut -d ' ' -f 1 "$APK_PATH.sha256")"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Publish APK directly in GitHub Releases
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/native-offline-export-engine'
         uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
-          tag_name: "v1.1.${{ github.run_number }}"
-          name: "HTML2MP4 v1.1.${{ github.run_number }}"
+          tag_name: ${{ steps.release_apk.outputs.tag }}
+          name: ${{ steps.release_apk.outputs.release_name }}
           target_commitish: ${{ github.sha }}
           generate_release_notes: true
           body: |
@@ -100,10 +106,10 @@ jobs:
 
             Build növü: ${{ steps.release_apk.outputs.kind }}.
 
-            ${{ env.HAS_RELEASE_SIGNING == 'true' && 'Bu APK layihənin daimi release açarı ilə imzalanıb.' || 'Bu, GitHub runner-in müvəqqəti debug açarı ilə imzalanmış test APK-sidir. Növbəti versiyanı yeniləmək üçün daimi release signing açarı konfiqurasiya edilməlidir; əks halda əvvəlki APK silinməlidir.' }}
+            ${{ env.HAS_RELEASE_SIGNING == 'true' && github.ref == 'refs/heads/main' && 'Bu APK layihənin daimi release açarı ilə imzalanıb.' || 'Bu, GitHub runner-in müvəqqəti debug açarı ilə imzalanmış test APK-sidir. Yeniləmə zamanı əvvəlki debug imzası ilə uyğunluq olmaya bilər.' }}
           draft: false
-          prerelease: ${{ env.HAS_RELEASE_SIGNING != 'true' }}
-          make_latest: ${{ env.HAS_RELEASE_SIGNING == 'true' }}
+          prerelease: ${{ github.ref != 'refs/heads/main' || env.HAS_RELEASE_SIGNING != 'true' }}
+          make_latest: ${{ github.ref == 'refs/heads/main' && env.HAS_RELEASE_SIGNING == 'true' }}
           fail_on_unmatched_files: true
           files: |
             ${{ steps.release_apk.outputs.path }}
