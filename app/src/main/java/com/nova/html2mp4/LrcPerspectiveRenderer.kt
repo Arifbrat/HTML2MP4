@@ -50,6 +50,7 @@ class LrcPerspectiveRenderer(private val context: Context) {
     private var screenWidth = 1
     private var screenHeight = 1
     private var maximumWidth = 1f
+    private var textCenterX = 1f
     private var textCenterY = 1f
 
     fun initialize() {
@@ -93,12 +94,16 @@ class LrcPerspectiveRenderer(private val context: Context) {
         scale = if (formatMode == VideoFormatMode.PORTRAIT_916) width / 400f else height / 400f
         val vertical = formatMode == VideoFormatMode.PORTRAIT_916
         fontPx = (if (vertical) 34f else 29f) * scale
-        maximumWidth = if (vertical) width * 0.86f else width * 0.50f
+        maximumWidth = if (vertical) {
+            width * 0.86f
+        } else {
+            min(width * 0.44f, fontPx * 17f * 0.60f)
+        }
+        textCenterX = if (vertical) width * 0.5f else width * 0.25f
         val cssHeight = height / scale
         val lyricHeight = if (vertical) (cssHeight * 0.16f).coerceIn(84f, 140f) * scale else height * 0.62f
         val stagePad = if (vertical) 36f * scale else 0f
-        textCenterY = if (vertical) stagePad + lyricHeight * 0.5f else height * 0.5f
-        if (!vertical) textCenterY = height * 0.50f
+        textCenterY = if (vertical) stagePad + lyricHeight * 0.5f else height * 0.50f
 
         val nextLineTime = lines.getOrNull(active + 1)?.timeSec ?: (lines[active].timeSec + 1.2)
         val lineDuration = (nextLineTime - lines[active].timeSec).coerceAtLeast(0.12)
@@ -193,7 +198,7 @@ class LrcPerspectiveRenderer(private val context: Context) {
         val mvpLocation = GLES30.glGetUniformLocation(program, "uMvp")
 
         rows.forEachIndexed { rowIndex, row ->
-            var x = -rowWidths[rowIndex] * 0.5f
+            var x = textCenterX - rowWidths[rowIndex] * 0.5f
             val rowTop = topStart + rowIndex * lineHeight
             row.forEach { wordIndex ->
                 val tex = textures[wordIndex]
