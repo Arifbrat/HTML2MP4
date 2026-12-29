@@ -20,6 +20,7 @@ Requirements: JDK 17, Android SDK for compile SDK 35, and Gradle 8.9.
 ```bash
 python3 scripts/validate_html.py
 ./gradlew lintDebug
+./gradlew testDebugUnitTest
 ./gradlew assembleDebug
 ```
 
@@ -39,7 +40,7 @@ The release build uses a persistent keystore when `ANDROID_KEYSTORE_PATH`, `ANDR
 
 ## Rendering fidelity
 
-The native renderer is calibrated against the bundled HTML reference, but pixel-identical output cannot be promised across all Android GPUs, codec implementations, font rasterizers and device-specific color pipelines. A true pixel-diff acceptance run requires reference screenshots and exported frames generated with matching dimensions, timestamps, assets and runtime conditions.
+The native renderer is being calibrated against the supplied HTML reference. The reference HTML itself and matching Chromium screenshots are not present in this branch, so pixel-identical output cannot yet be independently verified. Even with those references, Android GPU, codec, font-rasterizer and color-pipeline differences may remain. A true pixel-diff acceptance run requires the original HTML and screenshots plus exported frames generated with matching dimensions, timestamps, assets and runtime conditions.
 
 ## Releases
 
