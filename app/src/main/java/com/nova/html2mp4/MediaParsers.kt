@@ -8,6 +8,10 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.BlurMaskFilter
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.Typeface
 import android.graphics.RadialGradient
 import android.graphics.Shader
 import android.net.Uri
@@ -16,13 +20,14 @@ import java.nio.charset.Charset
 import java.nio.charset.StandardCharsets
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
-import kotlin.random.Random
+import kotlin.math.roundToInt
 
 data class LyricLine(val timeSec: Double, val text: String)
 data class Id3Metadata(val title: String? = null, val artist: String? = null, val cover: Bitmap? = null)
@@ -295,74 +300,169 @@ object MediaParsers {
                 t < 2.0 / 3.0 -> p + (q - p) * (2.0 / 3.0 - t) * 6.0
                 else -> p
             }
-            return (value * 255.0).toInt().coerceIn(0, 255)
+            return (value * 255.0).roundToInt().coerceIn(0, 255)
         }
         return intArrayOf(channel(h + 1.0 / 3.0), channel(h), channel(h - 1.0 / 3.0))
     }
 
-    fun createDefaultCover(size: Int = 1024): Bitmap {
-        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    fun createDefaultCover(
+        size: Int = 1024,
+        lightTypeface: Typeface = Typeface.create("sans-serif-light", Typeface.NORMAL),
+        regularTypeface: Typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+    ): Bitmap {
+        val edge = 1024
+        val bitmap = Bitmap.createBitmap(edge, edge, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        paint.shader = LinearGradient(0f, 0f, size.toFloat(), size.toFloat(),
+        val screenPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+            xfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
+        }
+        val base = LinearGradient(
+            0f, 0f, edge.toFloat(), edge.toFloat(),
             intArrayOf(Color.rgb(4, 26, 32), Color.rgb(9, 43, 53), Color.rgb(20, 23, 36), Color.rgb(6, 10, 22)),
-            floatArrayOf(0f, 0.32f, 0.62f, 1f), Shader.TileMode.CLAMP)
-        canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), paint)
-        paint.shader = RadialGradient(size * .18f, size * .46f, size * .48f,
-            intArrayOf(Color.argb(174, 64, 218, 214), Color.argb(87, 18, 118, 136), Color.TRANSPARENT),
-            floatArrayOf(0f, .45f, 1f), Shader.TileMode.CLAMP)
-        canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), paint)
-        paint.shader = RadialGradient(size * .56f, size * .50f, size * .40f,
-            intArrayOf(Color.argb(158, 244, 158, 108), Color.argb(82, 198, 98, 84), Color.TRANSPARENT),
-            null, Shader.TileMode.CLAMP)
-        canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), paint)
-        paint.shader = RadialGradient(size * .84f, size * .28f, size * .42f,
-            intArrayOf(Color.argb(112, 104, 96, 192), Color.argb(56, 46, 56, 128), Color.TRANSPARENT),
-            floatArrayOf(0f, .55f, 1f), Shader.TileMode.CLAMP)
-        canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), paint)
+            floatArrayOf(0f, .32f, .62f, 1f), Shader.TileMode.CLAMP
+        )
+        paint.shader = base
+        canvas.drawRect(0f, 0f, edge.toFloat(), edge.toFloat(), paint)
+
+        paint.shader = RadialGradient(
+            edge * .18f, edge * .46f, edge * .48f,
+            intArrayOf(Color.argb(173, 64, 218, 214), Color.argb(87, 18, 118, 136), Color.argb(0, 6, 20, 28)),
+            floatArrayOf(0f, .45f, 1f), Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, edge.toFloat(), edge.toFloat(), paint)
+        paint.shader = RadialGradient(
+            edge * .56f, edge * .50f, edge * .40f,
+            intArrayOf(Color.argb(158, 244, 158, 108), Color.argb(82, 198, 98, 84), Color.argb(0, 18, 12, 26)),
+            floatArrayOf(0f, .40f, 1f), Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, edge.toFloat(), edge.toFloat(), paint)
+        paint.shader = RadialGradient(
+            edge * .84f, edge * .28f, edge * .42f,
+            intArrayOf(Color.argb(112, 104, 96, 192), Color.argb(56, 46, 56, 128), Color.argb(0, 6, 10, 22)),
+            floatArrayOf(0f, .55f, 1f), Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, edge.toFloat(), edge.toFloat(), paint)
         paint.shader = null
-        val random = Random(4207)
-        paint.style = Paint.Style.FILL
-        repeat(36) { i ->
-            val left = i < 22
-            val x = if (left) random.nextFloat() * size * .44f else size * .44f + random.nextFloat() * size * .52f
-            val y = size * .08f + random.nextFloat() * size * .84f
-            val radius = 20f + random.nextFloat() * 74f
-            val color = if (left) Color.rgb(42, 196, 204) else Color.rgb(244, 162, 118)
-            paint.shader = RadialGradient(x, y, radius, intArrayOf(Color.argb(48, Color.red(color), Color.green(color), Color.blue(color)), Color.TRANSPARENT), null, Shader.TileMode.CLAMP)
-            canvas.drawCircle(x, y, radius, paint)
+
+        var seed = 4207L
+        fun random(): Double {
+            seed = (seed * 16807L) % 2147483647L
+            return (seed - 1L).toDouble() / 2147483646.0
         }
-        paint.shader = null
-        paint.style = Paint.Style.STROKE
+        fun rand(): Float = random().toFloat()
+        fun rgba(alpha: Double, red: Int, green: Int, blue: Int): Int =
+            Color.argb((alpha.coerceIn(0.0, 1.0) * 255.0).roundToInt(), red, green, blue)
+
+        canvas.save()
+        repeat(36) { index ->
+            val isLeft = index < 22
+            val x = if (isLeft) rand() * edge * .44f else edge * .44f + rand() * edge * .52f
+            val y = edge * .08f + rand() * edge * .84f
+            val radius = 20f + rand() * 74f
+            val color = if (isLeft) {
+                if (index % 3 == 0) intArrayOf(148, 252, 244) else intArrayOf(42, 196, 204)
+            } else {
+                when (index % 3) {
+                    0 -> intArrayOf(244, 162, 118)
+                    1 -> intArrayOf(182, 112, 188)
+                    else -> intArrayOf(78, 108, 210)
+                }
+            }
+            val alpha = .07 + random() * .22
+            val ink = paintColor(color)
+            screenPaint.shader = RadialGradient(
+                x, y, radius,
+                intArrayOf(
+                    rgba(alpha, ink[0], ink[1], ink[2]),
+                    rgba(alpha * .4, ink[0], ink[1], ink[2]),
+                    Color.TRANSPARENT
+                ),
+                floatArrayOf(0f, .68f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            canvas.drawCircle(x, y, radius, screenPaint)
+        }
+
+        val rainPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            maskFilter = BlurMaskFilter(1.1f, BlurMaskFilter.Blur.NORMAL)
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.BUTT
+        }
         repeat(120) {
-            val x = random.nextFloat() * size
-            val y = random.nextFloat() * size
-            paint.color = if (x < size * .44f) Color.argb(34, 176, 248, 248) else Color.argb(22, 235, 212, 204)
-            paint.strokeWidth = .8f + random.nextFloat() * 1.4f
-            canvas.drawLine(x, y, x + (random.nextFloat() - .5f) * 3.5f, y + 18f + random.nextFloat() * 82f, paint)
+            val x = rand() * edge
+            val y = rand() * edge
+            val len = 18f + rand() * 82f
+            val alpha = if (x < edge * .44f) .06 + random() * .14 else .03 + random() * .08
+            rainPaint.color = if (x < edge * .44f) rgba(alpha, 176, 248, 248) else rgba(alpha, 235, 212, 204)
+            rainPaint.strokeWidth = .8f + rand() * 1.4f
+            val dx = (rand() - .5f) * 3.5f
+            canvas.drawLine(x, y, x + dx, y + len, rainPaint)
         }
-        paint.style = Paint.Style.FILL
+        rainPaint.maskFilter = null
+
+        val dropPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         repeat(170) {
-            val x = random.nextFloat() * size
-            val y = random.nextFloat() * size
-            val radius = 1.2f + random.nextFloat() * 4.2f
-            paint.color = if (x < size * .46f) Color.argb(60, 202, 254, 252) else Color.argb(42, 248, 220, 206)
-            canvas.drawOval(x - radius, y - radius * 1.15f, x + radius, y + radius * 1.15f, paint)
+            val x = rand() * edge
+            val y = rand() * edge
+            val radius = 1.2f + rand() * 4.2f
+            val alpha = .08 + random() * .34
+            dropPaint.color = if (x < edge * .46f) rgba(alpha, 202, 254, 252) else rgba(alpha * .7, 248, 220, 206)
+            canvas.drawOval(
+                x - radius * .82f, y - radius * 1.15f,
+                x + radius * .82f, y + radius * 1.15f, dropPaint
+            )
         }
-        paint.shader = RadialGradient(size * .5f, size * .5f, size * .76f,
-            intArrayOf(Color.TRANSPARENT, Color.argb(184, 2, 5, 12)), null, Shader.TileMode.CLAMP)
-        canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), paint)
+        canvas.restore()
+
+        paint.shader = RadialGradient(
+            edge * .50f, edge * .50f, edge * .76f,
+            intArrayOf(Color.TRANSPARENT, Color.argb(184, 2, 5, 12)),
+            floatArrayOf(0f, 1f), Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, edge.toFloat(), edge.toFloat(), paint)
         paint.shader = null
         paint.color = Color.argb(235, 245, 250, 255)
-        paint.textAlign = Paint.Align.CENTER
-        paint.textSize = size * .055f
-        paint.typeface = android.graphics.Typeface.create("sans-serif-light", android.graphics.Typeface.NORMAL)
-        canvas.drawText("M I D N I G H T", size / 2f, size * .815f, paint)
+        paint.textAlign = Paint.Align.LEFT
+        paint.textSize = 44f
+        paint.typeface = lightTypeface
+        paint.setShadowLayer(18f, 0f, 0f, Color.argb(115, 0, 0, 0))
+        drawSpacedText(canvas, paint, "MIDNIGHT", edge * .815f, 19f, edge * .5f)
         paint.color = Color.argb(214, 232, 240, 248)
-        paint.textSize = size * .032f
-        paint.typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.NORMAL)
-        canvas.drawText("E C H O E S", size / 2f, size * .870f, paint)
+        paint.textSize = 24f
+        paint.typeface = regularTypeface
+        drawSpacedText(canvas, paint, "ECHOES", edge * .870f, 14f, edge * .5f)
         paint.clearShadowLayer()
-        return bitmap
+
+        val pixels = IntArray(edge * edge)
+        bitmap.getPixels(pixels, 0, edge, 0, 0, edge, edge)
+        for (i in pixels.indices) {
+            val pixel = pixels[i]
+            val noise = ((random() - .5) * 10.0).roundToInt()
+            pixels[i] = Color.argb(
+                Color.alpha(pixel),
+                (Color.red(pixel) + noise).coerceIn(0, 255),
+                (Color.green(pixel) + noise).coerceIn(0, 255),
+                (Color.blue(pixel) + noise).coerceIn(0, 255)
+            )
+        }
+        bitmap.setPixels(pixels, 0, edge, 0, 0, edge, edge)
+        if (size == edge) return bitmap
+        val scaled = Bitmap.createScaledBitmap(bitmap, size, size, true)
+        if (scaled !== bitmap) bitmap.recycle()
+        return scaled
+    }
+
+    private fun paintColor(rgb: IntArray): Int = Color.rgb(rgb[0], rgb[1], rgb[2])
+
+    private fun drawSpacedText(canvas: Canvas, paint: Paint, text: String, y: Float, gap: Float, centerX: Float) {
+        val widths = text.map { paint.measureText(it.toString()) }
+        val total = widths.sum() + gap * (text.length - 1)
+        var x = centerX - total * .5f
+        text.forEachIndexed { index, char ->
+            val width = widths[index]
+            canvas.drawText(char.toString(), x + width * .5f, y, paint)
+            x += width + gap
+        }
     }
 }
