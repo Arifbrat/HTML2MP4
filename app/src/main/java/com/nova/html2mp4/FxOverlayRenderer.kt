@@ -63,7 +63,7 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
             return introStageScale(timeSec)
         }
         if (!config.fxIntroEnabled && timeSec < ExactTimeline.FALLBACK_INTRO_DUR) {
-            return (.94 + .06 * smooth5(timeSec / ExactTimeline.FALLBACK_INTRO_DUR)).toFloat()
+            return (.94 + .06 * exp5(inv(0.0, ExactTimeline.FALLBACK_INTRO_DUR, timeSec))).toFloat()
         }
         if (config.fxOutroEnabled) {
             val outroStart = max(0.0, sequenceDurationSec - ExactTimeline.OUTRO_DUR)
@@ -74,7 +74,7 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
 
     fun introStageScale(t: Double): Float {
         val x = inv(ExactTimeline.INTRO_OPEN_T, ExactTimeline.INTRO_DUR, t)
-        return lerp(.94, 1.0, out5(x)).toFloat()
+        return lerp(.94, 1.0, exp5(x)).toFloat()
     }
 
     fun outroStageScale(localTime: Double): Float {
@@ -233,7 +233,7 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
         val alpha = (endFade * smoother(.38, .64, t)).toFloat()
         if (alpha <= .005f) return
         val tap = when {
-            t in 2.26..2.33 -> lerp(1.0, .88, out3(inv(2.26, 2.33, t)))
+            t in 2.26..2.33 -> lerp(1.0, .88, exp3(inv(2.26, 2.33, t)))
             t in 2.33..2.46 -> lerp(.88, 1.0, spring(inv(2.33, 2.46, t)))
             else -> 1.0
         }
@@ -278,7 +278,7 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
         var x = textLeft
         for (index in 0 until min(typed, handle.length)) {
             val char = handle[index].toString()
-            val local = out5(inv(schedules[index], schedules[index] + .07, t))
+            val local = exp5(inv(schedules[index], schedules[index] + .07, t))
             fill.color = withAlpha(if (char == "@") bright else Color.rgb(248, 251, 255), alpha * local)
             canvas.drawText(char, x, r.centerY() + fill.textSize * .34f, fill)
             x += fill.measureText(char)
