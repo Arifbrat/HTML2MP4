@@ -1,0 +1,7 @@
+Build status: SOURCE PACKAGE ONLY
+
+The native Kotlin/OpenGL ES 3.0 source is prepared. The original HTML fragment shader source is copied byte-for-byte to app/src/main/assets/shaders/liquid_glass.frag.
+
+No Android SDK, Gradle executable, Android emulator, or connected Android phone was available in the working environment. Therefore no APK was built and no native-device screenshot comparison was completed.
+
+Do not treat the HTML reference screenshots or comparator self-tests as evidence of native 1:1 parity. The strict screenshot test must be run on the target phone using the instructions in test/visual-parity/README.md.

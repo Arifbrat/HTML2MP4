@@ -1,0 +1,20 @@
+{
+  "html_path": "/mnt/data/liquid_glass_player (9).html",
+  "html_sha256": "c4b5319cd07307046e9c839bb8679a48e5e18e10ce9564a1412a04b1702b911c",
+  "state": "player",
+  "css_viewport": {
+    "width": 393,
+    "height": 873
+  },
+  "device_scale_factor": 2.75,
+  "screenshot_size_px": {
+    "width": 1080.75,
+    "height": 2400.75
+  },
+  "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/144.0.0.0 Safari/537.36",
+  "document_classes": {
+    "html": "",
+    "body": "frame-916"
+  },
+  "note": "Desktop Chromium baseline only; use same-device Android captures for strict parity."
+}
