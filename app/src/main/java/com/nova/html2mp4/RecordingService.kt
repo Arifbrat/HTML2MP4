@@ -68,6 +68,7 @@ class RecordingService : Service() {
         @Volatile var lastWebPerf: String = ""
         @Volatile var lastEncoderProfile: String = ""
         @Volatile var lastDisplayRefreshRate: Float = 0f
+        @Volatile var lastFrameTiming: String = ""
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -94,6 +95,7 @@ class RecordingService : Service() {
         lastWebPerf = ""
         lastEncoderProfile = ""
         lastDisplayRefreshRate = 0f
+        lastFrameTiming = ""
         sendStatus("preparing", "Qeyd sistemi hazırlanır")
         try {
             val notification = buildNotification("HTML səhifəsi qeydə alınır")
@@ -180,6 +182,7 @@ class RecordingService : Service() {
                         val diagnosticsText = listOfNotNull(
                             lastWebPerf.takeIf { it.isNotBlank() },
                             lastEncoderProfile.takeIf { it.isNotBlank() },
+                            lastFrameTiming.takeIf { it.isNotBlank() },
                             if (lastDisplayRefreshRate > 0f) String.format(Locale.US, "ekran %.2f Hz", lastDisplayRefreshRate) else null
                         ).joinToString("; ")
                         val report = listOfNotNull(
@@ -1241,7 +1244,6 @@ private class ProjectionCropRenderer(
         private const val EGL_RECORDABLE_ANDROID = 0x3142
         private const val OUTPUT_FPS = 60L
         private const val FRAME_INTERVAL_NS = (1_000_000_000L + OUTPUT_FPS - 1L) / OUTPUT_FPS
-        private const val DEADLINE_TOLERANCE_NS = 2_000_000L
         private const val FRAME_INTERVAL_MS_NUMERATOR = 1_000L
         private const val VERTEX_SHADER = """
             attribute vec4 aPosition;
@@ -1275,26 +1277,37 @@ private class ProjectionCropRenderer(
     // Android 13+ exposes the compositor's FrameTimeline. Use its expected
     // presentation time/deadline (the same scheduling model used by advanced
     // screen recorders); retain the FrameCallback path for Android 10–12.
+    // Quantize Choreographer callbacks to a monotonic 60 FPS output grid.
+    // This avoids FrameTimeline slot jumps and per-callback collection allocations.
     private val vsyncFrameCallback = android.view.Choreographer.FrameCallback { frameTimeNanos ->
-        onVsyncFrame(frameTimeNanos, frameTimeNanos, Long.MAX_VALUE)
-    }
-    private val frameTimelineVsyncCallback = android.view.Choreographer.VsyncCallback { frameData ->
-        val nowNs = System.nanoTime()
-        val targetNs = nextOutputDeadlineNs
-        // FrameData can expose several compositor-approved presentation choices.
-        // Pick the earliest one that meets our 60 FPS deadline and is still feasible.
-        val timeline = frameData.frameTimelines
-            .filter { candidate ->
-                candidate.deadlineNanos > nowNs &&
-                    (targetNs == 0L || candidate.expectedPresentationTimeNanos + DEADLINE_TOLERANCE_NS >= targetNs)
+        if (!released.get() && !renderingStopped && !renderFailed.get()) {
+            try {
+                val lagNs = (System.nanoTime() - frameTimeNanos).coerceAtLeast(0L)
+                updateMax(maxVsyncLagNs, lagNs)
+                if (gridOriginNs == 0L && frameAvailable.get()) {
+                    gridOriginNs = frameTimeNanos
+                    lastSlotIndex = -1L
+                }
+                if (gridOriginNs != 0L) {
+                    val elapsedNs = (frameTimeNanos - gridOriginNs).coerceAtLeast(0L)
+                    val slotIndex = (elapsedNs + 4_000_000L) / FRAME_INTERVAL_NS
+                    if (slotIndex > lastSlotIndex) {
+                        val slotPresentationNs = gridOriginNs + slotIndex * FRAME_INTERVAL_NS
+                        renderFrameAt(slotPresentationNs)
+                        lastSlotIndex = slotIndex
+                    }
+                }
+            } catch (error: Exception) {
+                if (renderFailed.compareAndSet(false, true)) {
+                    Log.e("HTML2MP4", "Fixed 60 FPS projection grid failed", error)
+                    onFailure(IllegalStateException("Ekran görüntüsü 60 FPS zaman cədvəli ilə emal edilə bilmədi", error))
+                }
+            } finally {
+                if (!released.get() && !renderingStopped && !renderFailed.get()) {
+                    choreographer?.postFrameCallback(this)
+                }
             }
-            .minByOrNull { it.expectedPresentationTimeNanos }
-            ?: frameData.preferredFrameTimeline
-        onVsyncFrame(
-            frameData.frameTimeNanos,
-            timeline.expectedPresentationTimeNanos,
-            timeline.deadlineNanos
-        )
+        }
     }
     // Keep SurfaceTexture callbacks flowing while the GL thread renders/swaps 720p frames.
     // SurfaceTexture notifications are tiny, latency-sensitive callbacks.
@@ -1320,6 +1333,12 @@ private class ProjectionCropRenderer(
     private val eglSwapDurationTotalNs = AtomicLong(0L)
     private val eglSwapDurationMaxNs = AtomicLong(0L)
     private val slowEglSwapCount = AtomicLong(0L)
+    private val maxVsyncLagNs = AtomicLong(0L)
+    private val totalUpdateTexNs = AtomicLong(0L)
+    private val maxUpdateTexNs = AtomicLong(0L)
+    private val updateTexCount = AtomicLong(0L)
+    private var gridOriginNs = 0L
+    private var lastSlotIndex = -1L
 
     data class Stats(
         val sourceFps: Double = 0.0,
@@ -1330,7 +1349,9 @@ private class ProjectionCropRenderer(
         val maxEglSwapMs: Double = 0.0,
         val slowEglSwapCount: Long = 0L,
         val sourceLongGaps: Long = 0L,
-        val maxSourceGapMs: Double = 0.0
+        val maxSourceGapMs: Double = 0.0,
+        val maxVsyncLagMs: Double = 0.0,
+        val maxUpdateTexMs: Double = 0.0
     )
 
     fun snapshot(): Stats {
@@ -1359,8 +1380,18 @@ private class ProjectionCropRenderer(
             maxEglSwapMs = eglSwapDurationMaxNs.get() / 1_000_000.0,
             slowEglSwapCount = slowEglSwapCount.get(),
             sourceLongGaps = sourceLongGapCount.get(),
-            maxSourceGapMs = sourceMaxGapNs.get() / 1_000_000.0
-        )
+            maxSourceGapMs = sourceMaxGapNs.get() / 1_000_000.0,
+            maxVsyncLagMs = maxVsyncLagNs.get() / 1_000_000.0,
+            maxUpdateTexMs = maxUpdateTexNs.get() / 1_000_000.0
+        ).also { stats ->
+            lastFrameTiming = String.format(
+                Locale.US,
+                "VSync gecikmə maks %.2f ms, updateTexImage maks/orta %.2f/%.2f ms",
+                stats.maxVsyncLagMs,
+                stats.maxUpdateTexMs,
+                if (updateTexCount.get() > 0L) totalUpdateTexNs.get() / updateTexCount.get().toDouble() / 1_000_000.0 else 0.0
+            )
+        }
     }
 
     private var eglDisplay: android.opengl.EGLDisplay = android.opengl.EGL14.EGL_NO_DISPLAY
@@ -1663,59 +1694,14 @@ private class ProjectionCropRenderer(
         return program
     }
 
-    /**
-     * FrameTimeline is the compositor's authoritative presentation schedule.
-     * On Android 13+ use its expected presentation timestamp and deadline instead
-     * of guessing from callback arrival time. This keeps 60 FPS encoder PTS aligned
-     * with SurfaceFlinger and avoids submitting against an already-missed VSync.
-     * Android 10–12 use the compatible FrameCallback fallback.
-     */
     private fun postNextVsyncCallback() {
-        val scheduler = choreographer ?: return
-        if (android.os.Build.VERSION.SDK_INT >= 33) {
-            scheduler.postVsyncCallback(frameTimelineVsyncCallback)
-        } else {
-            scheduler.postFrameCallback(vsyncFrameCallback)
-        }
+        choreographer?.postFrameCallback(vsyncFrameCallback)
     }
 
-    private fun onVsyncFrame(
-        frameTimeNanos: Long,
-        expectedPresentationTimeNanos: Long,
-        deadlineNanos: Long
-    ) {
-        if (released.get() || renderingStopped || renderFailed.get()) return
-        try {
-            val presentationTimeNs = expectedPresentationTimeNanos
-                .takeIf { it > 0L } ?: frameTimeNanos
-            if (nextOutputDeadlineNs == 0L) {
-                nextOutputDeadlineNs = presentationTimeNs
-            }
-            if (presentationTimeNs + DEADLINE_TOLERANCE_NS >= nextOutputDeadlineNs) {
-                // Use the selected timeline unless its deadline has passed. Keep EGL
-                // timestamps strictly increasing even if a callback arrives late.
-                val safePresentationNs = if (lastPresentationNs > 0L) {
-                    maxOf(presentationTimeNs, lastPresentationNs + 1_000_000L)
-                } else {
-                    presentationTimeNs
-                }
-                renderFrameAt(safePresentationNs)
-                nextOutputDeadlineNs += FRAME_INTERVAL_NS
-
-                // Skip expired output slots; never burst several frames into codec.
-                while (nextOutputDeadlineNs <= presentationTimeNs) {
-                    nextOutputDeadlineNs += FRAME_INTERVAL_NS
-                }
-            }
-        } catch (error: Exception) {
-            if (renderFailed.compareAndSet(false, true)) {
-                Log.e("HTML2MP4", "FrameTimeline projection rendering failed", error)
-                onFailure(IllegalStateException("Ekran görüntüsü FrameTimeline ilə sinxron emal edilə bilmədi", error))
-            }
-        } finally {
-            if (!released.get() && !renderingStopped && !renderFailed.get()) {
-                postNextVsyncCallback()
-            }
+    private fun updateMax(target: AtomicLong, value: Long) {
+        while (true) {
+            val previous = target.get()
+            if (value <= previous || target.compareAndSet(previous, value)) return
         }
     }
 
@@ -1723,7 +1709,12 @@ private class ProjectionCropRenderer(
         val texture = surfaceTexture ?: return
         val hasNewSourceFrame = frameAvailable.getAndSet(false)
         if (hasNewSourceFrame) {
+            val updateStartedNs = System.nanoTime()
             texture.updateTexImage()
+            val updateDurationNs = (System.nanoTime() - updateStartedNs).coerceAtLeast(0L)
+            totalUpdateTexNs.addAndGet(updateDurationNs)
+            updateTexCount.incrementAndGet()
+            updateMax(maxUpdateTexNs, updateDurationNs)
             texture.getTransformMatrix(textureMatrix)
             sourceFramesConsumed.incrementAndGet()
             hasRenderedFrame = true
@@ -1770,9 +1761,6 @@ private class ProjectionCropRenderer(
         glHandler.post {
             try {
                 choreographer?.removeFrameCallback(vsyncFrameCallback)
-                if (android.os.Build.VERSION.SDK_INT >= 33) {
-                    choreographer?.removeVsyncCallback(frameTimelineVsyncCallback)
-                }
             } catch (_: Exception) {}
         }
     }
@@ -1787,9 +1775,6 @@ private class ProjectionCropRenderer(
                 try {
                     try {
                         choreographer?.removeFrameCallback(vsyncFrameCallback)
-                        if (android.os.Build.VERSION.SDK_INT >= 33) {
-                            choreographer?.removeVsyncCallback(frameTimelineVsyncCallback)
-                        }
                     } catch (_: Exception) {}
                     choreographer = null
                     surfaceTexture?.setOnFrameAvailableListener(null)
