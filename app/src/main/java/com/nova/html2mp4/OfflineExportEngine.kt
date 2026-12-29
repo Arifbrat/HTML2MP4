@@ -293,8 +293,9 @@ class OfflineExportEngine(
                 )
                 try {
                     shader.drawFrame(
-                        config.outputWidth, config.outputHeight, time, bg, cover, overlay, config, eq, true,
-                        lyrics.isNotEmpty(), lyrics, config.clipStartSec, timeline.lyricsAllowed(time)
+                        config.outputWidth, config.outputHeight, time, bg, cover, overlay, config, eq, !timeline.isSilentTail(time),
+                        lyrics.isNotEmpty(), lyrics, config.clipStartSec, timeline.lyricsAllowed(time),
+                        overlays.stageScaleAt(time, config, timeline)
                     )
                     egl.present(timeline.framePresentationTimeNs(frame))
                 } finally {
