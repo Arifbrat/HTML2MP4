@@ -123,7 +123,7 @@ class OverlayRenderer(context: Context) {
         drawEq(c, info.right - 68f * s, eqY - 14f * s, 64f * s, 28f * s, eq, accentBright)
         val seekY = if (portrait) info.bottom - 70f * s else info.bottom - 50f * s
         drawSeek(c, info.left, seekY, info.width(), timeline.safeClipStartSec + t, timeline, s, accentBright)
-        drawTransport(c, info.centerX(), seekY + 39f * s, s, accentBright, t, true)
+        drawTransport(c, info.centerX(), seekY + 39f * s, s, accentBright, t, !timeline.isSilentTail(t), portrait)
         drawVolume(c, info.left, info.bottom - 2f * s, info.width(), cfg.volume, s, accentBright)
     }
 
@@ -313,30 +313,132 @@ class OverlayRenderer(context: Context) {
         c.drawText(remainingText, x + width - tw, y - 8f * s, p)
     }
 
-    private fun drawTransport(c: Canvas, cx: Float, cy: Float, s: Float, accent: Int, time: Double, playing: Boolean) {
-        val radius = 19f * s
-        p.color = Color.argb(45, 200, 230, 255)
-        c.drawCircle(cx, cy, radius * 1.35f, p)
-        p.style = Paint.Style.STROKE; p.strokeWidth = 1f * s
-        p.color = Color.argb(115, 225, 243, 255); c.drawCircle(cx, cy, radius * 1.35f, p)
+    private fun drawTransport(
+        c: Canvas,
+        cx: Float,
+        cy: Float,
+        s: Float,
+        accent: Int,
+        time: Double,
+        playing: Boolean,
+        portrait: Boolean
+    ) {
+        val primaryRadius = if (portrait) 28f * s else 10f * s
+        val skipRadius = if (portrait) 20f * s else 7f * s
+        val centerOffset = if (portrait) 79f * s else 29f * s
+        val leftX = cx - centerOffset
+        val rightX = cx + centerOffset
+
+        fun drawSkip(center: Float, next: Boolean) {
+            p.style = Paint.Style.FILL
+            p.color = Color.argb(14, 255, 255, 255)
+            c.drawCircle(center, cy, skipRadius, p)
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = max(1f, s)
+            p.color = Color.argb(if (playing) 104 else 66, Color.red(accent), Color.green(accent), Color.blue(accent))
+            c.drawCircle(center, cy, skipRadius, p)
+            p.style = Paint.Style.FILL
+            p.color = white
+            val sign = if (next) 1f else -1f
+            val barX = center + sign * skipRadius * .46f
+            c.drawRoundRect(barX - 1.0f * s, cy - skipRadius * .36f, barX + 1.0f * s, cy + skipRadius * .36f, s, s, p)
+            val path = Path()
+            if (next) {
+                path.moveTo(center - skipRadius * .46f, cy - skipRadius * .43f)
+                path.lineTo(center + skipRadius * .24f, cy)
+                path.lineTo(center - skipRadius * .46f, cy + skipRadius * .43f)
+            } else {
+                path.moveTo(center + skipRadius * .46f, cy - skipRadius * .43f)
+                path.lineTo(center - skipRadius * .24f, cy)
+                path.lineTo(center + skipRadius * .46f, cy + skipRadius * .43f)
+            }
+            path.close()
+            c.drawPath(path, p)
+        }
+
+        drawSkip(leftX, false)
+        drawSkip(rightX, true)
+
         p.style = Paint.Style.FILL
-        p.color = accent
+        p.color = Color.argb(if (playing) 20 else 38, 255, 255, 255)
+        c.drawCircle(cx, cy, primaryRadius, p)
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = max(1f, 1.1f * s)
+        p.color = Color.argb(if (playing) 178 else 118, Color.red(accent), Color.green(accent), Color.blue(accent))
+        c.drawCircle(cx, cy, primaryRadius, p)
+        p.style = Paint.Style.FILL
+
         if (playing) {
-            c.drawRoundRect(cx - 6f * s, cy - 8f * s, cx - 1f * s, cy + 8f * s, 2f * s, 2f * s, p)
-            c.drawRoundRect(cx + 3f * s, cy - 8f * s, cx + 8f * s, cy + 8f * s, 2f * s, 2f * s, p)
+            for (delay in doubleArrayOf(0.0, 1.05)) {
+                val phase = ((time - delay) % 2.1 + 2.1) % 2.1
+                val visible = if (phase < 1.85) (1.0 - phase / 1.85).coerceIn(0.0, 1.0) else 0.0
+                if (visible > .005) {
+                    val progress = (phase / 1.85).coerceIn(0.0, 1.0)
+                    p.style = Paint.Style.STROKE
+                    p.strokeWidth = max(.8f, 1.15f * s * (1.0 - progress).toFloat())
+                    p.color = Color.argb((150 * visible).toInt(), Color.red(accent), Color.green(accent), Color.blue(accent))
+                    c.drawCircle(cx, cy, primaryRadius * (1.0f + .58f * progress.toFloat()), p)
+                }
+            }
+        }
+
+        p.style = Paint.Style.FILL
+        p.color = white
+        if (playing) {
+            val barW = 4.8f * s
+            val barH = 15.8f * s
+            c.drawRoundRect(cx - 7.2f * s, cy - barH * .5f, cx - 7.2f * s + barW, cy + barH * .5f, 2f * s, 2f * s, p)
+            c.drawRoundRect(cx + 2.4f * s, cy - barH * .5f, cx + 2.4f * s + barW, cy + barH * .5f, 2f * s, 2f * s, p)
         } else {
-            val path = Path().apply { moveTo(cx - 5f * s, cy - 9f * s); lineTo(cx + 9f * s, cy); lineTo(cx - 5f * s, cy + 9f * s); close() }
+            val path = Path().apply {
+                moveTo(cx - 5.4f * s, cy - 9.4f * s)
+                lineTo(cx + 9.0f * s, cy)
+                lineTo(cx - 5.4f * s, cy + 9.4f * s)
+                close()
+            }
             c.drawPath(path, p)
         }
     }
 
     private fun drawVolume(c: Canvas, x: Float, y: Float, width: Float, volume: Float, s: Float, accent: Int) {
-        val rect = RectF(x, y - 12f * s, x + width * .42f, y + 4f * s)
-        p.color = Color.argb(85, 210, 231, 255)
+        val pillWidth = width * .42f
+        val rect = RectF(x, y - 12f * s, x + pillWidth, y + 4f * s)
+        p.color = Color.argb(52, 210, 231, 255)
         c.drawRoundRect(rect, rect.height() / 2f, rect.height() / 2f, p)
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = max(.8f, s)
+        p.color = Color.argb(66, 235, 246, 255)
+        c.drawRoundRect(rect, rect.height() / 2f, rect.height() / 2f, p)
+        p.style = Paint.Style.FILL
+        val iconSize = 6.8f * s
+        val centerY = rect.centerY()
+        val speaker = Path().apply {
+            moveTo(x + 5f * s, centerY - 2.7f * s)
+            lineTo(x + 8f * s, centerY - 2.7f * s)
+            lineTo(x + 11.2f * s, centerY - 5.1f * s)
+            lineTo(x + 11.2f * s, centerY + 5.1f * s)
+            lineTo(x + 8f * s, centerY + 2.7f * s)
+            lineTo(x + 5f * s, centerY + 2.7f * s)
+            close()
+        }
+        p.color = muted
+        c.drawPath(speaker, p)
+        val barLeft = x + 17f * s
+        val barRight = rect.right - 16f * s
+        val barTop = centerY - 1.25f * s
+        val barBottom = centerY + 1.25f * s
+        val groove = RectF(barLeft, barTop, max(barLeft, barRight), barBottom)
+        p.color = Color.argb(90, 235, 245, 255)
+        c.drawRoundRect(groove, 2f * s, 2f * s, p)
         p.color = accent
-        val fill = RectF(rect.left, rect.top, rect.left + rect.width() * volume.coerceIn(0f, 1f), rect.bottom)
-        c.drawRoundRect(fill, rect.height() / 2f, rect.height() / 2f, p)
+        val amount = groove.width() * volume.coerceIn(0f, 1f)
+        c.drawRoundRect(RectF(groove.left, groove.top, groove.left + amount, groove.bottom), 2f * s, 2f * s, p)
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = max(.8f, .95f * s)
+        p.color = muted
+        val waveX = rect.right - 11f * s
+        c.drawArc(waveX - 3.6f * s, centerY - 4.4f * s, waveX + 3.6f * s, centerY + 4.4f * s, -56f, 112f, false, p)
+        p.style = Paint.Style.FILL
     }
 
     private fun drawIntro(
