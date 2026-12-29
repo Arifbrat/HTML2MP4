@@ -996,7 +996,7 @@ class MainActivity : Activity() {
             .lowercase(Locale.ROOT)
             .takeIf { it.length in 1..10 && it.all { character -> character.isLetterOrDigit() } }
         val suffix = extension?.let { ".$it" } ?: ""
-        val unique = System.currentTimeMillis().toString() + "-" + Math.random().toString(36).drop(2)
+        val unique = UUID.randomUUID().toString()
         val target = File(directory, "$kind-$unique$suffix")
         val temporary = File(directory, target.name + ".part")
 
