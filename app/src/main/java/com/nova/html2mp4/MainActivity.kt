@@ -128,6 +128,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
     private var lrcPickerLauncher: ActivityResultLauncher<Array<String>>? = null
     private var notificationPermissionLauncher: ActivityResultLauncher<String>? = null
     private val mediaImportLock = Any()
+    private val activeRepeatCallbacks = mutableSetOf<Runnable>()
     private val mediaImportsInProgress = mutableSetOf<String>()
     private val recentMediaImports = mutableMapOf<String, Long>()
     private var pendingVisualRequest = PICK_COVER
@@ -296,6 +297,8 @@ class MainActivity : androidx.activity.ComponentActivity() {
 
     override fun onPause() {
         isResumedState = false
+        activeRepeatCallbacks.forEach { handler.removeCallbacks(it) }
+        activeRepeatCallbacks.clear()
         pausePreview()
         pausePreviewSurface()
         if (receiverRegistered) {
@@ -1399,7 +1402,9 @@ remove persistable grant        toast("Fayl tətbiqin yaddaşına köçürülür
             resolution = resolution,
             clipStartSec = readClipStart(),
             clipDurationSec = if (durationEdit != null) {
-                durationEdit!!.text.toString().trim().replace(',', '.').toDoubleOrNull() ?: Double.NaN
+                val rawDuration = durationEdit!!.text.toString().trim()
+                if (rawDuration.isEmpty()) 0.0
+                else rawDuration.replace(',', '.').toDoubleOrNull() ?: Double.NaN
             } else selectedDuration,
             fxIntroEnabled = introSwitch?.isChecked ?: true,
             fxOutroEnabled = outroSwitch?.isChecked ?: true,
@@ -1540,6 +1545,7 @@ remove persistable grant        toast("Fayl tətbiqin yaddaşına köçürülür
                 handler.postDelayed(this, 65L)
             }
         }
+        activeRepeatCallbacks.add(repeat)
         button.setOnClickListener {
             changeStart(delta)
             updatePreviewConfig()
@@ -1548,6 +1554,7 @@ remove persistable grant        toast("Fayl tətbiqin yaddaşına köçürülür
             override fun onViewAttachedToWindow(view: View) {}
             override fun onViewDetachedFromWindow(view: View) {
                 handler.removeCallbacks(repeat)
+                activeRepeatCallbacks.remove(repeat)
             }
         })
         button.setOnTouchListener { view, event ->
@@ -1560,11 +1567,13 @@ remove persistable grant        toast("Fayl tətbiqin yaddaşına köçürülür
                 }
                 MotionEvent.ACTION_UP -> {
                     handler.removeCallbacks(repeat)
+                    activeRepeatCallbacks.remove(repeat)
                     if (!repeated) view.performClick()
                     true
                 }
                 MotionEvent.ACTION_CANCEL -> {
                     handler.removeCallbacks(repeat)
+                    activeRepeatCallbacks.remove(repeat)
                     true
                 }
                 else -> true
@@ -1582,7 +1591,7 @@ remove persistable grant        toast("Fayl tətbiqin yaddaşına köçürülür
 
     private fun readDurationSec(): Double {
         val raw = durationEdit?.text?.toString() ?: selectedDuration.toString()
-        if (raw.isBlank()) return Double.NaN
+        if (raw.isBlank()) return 0.0
         return raw.replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() && it in 0.0..3600.0 }
             ?: Double.NaN
     }
