@@ -2073,10 +2073,10 @@
               panelCol *= (1.0 - exp(-max(sdRoundedBox(vRel - vec2(0.0, -7.0 * s), uVolRect.zw, vRad), 0.0) / max(16.0 * s, 1.0)) * 0.34 * smoothstep(-1.0, 1.0, dVol));
               float vMask = 1.0 - smoothstep(-0.9, 0.9, dVol);
               if (vMask > 0.001) {
-                vec2 gV = boxGrad(vRel, uVolRect.zw, vRad);
                 float vBezel = max(vRad * 0.85, 6.0);
                 float vU = clamp(-dVol / vBezel, 0.0, 1.0);
-                vec3 nV = squircleNormal(gV, dVol, vBezel, 1.48);
+                vec2 gV = vU < 0.95 ? boxGrad(vRel, uVolRect.zw, vRad) : vec2(0.0, 1.0);
+                vec3 nV = vU < 0.95 ? squircleNormal(gV, dVol, vBezel, 1.48) : vec3(0.0, 0.0, 1.0);
                 vec3 vBg = vU < 0.95
                   ? vec3(
                       smokedCardAt(px + refract(-viewDir, nV, 1.0 / 1.46).xy * mix(20.0 * s, 0.0, vU * vU), -0.55, 0.92, moteGlow).r,
@@ -2100,10 +2100,10 @@
               panelCol += uAccent * exp(-max(dArt, 0.0) / max(32.0 * s, 1.0)) * smoothstep(-1.0, 1.0, dArt) * (0.04 + uBass * 0.20) * uPlaying;
 
               if (artMask > 0.001) {
-                vec2 gArt = boxGrad(aRel, uArtRect.zw, uArtRad);
                 float aBezel = clamp(min(uArtRect.z, uArtRect.w) * 0.088, 10.0 * s, 26.0 * s);
                 float aEdgeU = clamp(-dArt / max(aBezel, 1.0), 0.0, 1.0);
-                vec3 nArt = squircleNormal(gArt, dArt, aBezel, 1.45);
+                vec2 gArt = aEdgeU < 0.98 ? boxGrad(aRel, uArtRect.zw, uArtRad) : vec2(0.0, 1.0);
+                vec3 nArt = aEdgeU < 0.98 ? squircleNormal(gArt, dArt, aBezel, 1.45) : vec3(0.0, 0.0, 1.0);
                 float aZoom = 1.012 + uPlaying * 0.028 + uBass * 0.026;
                 float aLod = mix(0.0, 0.65, (1.0 - aEdgeU) * (1.0 - aEdgeU));
                 vec3 artCol = aEdgeU < 0.98
