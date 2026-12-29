@@ -1774,67 +1774,119 @@ private class MuxerCoordinator(
     private val onSampleDropped: (Int) -> Unit
 ) {
     private data class Sample(val type: Int, val bytes: ByteArray, val pts: Long, val flags: Int)
+    private data class WriteTask(val sample: Sample?)
+
     private var videoTrack = -1
     private var audioTrack = -1
     private var started = false
     private var completed = false
     private val waiting = ArrayList<Sample>()
     private var waitingBytes = 0L
-    private val lastPtsByTrack = HashMap<Int, Long>()
     private val lastQueuedPtsByTrack = HashMap<Int, Long>()
-    private val maxWaitingBytes = 16L * 1024L * 1024L
+    private val lastWrittenPtsByTrack = HashMap<Int, Long>()
+
+    // Codec drain threads must never perform filesystem/muxer I/O. A dedicated
+    // writer drains copied access units while MediaCodec output buffers are
+    // released immediately, preventing muxer latency from backing up EGL swap.
+    private val writeQueue = java.util.concurrent.ArrayBlockingQueue<WriteTask>(512)
+    private val queuedBytes = AtomicLong(0L)
+    private val writerFailure = AtomicReference<Throwable?>(null)
+    private val writerThread = Thread({ writerLoop() }, "html2mp4-muxer-writer").apply {
+        start()
+    }
 
     @Synchronized fun setSessionBaseUs(value: Long) {
         sessionBaseUs = value
     }
 
     @Synchronized fun onFormat(type: Int, format: MediaFormat) {
+        checkWriter()
         if (completed) return
         if (type == VIDEO && videoTrack < 0) videoTrack = muxer.addTrack(format)
         if (type == AUDIO && audioTrack < 0) audioTrack = muxer.addTrack(format)
         if (!started && videoTrack >= 0 && audioTrack >= 0) {
             muxer.start()
             started = true
-            waiting.sortedBy { it.pts }.forEach { writeSample(it) }
+            waiting.sortedBy { it.pts }.forEach { enqueue(it) }
             waiting.clear()
             waitingBytes = 0L
         }
     }
 
     @Synchronized fun write(type: Int, source: ByteBuffer, info: MediaCodec.BufferInfo) {
+        checkWriter()
         if (completed || info.size <= 0) return
-        val rawRelativePts = info.presentationTimeUs - sessionBaseUs
-        var relativePts = rawRelativePts.coerceAtLeast(0L)
+        val relativePts = (info.presentationTimeUs - sessionBaseUs).coerceAtLeast(0L)
         val previousQueuedPts = lastQueuedPtsByTrack[type]
         if (previousQueuedPts != null && relativePts <= previousQueuedPts) {
             if (type == AUDIO) {
-                relativePts = previousQueuedPts + 1L
+                // Preserve strictly monotonic AAC timestamps without stalling video.
+                val adjusted = previousQueuedPts + 1L
+                lastQueuedPtsByTrack[type] = adjusted
+                enqueueFromBuffer(type, source, info, adjusted)
             } else {
                 onSampleDropped(type)
-                return
             }
-        }
-        lastQueuedPtsByTrack[type] = relativePts
-        if (!started) {
-            if (waitingBytes + info.size > maxWaitingBytes) {
-                throw IllegalStateException("Encoder formatı gecikir: gözləmə buferi 16 MB limitini keçdi")
-            }
-            val copy = source.duplicate()
-            copy.position(info.offset)
-            copy.limit(info.offset + info.size)
-            val bytes = ByteArray(info.size)
-            copy.get(bytes)
-            waiting.add(Sample(type, bytes, relativePts, info.flags))
-            waitingBytes += info.size
             return
         }
-        writeDirect(type, source, info, relativePts)
+        lastQueuedPtsByTrack[type] = relativePts
+        enqueueFromBuffer(type, source, info, relativePts)
+    }
+
+    private fun enqueueFromBuffer(type: Int, source: ByteBuffer, info: MediaCodec.BufferInfo, pts: Long) {
+        val copy = source.duplicate()
+        copy.position(info.offset)
+        copy.limit(info.offset + info.size)
+        val bytes = ByteArray(info.size)
+        copy.get(bytes)
+        val sample = Sample(type, bytes, pts, info.flags)
+        if (!started) {
+            if (waitingBytes + bytes.size > MAX_QUEUED_BYTES) {
+                throw IllegalStateException("Encoder formatı gecikir: ilkin gözləmə buferi 16 MB limitini keçdi")
+            }
+            waiting.add(sample)
+            waitingBytes += bytes.size
+        } else {
+            enqueue(sample)
+        }
+    }
+
+    private fun enqueue(sample: Sample) {
+        checkWriter()
+        val total = queuedBytes.addAndGet(sample.bytes.size.toLong())
+        if (total > MAX_QUEUED_BYTES) {
+            queuedBytes.addAndGet(-sample.bytes.size.toLong())
+            throw IllegalStateException("Muxer yazma növbəsi 16 MB limitini keçdi; yaddaşın ləngiməsi aşkarlandı")
+        }
+        if (!writeQueue.offer(WriteTask(sample))) {
+            queuedBytes.addAndGet(-sample.bytes.size.toLong())
+            throw IllegalStateException("Muxer yazma növbəsi doldu; MP4 yazma sürəti encoder-dən geri qalır")
+        }
+    }
+
+    private fun writerLoop() {
+        try {
+            while (true) {
+                val task = writeQueue.take()
+                val sample = task.sample ?: break
+                try {
+                    writeSample(sample)
+                } finally {
+                    queuedBytes.addAndGet(-sample.bytes.size.toLong())
+                }
+            }
+        } catch (error: Throwable) {
+            writerFailure.compareAndSet(null, error)
+            writeQueue.clear()
+            queuedBytes.set(0L)
+            Log.e("HTML2MP4", "Dedicated muxer writer failed", error)
+        }
     }
 
     private fun writeSample(sample: Sample) {
         val track = if (sample.type == VIDEO) videoTrack else audioTrack
-        if (track < 0) return
-        val previous = lastPtsByTrack[sample.type]
+        if (track < 0) throw IllegalStateException("Muxer track hazır deyil")
+        val previous = lastWrittenPtsByTrack[sample.type]
         if (previous != null && sample.pts <= previous) {
             onSampleDropped(sample.type)
             return
@@ -1843,38 +1895,54 @@ private class MuxerCoordinator(
             set(0, sample.bytes.size, sample.pts, sample.flags)
         }
         muxer.writeSampleData(track, ByteBuffer.wrap(sample.bytes), info)
-        lastPtsByTrack[sample.type] = sample.pts
+        lastWrittenPtsByTrack[sample.type] = sample.pts
         if (sample.type == VIDEO) onVideoSampleWritten(sample.pts)
     }
 
-    private fun writeDirect(type: Int, source: ByteBuffer, sourceInfo: MediaCodec.BufferInfo, pts: Long) {
-        val track = if (type == VIDEO) videoTrack else audioTrack
-        if (track < 0) return
-        val previous = lastPtsByTrack[type]
-        if (previous != null && pts <= previous) {
-            onSampleDropped(type)
-            return
+    private fun checkWriter() {
+        writerFailure.get()?.let {
+            throw IllegalStateException("MP4 yazma axını dayandı", it)
         }
-        val buffer = source.duplicate()
-        buffer.position(sourceInfo.offset)
-        buffer.limit(sourceInfo.offset + sourceInfo.size)
-        val info = MediaCodec.BufferInfo().apply {
-            set(0, sourceInfo.size, pts, sourceInfo.flags)
-        }
-        muxer.writeSampleData(track, buffer, info)
-        lastPtsByTrack[type] = pts
-        if (type == VIDEO) onVideoSampleWritten(pts)
     }
 
     @Synchronized fun finish() {
         if (completed) return
         completed = true
+        checkWriter()
+        if (!started) {
+            muxer.release()
+            throw IllegalStateException("Video/audio encoder formatı alınmadı")
+        }
+        if (waiting.isNotEmpty()) {
+            waiting.sortedBy { it.pts }.forEach { enqueue(it) }
+            waiting.clear()
+            waitingBytes = 0L
+        }
+        if (lastWrittenPtsByTrack[VIDEO] == null && writeQueue.isEmpty()) {
+            // The writer may still be processing a queued first video frame;
+            // the definitive empty-track check happens after it joins below.
+        }
+        if (!writeQueue.offer(WriteTask(null))) {
+            throw IllegalStateException("Muxer bağlanarkən sonlandırma siqnalı növbəyə əlavə edilmədi")
+        }
+        writerThread.join(10_000L)
+        if (writerThread.isAlive) {
+            throw IllegalStateException("MP4 yazma axını 10 saniyə ərzində tamamlanmadı")
+        }
+        checkWriter()
+        if (lastWrittenPtsByTrack[VIDEO] == null) {
+            muxer.release()
+            throw IllegalStateException("Video kadrı yazılmadı")
+        }
+        if (lastWrittenPtsByTrack[AUDIO] == null) {
+            muxer.release()
+            throw IllegalStateException("Audio nümunəsi yazılmadı")
+        }
         try {
-            if (!started) throw IllegalStateException("Video/audio encoder formatı alınmadı")
-            if (lastPtsByTrack[VIDEO] == null) throw IllegalStateException("Video kadrı yazılmadı")
-            if (lastPtsByTrack[AUDIO] == null) throw IllegalStateException("Audio nümunəsi yazılmadı")
             muxer.stop()
-        } finally { muxer.release() }
+        } finally {
+            muxer.release()
+        }
     }
 
     @Synchronized fun abort() {
@@ -1882,11 +1950,18 @@ private class MuxerCoordinator(
         completed = true
         waiting.clear()
         waitingBytes = 0L
+        writeQueue.clear()
+        queuedBytes.set(0L)
+        writeQueue.offer(WriteTask(null))
+        try { writerThread.join(1_500L) } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
         muxer.release()
     }
 
     companion object {
         const val VIDEO = 1
         const val AUDIO = 2
+        private const val MAX_QUEUED_BYTES = 16L * 1024L * 1024L
     }
 }
