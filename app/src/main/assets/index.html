@@ -1210,6 +1210,7 @@
         const MAX_BG_VIDEO_TEXTURE_EDGE = 256;
         const MAX_BG_VIDEO_UPLOAD_INTERVAL_MS = 1000 / 30;
         const MAX_DPR = 1.5;
+        const MAX_CANVAS_SHORT_EDGE = 720;
         const MAX_AUDIO_BYTES = 250 * 1024 * 1024;
         const MAX_PLAYLIST_TRACKS = 20;
         const MAX_COVER_BYTES = 20 * 1024 * 1024;
@@ -2327,7 +2328,8 @@
           if (!gl) return;
           const cw = Math.max(1, glassCanvas.clientWidth || window.innerWidth);
           const ch = Math.max(1, glassCanvas.clientHeight || window.innerHeight);
-          const dpr = Math.min(window.devicePixelRatio || 1, MAX_DPR);
+          const maxCanvasScale = MAX_CANVAS_SHORT_EDGE / Math.min(cw, ch);
+          const dpr = Math.min(window.devicePixelRatio || 1, MAX_DPR, maxCanvasScale);
           const bw = Math.max(1, Math.round(cw * dpr));
           const bh = Math.max(1, Math.round(ch * dpr));
           if (glassCanvas.width !== bw || glassCanvas.height !== bh) {
