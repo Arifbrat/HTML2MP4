@@ -55,6 +55,20 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
         )
     )
 
+    fun stageScaleAt(timeSec: Double, config: ExportConfig, sequenceDurationSec: Double): Float {
+        if (config.fxIntroEnabled && timeSec < ExactTimeline.INTRO_DUR + ExactTimeline.INTRO_DISSOLVE_DUR) {
+            return introStageScale(timeSec)
+        }
+        if (!config.fxIntroEnabled && timeSec < ExactTimeline.FALLBACK_INTRO_DUR) {
+            return (.94 + .06 * smooth5(timeSec / ExactTimeline.FALLBACK_INTRO_DUR)).toFloat()
+        }
+        if (config.fxOutroEnabled) {
+            val outroStart = max(0.0, sequenceDurationSec - ExactTimeline.OUTRO_DUR)
+            if (timeSec >= outroStart) return outroStageScale(timeSec - outroStart)
+        }
+        return 1f
+    }
+
     fun introStageScale(t: Double): Float {
         val x = inv(ExactTimeline.INTRO_OPEN_T, ExactTimeline.INTRO_DUR, t)
         return lerp(.94, 1.0, out5(x)).toFloat()
