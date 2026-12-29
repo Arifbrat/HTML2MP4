@@ -25,6 +25,7 @@ import android.provider.MediaStore
 import android.view.Surface
 import java.io.File
 import java.io.FileInputStream
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.util.Locale
 import java.util.concurrent.CancellationException
