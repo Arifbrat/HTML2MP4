@@ -201,17 +201,20 @@ class AudioTrackProcessor(
                     val i0 = floor(position).toInt().coerceIn(0, inFrames - 1)
                     val i1 = min(i0 + 1, inFrames - 1)
                     val frac = (position - i0).toFloat()
+                    var mono = 0f
                     for (channel in 0..1) {
                         val raw = readSample(i0, channel) * (1f - frac) + readSample(i1, channel) * frac
                         val seqSample = samplesQueued + written / 2
                         val gain = timeline.audioGainAtSample(seqSample)
                         val value = (raw * gain).coerceIn(-1f, 1f)
                         pcm[written++] = (value * 32767f).roundToInt().toShort()
-                        analyser.accept(value)
+                        mono += value
                     }
+                    analyser.accept(mono * 0.5f)
                 }
                 if (written > 0) {
                     queuePcm(pcm, written)
+                    features.addAll(analyser.drainFrames())
                     onProgress(samplesQueued, timeline.totalAudioSamples)
                 }
             }
@@ -268,8 +271,9 @@ class AudioTrackProcessor(
                 if (cancelled()) throw CancellationException("İxrac ləğv edildi.")
                 val countFrames = min(4096L, timeline.totalAudioSamples - samplesQueued).toInt()
                 val zeros = ShortArray(countFrames * 2)
-                repeat(countFrames * 2) { analyser.accept(0f) }
+                repeat(countFrames) { analyser.accept(0f) }
                 queuePcm(zeros, zeros.size)
+                features.addAll(analyser.drainFrames())
                 onProgress(samplesQueued, timeline.totalAudioSamples)
             }
 
@@ -305,6 +309,8 @@ class AudioTrackProcessor(
         private var bass = 0f
         private var sampleCount = 0L
         private var ringPosition = 0
+        private var samplesInVideoFrame = 0
+        private val pendingFrames = ArrayList<EqFrame>()
         private val ranges = arrayOf(
             intArrayOf(18, 30), intArrayOf(6, 14), intArrayOf(1, 4),
             intArrayOf(4, 9), intArrayOf(32, 56)
@@ -315,6 +321,18 @@ class AudioTrackProcessor(
             ring[ringPosition] = sample
             ringPosition = (ringPosition + 1) and 255
             sampleCount++
+            samplesInVideoFrame++
+            if (samplesInVideoFrame >= ExactTimeline.AUDIO_SAMPLE_RATE / ExactTimeline.FPS) {
+                pendingFrames.add(finishFrame())
+                samplesInVideoFrame = 0
+            }
+        }
+
+        fun drainFrames(): List<EqFrame> {
+            if (pendingFrames.isEmpty()) return emptyList()
+            val result = pendingFrames.toList()
+            pendingFrames.clear()
+            return result
         }
 
         fun finishFrame(): EqFrame {
