@@ -41,6 +41,9 @@ import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -112,6 +115,8 @@ class MainActivity : Activity() {
     private var receiverRegistered = false
     private var startupFailed = false
     private val handler = Handler(Looper.getMainLooper())
+    private var visualPickerLauncher: ActivityResultLauncher<PickVisualMediaRequest>? = null
+    private var pendingVisualRequest = PICK_COVER
     private val preferences by lazy { getSharedPreferences(PREFS_NAME, MODE_PRIVATE) }
 
     private val previewTick = object : Runnable {
@@ -215,6 +220,9 @@ class MainActivity : Activity() {
             WindowCompat.setDecorFitsSystemWindows(window, false)
             window.statusBarColor = Color.rgb(5, 8, 15)
             window.navigationBarColor = Color.rgb(5, 8, 15)
+            visualPickerLauncher = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+                uri?.let { importPickedUri(it, pendingVisualRequest, 0) }
+            }
             restoreState()
             buildShell()
             renderHome()
@@ -305,7 +313,10 @@ class MainActivity : Activity() {
     private fun buildShell() {
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.rgb(5, 8, 15))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.rgb(7, 13, 24), Color.rgb(5, 8, 15), Color.rgb(8, 15, 27))
+            )
             setPadding(dp(16), dp(24), dp(16), dp(12))
         }
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
@@ -365,14 +376,21 @@ class MainActivity : Activity() {
             setPadding(0, dp(8), 0, dp(26))
         }
         scroll.addView(content)
-        content.addView(text("HTML2MP4", 26, Color.WHITE, true))
-        content.addView(text("Liquid Glass · Offline Export", 13, MUTED), margin(0, 2, 0, 14))
+        val hero = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = glassSurface(dp(24), true)
+            setPadding(dp(18), dp(16), dp(18), dp(16))
+        }
+        hero.addView(text("NOVA STUDIO  ·  CREATOR", 10, ACCENT_B, true))
+        hero.addView(text("Liquid Glass Studio", 25, Color.WHITE, true), margin(0, 5, 0, 2))
+        hero.addView(text("Musiqini seç, görünüşü qur və yüksək keyfiyyətli MP4 ixrac et.", 12, MUTED))
+        content.addView(hero, margin(0, 0, 0, 14))
         buildPreview(content)
-        content.addView(sectionTitle("Musiqi və media"))
+        content.addView(sectionTitle("01  ·  Musiqi və media"))
 
         val audioStatus = statusText(audioUri, "Musiqi seçilməyib")
         audioLabel = audioStatus
-        content.addView(actionRow("Musiqi seç", audioStatus) { launchPicker(PICK_AUDIO) })
+        content.addView(actionRow("Musiqi faylı", audioStatus, "MUSİQİ SEÇ") { launchPicker(PICK_AUDIO) })
 
         val titleField = editField("Musiqi adı", preferences.getString("title", "Midnight Echoes") ?: "Midnight Echoes")
         titleEdit = titleField
@@ -383,11 +401,11 @@ class MainActivity : Activity() {
 
         val coverStatus = statusText(coverUri, "Albom şəkli seçilməyib")
         coverLabel = coverStatus
-        content.addView(actionRow("Albom şəkli · Şəkil seç", coverStatus) { launchPicker(PICK_COVER) })
+        content.addView(actionRow("Albom şəkli", coverStatus, "ŞƏKİL SEÇ") { launchPicker(PICK_COVER) })
 
         val bgStatus = statusText(bgUri, "Arxa fon seçilməyib")
         bgLabel = bgStatus
-        content.addView(actionRow("Arxa fon · Şəkil / video", bgStatus) { launchPicker(PICK_BACKGROUND) })
+        content.addView(actionRow("Arxa fon", bgStatus, "MEDİA SEÇ") { launchPicker(PICK_BACKGROUND) })
 
         val lrcField = text(
             if (lyrics.isEmpty()) "LRC söz faylı (ixtiyari) — seçilməyib"
@@ -395,7 +413,7 @@ class MainActivity : Activity() {
             12, MUTED
         )
         lrcStatus = lrcField
-        content.addView(actionRow("LRC söz faylı · Fayl seç", lrcField) { launchPicker(PICK_LRC) })
+        content.addView(actionRow("LRC söz faylı · İxtiyari", lrcField, "LRC SEÇ") { launchPicker(PICK_LRC) })
         content.addView(pillButton("LRC faylını sil  ×") {
             lrcUri = null
             lyrics = emptyList()
@@ -403,7 +421,7 @@ class MainActivity : Activity() {
             renderHome()
         }, margin(0, 4, 0, 10))
 
-        content.addView(sectionTitle("Rəng və video formatı"))
+        content.addView(sectionTitle("02  ·  Rəng və video formatı"))
         content.addView(radioRow("Rəng seçimi", listOf("Arktik Mavi", "Albom Rəngi"), if (themeMode == ThemeMode.ARCTIC) 0 else 1) {
             themeMode = if (it == 0) ThemeMode.ARCTIC else ThemeMode.ADAPTIVE
             updatePreviewConfig()
@@ -418,7 +436,7 @@ class MainActivity : Activity() {
             updatePreviewConfig()
         })
 
-        content.addView(sectionTitle("Giriş və bitiş · I-04 / O-06"))
+        content.addView(sectionTitle("03  ·  Giriş və bitiş · I-04 / O-06"))
         val handleField = editField("Səhifə adı", preferences.getString("handle", "@midnight.vibes") ?: "@midnight.vibes")
         handleEdit = handleField
         val buttonField = editField("Düymə mətni", preferences.getString("outroButton", "İzlə") ?: "İzlə")
@@ -455,7 +473,7 @@ class MainActivity : Activity() {
         content.addView(introToggle)
         content.addView(outroToggle)
 
-        content.addView(sectionTitle("Önizləmə və vaxt"))
+        content.addView(sectionTitle("04  ·  Önizləmə və vaxt"))
         content.addView(text("Musiqinin başlama saniyəsini 0.01s dəqiqliklə seçin.", 12, MUTED))
         val startField = editField("Başlanğıc vaxtı (MM:SS.cc)", formatTimeCentiseconds(readClipStart()))
         startEdit = startField
@@ -922,33 +940,39 @@ class MainActivity : Activity() {
     }
 
     private fun launchPicker(request: Int) {
+        if (request == PICK_COVER || request == PICK_BACKGROUND) {
+            pendingVisualRequest = request
+            val mediaType = if (request == PICK_COVER) {
+                ActivityResultContracts.PickVisualMedia.ImageOnly
+            } else {
+                ActivityResultContracts.PickVisualMedia.ImageAndVideo
+            }
+            visualPickerLauncher?.launch(PickVisualMediaRequest(mediaType))
+            return
+        }
+
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
-            type = when (request) {
-                PICK_AUDIO -> "audio/*"
-                PICK_COVER -> "image/*"
-                PICK_BACKGROUND -> "*/*"
-                else -> "*/*"
-            }
-            if (request == PICK_BACKGROUND) putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*"))
-            if (request == PICK_LRC) {
-                type = "*/*"
-            }
+            type = if (request == PICK_AUDIO) "audio/*" else "*/*"
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
         }
         startActivityForResult(intent, request)
     }
 
-    @Deprecated("Document picker callback retained for minSdk 29.")
+    @Deprecated("Document picker callback retained for audio and LRC files.")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (resultCode != RESULT_OK) return
         val sourceUri = data?.data ?: return
+        importPickedUri(sourceUri, requestCode, data.flags)
+    }
+
+    private fun importPickedUri(sourceUri: Uri, requestCode: Int, resultFlags: Int) {
         val sourceName = runCatching { displayName(sourceUri) }
             .getOrDefault(sourceUri.lastPathSegment ?: "media")
         val sourceMime = runCatching { contentResolver.getType(sourceUri) }.getOrNull().orEmpty()
-        val readGrant = data.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION
-        val persistableGrant = data.flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+        val readGrant = resultFlags and Intent.FLAG_GRANT_READ_URI_PERMISSION
+        val persistableGrant = resultFlags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
         if (readGrant != 0 && persistableGrant != 0) {
             runCatching {
                 contentResolver.takePersistableUriPermission(sourceUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -1451,18 +1475,34 @@ class MainActivity : Activity() {
     private fun statusText(uri: Uri?, empty: String): TextView =
         text(if (uri == null) empty else displayName(uri), 12, MUTED)
 
-    private fun actionRow(title: String, status: TextView, action: () -> Unit): View {
+    private fun actionRow(title: String, status: TextView, actionLabel: String = "SEÇ", action: () -> Unit): View {
         val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = rounded(Color.rgb(12, 21, 37), dp(16))
-            setPadding(dp(12), dp(10), dp(12), dp(10))
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = glassSurface(dp(17), false)
+            setPadding(dp(14), dp(12), dp(12), dp(12))
             isClickable = true
             isFocusable = true
+            foreground = android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x22FFFFFF),
+                null,
+                rounded(Color.WHITE, dp(17))
+            )
             setOnClickListener { action() }
         }
-        box.addView(text(title, 14, Color.WHITE, true))
-        box.addView(status, margin(0, 3, 0, 0))
-        return box.also { it.layoutParams = margin(0, 4, 0, 4) }
+        val labels = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }
+        labels.addView(text(title, 14, Color.WHITE, true))
+        status.textSize = 11f
+        status.setTextColor(MUTED)
+        labels.addView(status, margin(0, 3, 0, 0))
+        box.addView(labels)
+        val choose = text(actionLabel, 10, ACCENT_B, true).apply {
+            background = rounded(0x2238BDF8, dp(11))
+            setPadding(dp(11), dp(9), dp(11), dp(9))
+            letterSpacing = 0.04f
+        }
+        box.addView(choose)
+        return box.also { it.layoutParams = margin(0, 5, 0, 5) }
     }
 
     private fun radioRow(title: String, options: List<String>, selected: Int, changed: (Int) -> Unit): View {
@@ -1494,13 +1534,16 @@ class MainActivity : Activity() {
             setHint(hint)
             textSize = 14f
             setText(value)
-            background = rounded(Color.rgb(12, 21, 37), dp(14))
-            setPadding(dp(12), 0, dp(12), 0)
-            layoutParams = margin(0, 5, 0, 5)
+            background = glassSurface(dp(14), false)
+            setPadding(dp(14), 0, dp(14), 0)
+            layoutParams = margin(0, 6, 0, 6)
         }
 
     private fun sectionTitle(value: String): TextView =
-        text(value, 17, Color.WHITE, true).also { it.layoutParams = margin(0, 20, 0, 8) }
+        text(value, 14, ACCENT_B, true).also {
+            it.letterSpacing = 0.035f
+            it.layoutParams = margin(2, 23, 0, 10)
+        }
 
     private fun pillButton(value: String, action: () -> Unit): Button =
         Button(this).apply {
@@ -1508,9 +1551,26 @@ class MainActivity : Activity() {
             textSize = 13f
             isAllCaps = false
             setTextColor(Color.WHITE)
-            background = rounded(Color.rgb(17, 39, 62), dp(16))
-            setPadding(dp(10), 0, dp(10), 0)
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.rgb(25, 58, 86), Color.rgb(13, 31, 51))
+            ).apply {
+                cornerRadius = dp(16).toFloat()
+                setStroke(dp(1), 0x4438BDF8)
+            }
+            elevation = dp(1).toFloat()
+            setPadding(dp(12), 0, dp(12), 0)
             setOnClickListener { action() }
+        }
+
+    private fun glassSurface(radius: Int, highlighted: Boolean): GradientDrawable =
+        GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            if (highlighted) intArrayOf(0xFF132B43.toInt(), 0xFF0A1525.toInt())
+            else intArrayOf(0xEE111D2D.toInt(), 0xEE0A1422.toInt())
+        ).apply {
+            cornerRadius = radius.toFloat()
+            setStroke(dp(1), if (highlighted) 0x6656C9F5 else 0x33D8EFFF)
         }
 
     private fun text(value: String, size: Int, color: Int, bold: Boolean = false): TextView =
@@ -1573,5 +1633,6 @@ class MainActivity : Activity() {
         private const val PICK_BACKGROUND = 2103
         private const val PICK_LRC = 2104
         private const val MUTED = 0xFF9BAFC7.toInt()
+        private const val ACCENT_B = 0xFF9CEBFF.toInt()
     }
 }
