@@ -1205,6 +1205,7 @@ private class ScreenAudioRecorder(
  * displays, so this removes the unused outer screen margins instead of
  * shrinking the whole phone screen into the MP4.
  */
+@SuppressLint("NewApi")
 private class ProjectionCropRenderer(
     private val encoderSurface: Surface,
     private var sourceWidth: Int,
