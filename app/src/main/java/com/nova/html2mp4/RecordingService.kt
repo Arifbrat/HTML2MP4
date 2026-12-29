@@ -65,6 +65,9 @@ class RecordingService : Service() {
             private set
         @Volatile var isPreparing = false
             private set
+        @Volatile var lastWebPerf: String = ""
+        @Volatile var lastEncoderProfile: String = ""
+        @Volatile var lastDisplayRefreshRate: Float = 0f
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -88,6 +91,9 @@ class RecordingService : Service() {
         }
         createNotificationChannel()
         isPreparing = true
+        lastWebPerf = ""
+        lastEncoderProfile = ""
+        lastDisplayRefreshRate = 0f
         sendStatus("preparing", "Qeyd sistemi hazırlanır")
         try {
             val notification = buildNotification("HTML səhifəsi qeydə alınır")
@@ -171,8 +177,14 @@ class RecordingService : Service() {
                                 add("muxer atdı: video $videoDropped, audio $audioDropped")
                             }
                         }.joinToString("; ")
+                        val diagnosticsText = listOfNotNull(
+                            lastWebPerf.takeIf { it.isNotBlank() },
+                            lastEncoderProfile.takeIf { it.isNotBlank() },
+                            if (lastDisplayRefreshRate > 0f) String.format(Locale.US, "ekran %.2f Hz", lastDisplayRefreshRate) else null
+                        ).joinToString("; ")
                         val report = listOfNotNull(
                             fpsText, sourceText, sourceGapText, pipelineText, gapText, audioText,
+                            diagnosticsText.takeIf { it.isNotBlank() },
                             dropText.takeIf { it.isNotBlank() }
                         ).joinToString("; ")
                         appendRecordingHistory("success", report, uri, recordingStartedAt, requestedFormat)
@@ -515,6 +527,9 @@ private class ScreenAudioRecorder(
         @Suppress("DEPRECATION")
         (context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(dm)
         captureDensityDpi = dm.densityDpi
+        RecordingService.lastDisplayRefreshRate = try {
+            (context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).defaultDisplay.refreshRate
+        } catch (_: Exception) { 0f }
 
         // Keep the virtual display's aspect ratio but avoid rendering pixels that
         // the 720p output will discard. Never upscale the source display.
@@ -607,6 +622,7 @@ private class ScreenAudioRecorder(
         var selectedBitRate = 0
         var lastCodecError: Exception? = null
         var selectedCodecName = ""
+        var selectedFormatVariant = ""
 
         for (candidate in candidates) {
             ensureNotStopping()
@@ -695,6 +711,11 @@ private class ScreenAudioRecorder(
                         selectedSurface = surface
                         selectedBitRate = bitrate
                         selectedCodecName = candidate.info.name
+                        selectedFormatVariant = variant
+                        RecordingService.lastEncoderProfile = String.format(
+                            Locale.US, "encoder %s, %s, %.1f Mbps",
+                            candidate.info.name, variant, bitrate / 1_000_000.0
+                        )
                         Log.i(
                             "HTML2MP4",
                             "Selected $selectedCodecName: ${width}x${height}, ${TARGET_FPS}fps, " +
