@@ -171,7 +171,7 @@ def main() -> int:
             "lastWebPerf",
             "lastEncoderProfile",
             "lastDisplayRefreshRate",
-            "slowEglSwapCount"
+            "slowEglSwapCount",
             "info.isHardwareAccelerated",
             '"minimal-operating"',
             "READ_BLOCKING",
