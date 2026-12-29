@@ -193,7 +193,7 @@ class OfflineExportEngine(
             published = publish(finalFile)
             val elapsed = SystemClock.elapsedRealtime() - startMs
             val fps = if (stats.ptsUs.size > 1) {
-                (stats.ptsUs.size - 1) * 1_000_000.0 / (stats.ptsUs.last() - stats.ptsUs.first())
+                (stats.ptsUs.size - 1) * 1_000_000.0 / (stats.ptsUs.last() - stats.ptsUs.first()).coerceAtLeast(1L)
             } else 60.0
             return ExportReport(
                 published, stats.encodedFrames, timeline.totalFrames, fps,
@@ -274,6 +274,8 @@ class OfflineExportEngine(
         lyrics: List<LyricLine>,
         eqFrames: List<EqFrame>
     ): VideoStats {
+        val shader = LiquidGlassShader()
+        val overlays = OverlayRenderer(context)
         val choice = selectEncoder(
             config.outputWidth,
             config.outputHeight,
@@ -282,8 +284,6 @@ class OfflineExportEngine(
         val codec = choice.codec
         var inputSurface: Surface? = choice.inputSurface
         var egl: EglOutput? = null
-        val shader = LiquidGlassShader()
-        val overlays = OverlayRenderer(context)
         var muxer: MediaMuxer? = null
         var muxerStarted = false
         var trackIndex = -1
