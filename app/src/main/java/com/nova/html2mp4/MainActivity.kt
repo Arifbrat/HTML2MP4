@@ -61,6 +61,7 @@ import java.util.UUID
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -1056,7 +1057,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
         val sourceName = runCatching { displayName(sourceUri) }
             .getOrDefault(sourceUri.lastPathSegment ?: "media")
         val sourceMime = runCatching { contentResolver.getType(sourceUri) }.getOrNull().orEmpty()
-remove persistable grant        toast("Fayl tətbiqin yaddaşına köçürülür…")
+        toast("Fayl tətbiqin yaddaşına köçürülür…")
         Thread({
             try {
                 val imported = runCatching {
