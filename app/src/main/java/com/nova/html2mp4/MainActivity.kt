@@ -914,7 +914,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
                         stageOffsetYCss = transform.offsetYCss,
                         cardAlpha = transform.alpha,
                         cardBlur = transform.blurPx,
-                        playingSmooth = if (showLiveIdle) 0f else timeline.playingSmoothAt(t),
+                        playingSmooth = if (showLiveIdle || !activePlaying) 0f else timeline.playingSmoothAt((t - previewStartOffset).coerceAtLeast(0.0)),
                         lyricRowCount = lyricRowCount,
                         instantLrc = showLiveIdle,
                         backgroundTextureId = bgTextureId,
