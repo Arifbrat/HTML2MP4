@@ -45,7 +45,7 @@ data class ExactTimeline(
     }
 
     val safeClipStartSec: Double =
-        config.clipStartSec.coerceIn(0.0, if (trackDurationSec > 0.0) max(0.0, trackDurationSec - 0.001) else 0.0)
+        config.clipStartSec.coerceIn(0.0, if (trackDurationSec > 0.0) max(0.0, trackDurationSec - 0.1) else 0.0)
 
     val availableMusicSec: Double =
         max(0.0, trackDurationSec - safeClipStartSec)
@@ -57,7 +57,7 @@ data class ExactTimeline(
         if (config.fxIntroEnabled) INTRO_DUR else FALLBACK_INTRO_DUR
 
     val outroStartAt: Double =
-        if (config.fxOutroEnabled) max(0.0, sequenceDurationSec - OUTRO_DUR) else sequenceDurationSec
+        if (config.fxOutroEnabled) max(introActiveDur, sequenceDurationSec - OUTRO_DUR) else sequenceDurationSec
 
     val fadeWindowSec: Double =
         min(AUDIO_FADE_OUT, sequenceDurationSec * 0.45)
@@ -107,15 +107,10 @@ data class ExactTimeline(
         sequenceTimeSec < introActiveDur
 
     fun introOpacity(sequenceTimeSec: Double): Float {
-        if (config.fxIntroEnabled) {
-            if (sequenceTimeSec <= INTRO_DUR) return 1f
-            val p = ((sequenceTimeSec - INTRO_DUR) / INTRO_DISSOLVE_DUR).coerceIn(0.0, 1.0)
-            // Matches CSS #fxCanvas transition: opacity .26s ease
-            return (1.0 - cubicBezier(p, 0.25, 0.1, 0.25, 1.0)).toFloat()
-        }
-        // Matches CSS cardIntro cubic-bezier(.18,.9,.26,1)
-        val x = (sequenceTimeSec / FALLBACK_INTRO_DUR).coerceIn(0.0, 1.0)
-        return cubicBezier(x, 0.18, 0.9, 0.26, 1.0).toFloat()
+        if (sequenceTimeSec <= INTRO_DUR) return 1f
+        val p = ((sequenceTimeSec - INTRO_DUR) / INTRO_DISSOLVE_DUR).coerceIn(0.0, 1.0)
+        // Matches CSS #fxCanvas transition: opacity .26s ease.
+        return (1.0 - cubicBezier(p, 0.25, 0.1, 0.25, 1.0)).toFloat()
     }
 
     fun outroLocalTime(sequenceTimeSec: Double): Double =
