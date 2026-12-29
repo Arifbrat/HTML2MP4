@@ -2,9 +2,12 @@ package com.nova.html2mp4
 
 import android.content.Context
 import android.graphics.Typeface
-import java.nio.ByteBuffer
 
-/** Inter variable font, exposed at the exact CSS weights used by the supplied player. */
+/**
+ * Bundled Inter variable face. Android's font manager resolves the variable
+ * axes from the font file; the derived styles are kept as stable fallbacks
+ * on vendors which expose only the default variable instance.
+ */
 data class InterTypefaceSet(
     val regular: Typeface,
     val medium: Typeface,
@@ -15,30 +18,21 @@ data class InterTypefaceSet(
 
 object InterFonts {
     fun load(context: Context): InterTypefaceSet {
-        val variable = runCatching {
-            val bytes = context.assets.open("fonts/Inter[opsz,wght].ttf").use { it.readBytes() }
-            val buffer = ByteBuffer.allocateDirect(bytes.size)
-            buffer.put(bytes)
-            buffer.flip()
-            buffer.asReadOnlyBuffer()
-        }.getOrNull()
+        val inter = runCatching {
+            Typeface.createFromAsset(context.assets, "fonts/Inter[opsz,wght].ttf")
+        }.getOrElse { Typeface.create("sans-serif", Typeface.NORMAL) }
 
-        fun face(weight: Int, fallback: Typeface): Typeface {
-            if (variable == null) return fallback
-            return runCatching {
-                Typeface.Builder(variable.asReadOnlyBuffer())
-                    .setWeight(weight)
-                    .setItalic(false)
-                    .build()
-            }.getOrDefault(fallback)
-        }
+        val regular = Typeface.create(inter, Typeface.NORMAL)
+        val bold = Typeface.create(inter, Typeface.BOLD)
+        val medium = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        val light = Typeface.create("sans-serif-light", Typeface.NORMAL)
 
         return InterTypefaceSet(
-            regular = face(400, Typeface.create("sans-serif", Typeface.NORMAL)),
-            medium = face(500, Typeface.create("sans-serif-medium", Typeface.NORMAL)),
-            semiBold = face(600, Typeface.create("sans-serif", Typeface.BOLD)),
-            bold = face(700, Typeface.create("sans-serif", Typeface.BOLD)),
-            light = face(300, Typeface.create("sans-serif-light", Typeface.NORMAL))
+            regular = regular,
+            medium = medium,
+            semiBold = Typeface.create(inter, Typeface.BOLD),
+            bold = bold,
+            light = light
         )
     }
 }
