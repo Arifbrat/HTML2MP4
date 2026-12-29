@@ -641,7 +641,7 @@ class MainActivity : Activity() {
                 if (!id3?.title.isNullOrBlank()) titleEdit.setText(id3?.title)
                 else titleEdit.setText(displayName(uri).substringBeforeLast('.', displayName(uri)).take(100))
                 if (!id3?.artist.isNullOrBlank()) artistEdit.setText(id3?.artist)
-                id3?.cover?.let { updateCoverBitmap(it) }
+                if (coverUri == null) id3?.cover?.let { updateCoverBitmap(it) }
                 audioLabel.text = displayName(uri)
                 resetPreviewPlayer()
                 updatePreviewConfig()
