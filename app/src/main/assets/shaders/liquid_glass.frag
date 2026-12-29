@@ -198,7 +198,7 @@ vec3 shadeLrcGlassIsland(vec2 px, vec2 pxCard, vec4 rect, float rad, float d, fl
   return glass;
 }
 
-vec3 drawLrcIslands(vec2 px, vec2 pxCard, vec3 baseCol) {
+vec3 drawLrcIslands(vec3 baseCol, vec2 px, vec2 scenePx) {
   float cs = max(uCssScale, 0.5);
   float alpha = clamp(uCardAlpha, 0.0, 1.0);
   if (alpha <= 0.001) return baseCol;
@@ -207,34 +207,34 @@ vec3 drawLrcIslands(vec2 px, vec2 pxCard, vec3 baseCol) {
   vec3 col = baseCol;
 
   /* Outer drop shadows matching box-shadow: 0 26px 70px rgba(0,0,0,.50) */
-  float dArtSh = sdRoundedBox((pxCard - uLrcArtRect.xy) - vec2(0.0, -26.0 * cs), uLrcArtRect.zw, uLrcArtRad);
-  float dMetaSh = sdRoundedBox((pxCard - uLrcMetaRect.xy) - vec2(0.0, -26.0 * cs), uLrcMetaRect.zw, uLrcMetaRad);
+  float dArtSh = sdRoundedBox((scenePx - uLrcArtRect.xy) - vec2(0.0, -26.0 * cs), uLrcArtRect.zw, uLrcArtRad);
+  float dMetaSh = sdRoundedBox((scenePx - uLrcMetaRect.xy) - vec2(0.0, -26.0 * cs), uLrcMetaRect.zw, uLrcMetaRad);
   float shArt = exp(-max(dArtSh, 0.0) / max(34.0 * cs, 1.0)) * 0.50;
   float shMeta = exp(-max(dMetaSh, 0.0) / max(34.0 * cs, 1.0)) * 0.50;
   col *= (1.0 - max(shArt, shMeta) * alpha);
 
   /* Island 1: Album art glass island + crisp album cover frame */
-  float dArt = sdRoundedBox(pxCard - uLrcArtRect.xy, uLrcArtRect.zw, uLrcArtRad);
+  float dArt = sdRoundedBox(scenePx - uLrcArtRect.xy, uLrcArtRect.zw, uLrcArtRad);
   float artMask = 1.0 - smoothstep(-aa, aa, dArt);
   if (artMask > 0.001) {
-    vec3 islandCol = shadeLrcGlassIsland(px, pxCard, uLrcArtRect, uLrcArtRad, dArt, cs, blurBoost);
-    float dInner = sdRoundedBox(pxCard - uLrcInnerArtRect.xy, uLrcInnerArtRect.zw, uLrcInnerArtRad);
+    vec3 islandCol = shadeLrcGlassIsland(px, scenePx, uLrcArtRect, uLrcArtRad, dArt, cs, blurBoost);
+    float dInner = sdRoundedBox(scenePx - uLrcInnerArtRect.xy, uLrcInnerArtRect.zw, uLrcInnerArtRad);
     float innerMask = 1.0 - smoothstep(-aa, aa, dInner);
     if (innerMask > 0.001) {
       vec3 coverBg = mix(islandCol, vec3(10.0, 14.0, 22.0) / 255.0, 0.45);
       float lod = blurBoost * 0.35;
       float artZoom = max(uLrcZoom, 1.0);
-      vec4 coverSample = sampleLrcArt(pxCard, artZoom, lod);
+      vec4 coverSample = sampleLrcArt(scenePx, artZoom, lod);
       islandCol = mix(islandCol, mix(coverBg, coverSample.rgb, coverSample.a), innerMask);
     }
     col = mix(col, islandCol, artMask * alpha);
   }
 
   /* Island 2: Track metadata glass island */
-  float dMeta = sdRoundedBox(pxCard - uLrcMetaRect.xy, uLrcMetaRect.zw, uLrcMetaRad);
+  float dMeta = sdRoundedBox(scenePx - uLrcMetaRect.xy, uLrcMetaRect.zw, uLrcMetaRad);
   float metaMask = 1.0 - smoothstep(-aa, aa, dMeta);
   if (metaMask > 0.001) {
-    vec3 metaCol = shadeLrcGlassIsland(px, pxCard, uLrcMetaRect, uLrcMetaRad, dMeta, cs, blurBoost);
+    vec3 metaCol = shadeLrcGlassIsland(px, scenePx, uLrcMetaRect, uLrcMetaRad, dMeta, cs, blurBoost);
     col = mix(col, metaCol, metaMask * alpha);
   }
 
@@ -246,7 +246,7 @@ void main() {
   vec3 col = ambientField(px, 0.0, mix(0.56, 0.50, uLrcMode));
 
   float stageSc = max(uStageScale, 0.01);
-  vec2 pxCard = uStageCenter + (px - (uStageCenter + vec2(0.0, uStageOffsetY))) / stageSc;
+  vec2 scenePx = uStageCenter + (px - (uStageCenter + vec2(0.0, uStageOffsetY))) / stageSc;
   float cardAlpha = clamp(uCardAlpha, 0.0, 1.0);
   float aa = max(0.9 / stageSc, 0.6);
 
@@ -261,7 +261,7 @@ void main() {
     vec3 keyDir = normalize(vec3(-0.36 + ptrN.x * 0.42, 0.68 + ptrN.y * 0.28, 0.72));
     vec3 rimDir = normalize(vec3( 0.52 - ptrN.x * 0.22, -0.50 - ptrN.y * 0.16, 0.60));
 
-    vec2 cRel = pxCard - uCardRect.xy;
+    vec2 cRel = scenePx - uCardRect.xy;
     float dCard = sdRoundedBox(cRel, uCardRect.zw, uCardRad);
     float dShadow = sdRoundedBox(cRel - vec2(0.0, -24.0 * s), uCardRect.zw, uCardRad);
     float shadowAmt = max(exp(-max(dShadow, 0.0) / max(60.0 * s, 1.0)) * 0.62, exp(-max(dCard + 2.0 * s, 0.0) / max(16.0 * s, 1.0)) * 0.36);
@@ -278,7 +278,7 @@ void main() {
       float rAge = uRipple.z;
       float rActive = 0.0;
       if (uRipple.w > 0.001 && rAge > 0.0 && rAge < 2.2) {
-        vec2 rd = pxCard - uRipple.xy;
+        vec2 rd = scenePx - uRipple.xy;
         float rDist = length(rd);
         float front = rAge * 360.0 * s;
         float rf = (rDist - front) / max(44.0 * s, 1.0);
@@ -309,7 +309,7 @@ void main() {
       vec2 pNorm = cRel / max(uCardRect.zw, vec2(1.0));
       panelCol += vec3(0.96, 0.98, 1.0) * (exp(-((1.0 - pNorm.y) * (1.0 - pNorm.y)) * 14.0) * 0.056);
       vec2 glintCenter = mix(uCardRect.xy + autoPtr * uCardRect.zw, uPointer, uPointerActive);
-      vec2 pd = (pxCard - glintCenter) / max(uCardRect.w * 0.92, 1.0);
+      vec2 pd = (scenePx - glintCenter) / max(uCardRect.w * 0.92, 1.0);
       panelCol += mix(vec3(0.95, 0.97, 1.0), uAccent, 0.18) * (exp(-dot(pd, pd) * 2.8) * 0.068 * glintStr);
       float frC = fresnelSchlick(clamp(dot(nCard, viewDir), 0.0, 1.0), 0.04);
       float spC = specSharp(nCard, keyDir, viewDir, 2.0) * 0.50 + specSharp(nCard, rimDir, viewDir, 1.0) * 0.18;
@@ -319,7 +319,7 @@ void main() {
       panelCol += mix(vec3(0.96, 0.98, 1.0), uAccent, uBass * 0.16 * uPlaying) * cardRim * (0.68 * rimLight);
 
       /* Volume Pill Liquid Glass */
-      vec2 vRel = pxCard - uVolRect.xy;
+      vec2 vRel = scenePx - uVolRect.xy;
       float vRad = uVolRect.w;
       float dVol = sdRoundedBox(vRel, uVolRect.zw, vRad);
       panelCol *= (1.0 - exp(-max(sdRoundedBox(vRel - vec2(0.0, -7.0 * s), uVolRect.zw, vRad), 0.0) / max(16.0 * s, 1.0)) * 0.34 * smoothstep(-1.0, 1.0, dVol));
@@ -349,7 +349,7 @@ void main() {
       }
 
       /* Album Cover Crystal Tile */
-      vec2 aRel = pxCard - uArtRect.xy;
+      vec2 aRel = scenePx - uArtRect.xy;
       float dArt = sdRoundedBox(aRel, uArtRect.zw, uArtRad);
       float shDir = mix(smoothstep(4.0 * s, -2.0 * s, aRel.x), smoothstep(4.0 * s, -2.0 * s, aRel.y), uVertical);
       panelCol *= (1.0 - exp(-max(dArt, 0.0) / max(24.0 * s, 1.0)) * 0.38 * shDir * smoothstep(-1.0, 1.0, dArt));
@@ -365,12 +365,12 @@ void main() {
         float aLod = mix(0.0, 0.65, (1.0 - aEdgeU) * (1.0 - aEdgeU)) + blurLod;
         vec3 artCol = aEdgeU < 0.98
           ? vec3(
-              sampleArt(pxCard + refract(-viewDir, nArt, 1.0 / 1.46).xy * mix(18.0 * s, 0.0, aEdgeU * aEdgeU), aZoom, aLod).r,
-              sampleArt(pxCard + refract(-viewDir, nArt, 1.0 / 1.50).xy * mix(18.0 * s, 0.0, aEdgeU * aEdgeU), aZoom, aLod).g,
-              sampleArt(pxCard + refract(-viewDir, nArt, 1.0 / 1.54).xy * mix(18.0 * s, 0.0, aEdgeU * aEdgeU), aZoom, aLod).b
+              sampleArt(scenePx + refract(-viewDir, nArt, 1.0 / 1.46).xy * mix(18.0 * s, 0.0, aEdgeU * aEdgeU), aZoom, aLod).r,
+              sampleArt(scenePx + refract(-viewDir, nArt, 1.0 / 1.50).xy * mix(18.0 * s, 0.0, aEdgeU * aEdgeU), aZoom, aLod).g,
+              sampleArt(scenePx + refract(-viewDir, nArt, 1.0 / 1.54).xy * mix(18.0 * s, 0.0, aEdgeU * aEdgeU), aZoom, aLod).b
             )
-          : sampleArt(pxCard, aZoom, blurLod);
-        vec2 aUv = (pxCard - (uArtRect.xy - uArtRect.zw)) / max(uArtRect.zw * 2.0, vec2(1.0));
+          : sampleArt(scenePx, aZoom, blurLod);
+        vec2 aUv = (scenePx - (uArtRect.xy - uArtRect.zw)) / max(uArtRect.zw * 2.0, vec2(1.0));
         float ag = (1.0 - aUv.x) * 1.35 + (1.0 - aUv.y) * 1.25;
         artCol += vec3(0.96, 0.98, 1.0) * (exp(-(ag * ag) * 6.5) * 0.10);
         artCol *= mix(0.84, 1.0, smoothstep(0.0, 0.26, aUv.y));
@@ -383,7 +383,7 @@ void main() {
       col = mix(col, panelCol, cardMask * cardAlpha);
     }
   } else if (uLrcMode >= 0.5) {
-    col = drawLrcIslands(px, pxCard, col);
+    col = drawLrcIslands(col, px, scenePx);
   }
 
   float n1 = hash12(px + fract(uTime) * 17.0);
