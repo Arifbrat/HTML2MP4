@@ -597,9 +597,9 @@ class MainActivity : Activity() {
             setDataSource(this@MainActivity, uri)
             setOnPreparedListener { player ->
                 player.setVolume(readVolume(), readVolume())
-                previewTimeSec = readClipStart()
-                player.seekTo((previewTimeSec * 1000).toInt())
-                currentPosition.text = formatTime(previewTimeSec)
+                previewTimeSec = 0.0
+                player.seekTo((readClipStart() * 1000).toInt())
+                currentPosition.text = formatTime(readClipStart())
             }
             setOnErrorListener { _, _, _ ->
                 toast("Musiqi önizləməsi açıla bilmədi.")
