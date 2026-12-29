@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.util.Log
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import java.util.concurrent.Executors
@@ -20,6 +21,8 @@ class ExportService : Service() {
     private val worker = Executors.newSingleThreadExecutor()
     @Volatile private var exporting = false
     private var exportStartedElapsed = 0L
+    private var lastProgressAt = 0L
+    private var lastProgressPercent = -1
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -31,6 +34,10 @@ class ExportService : Service() {
             }
             ACTION_START -> {
                 if (!exporting) startExport(intent, startId)
+                else {
+                    Log.w("HTML2MP4", "ACTION_START ignored: an export is already running")
+                    sendStatus(STATE_PROGRESS, 0, 0, "İxrac artıq davam edir.", null)
+                }
             }
             else -> stopSelf(startId)
         }
@@ -42,6 +49,8 @@ class ExportService : Service() {
         isExporting = true
         cancelled.set(false)
         exportStartedElapsed = SystemClock.elapsedRealtime()
+        lastProgressAt = 0L
+        lastProgressPercent = -1
         createChannel()
         startAsForeground(buildNotification("İxrac hazırlanır", 0))
         val config = runCatching { ExportConfig.fromIntent(intent).validated() }.getOrElse {
@@ -61,8 +70,13 @@ class ExportService : Service() {
                         val percent = if (total > 0) (completed * 100 / total).coerceIn(0, 100) else 0
                         val elapsed = SystemClock.elapsedRealtime() - exportStartedElapsed
                         val eta = if (completed > 0 && total > completed) elapsed * (total - completed) / completed else -1L
-                        sendStatus(STATE_PROGRESS, completed, total, detail, null, elapsed, eta)
-                        updateNotification(detail, percent)
+                        val now = SystemClock.elapsedRealtime()
+                        if (percent != lastProgressPercent || now - lastProgressAt >= 200L || completed >= total) {
+                            sendStatus(STATE_PROGRESS, completed, total, detail, null, elapsed, eta)
+                            updateNotification(detail, percent)
+                            lastProgressAt = now
+                            lastProgressPercent = percent
+                        }
                     }
                 ).export(config)
                 sendStatus(STATE_DONE, report.frames, report.targetFrames, report.toDisplayText(), report.uri.toString())
@@ -115,10 +129,15 @@ class ExportService : Service() {
             Intent(this, ExportService::class.java).setAction(ACTION_CANCEL),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val contentIntent = PendingIntent.getActivity(
+            this, 2, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.html2mp4_notification)
             .setContentTitle("HTML2MP4")
             .setContentText(text)
+            .setContentIntent(contentIntent)
             .setOngoing(progress != 100)
             .setOnlyAlertOnce(true)
             .setProgress(100, progress ?: 0, progress == null)
@@ -163,6 +182,7 @@ class ExportService : Service() {
 
     override fun onTimeout(startId: Int, fgsType: Int) {
         cancelled.set(true)
+        sendStatus(STATE_CANCELLED, 0, 0, "Android ixrac xidmətinə vaxt limiti tətbiq etdi; ixrac dayandırıldı.", null)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf(startId)
     }
