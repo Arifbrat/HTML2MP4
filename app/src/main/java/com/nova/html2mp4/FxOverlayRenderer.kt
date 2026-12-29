@@ -519,7 +519,7 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
                 null, Shader.TileMode.CLAMP
             )
             fill.setShadowLayer(
-                18f, 0f, 0f,
+                cssBlurToSkiaRadius(18f), 0f, 0f,
                 withAlpha(accent, capAl * (0.45 + hoverP * 0.25) * (1.0 - btnMorph))
             )
             canvas.drawRoundRect(bRect, bRad, bRad, fill)
