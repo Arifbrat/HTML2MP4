@@ -92,8 +92,10 @@ class BgVideoFrameReader(
 
     fun initializeGl() {
         if (glReady || glFailed) return
+        cachedSlot = Long.MIN_VALUE
         try {
             val metadataExtractor = MediaExtractor()
+            extractor = metadataExtractor
             if (uri.scheme == "file") metadataExtractor.setDataSource(uri.path ?: throw IllegalArgumentException("Fon videosunun yolu tapılmadı."))
             else metadataExtractor.setDataSource(appContext, uri, null)
             for (i in 0 until metadataExtractor.trackCount) {
@@ -109,7 +111,6 @@ class BgVideoFrameReader(
             val mime = extractorFormat.getString(MediaFormat.KEY_MIME)
                 ?: throw IllegalArgumentException("Video MIME tipi müəyyən edilmədi.")
             metadataExtractor.selectTrack(selectedVideoTrack)
-            extractor = metadataExtractor
 
             val decoderInfo = findDecoder(mime)
             val codec = if (decoderInfo != null) {
@@ -421,6 +422,7 @@ class BgVideoFrameReader(
         uTransformLoc = -1
         uRotationLoc = -1
         glReady = false
+        cachedSlot = Long.MIN_VALUE
     }
 
     @Synchronized
