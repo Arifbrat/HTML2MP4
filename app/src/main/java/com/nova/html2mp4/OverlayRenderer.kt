@@ -89,7 +89,7 @@ class OverlayRenderer {
         val cardW = if (portrait) min(w * .90f, 440f * s) else min(w * .91f, h * 2.08f * .82f)
         val cardH = if (portrait) min(h * .76f, cardW * 1.28f) else cardW / 2.08f
         val left = (w - cardW) / 2f
-        val top = (h - cardH) / 2f + if (portrait) -h * .018f else 0f
+        val top = (h - cardH) / 2f - if (portrait) cardH * .04f else 0f
         val card = RectF(left, top, left + cardW, top + cardH)
         // The matching LiquidGlassShader renders the card and crystal artwork.
 
