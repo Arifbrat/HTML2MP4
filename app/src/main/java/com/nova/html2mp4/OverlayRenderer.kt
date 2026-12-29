@@ -31,6 +31,9 @@ class OverlayRenderer(context: Context) {
     private val white = Color.rgb(247, 251, 255)
     private val muted = Color.argb(190, 232, 240, 248)
     private val clearPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR) }
+    private val marqueeMask = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+    }
     private val textTypeface = fonts.regular
     private val mediumTypeface = fonts.medium
     private val semiTypeface = fonts.semiBold
@@ -113,7 +116,7 @@ class OverlayRenderer(context: Context) {
         else RectF(artRect.right + cardW * .02f, top + cardH * .12f, card.right - cardW * .055f, card.bottom - cardH * .10f)
 
         val titleY = if (portrait) info.top + 32f * s else info.top + 24f * s
-        drawMarqueeTitle(c, cfg.title, info.left, titleY, info.width(), if (portrait) 27f * s else 23f * s)
+        drawMarqueeTitle(c, cfg.title, info.left, titleY, info.width(), if (portrait) 27f * s else 23f * s, t, .095)
         p.color = muted; p.typeface = textTypeface; p.textSize = if (portrait) 14f * s else 12f * s
         c.drawText(cfg.artist, info.left, titleY + 23f * s, p)
         val eqY = titleY + 48f * s
@@ -156,7 +159,7 @@ class OverlayRenderer(context: Context) {
         val metaLeft = x + 14f * s
         val metaWidth = tplWidth - 28f * s
         val titleY = metaTop + 29f * s
-        drawMarqueeTitle(c, cfg.title, metaLeft, titleY, metaWidth, if (portrait) 18f * s else 16f * s)
+        drawMarqueeTitle(c, cfg.title, metaLeft, titleY, metaWidth, if (portrait) 18f * s else 16f * s, t, .16)
         p.color = muted
         p.textSize = if (portrait) 11f * s else 11f * s
         p.typeface = textTypeface
@@ -206,18 +209,64 @@ class OverlayRenderer(context: Context) {
         p.style = Paint.Style.FILL
     }
 
-    private fun drawMarqueeTitle(c: Canvas, title: String, x: Float, y: Float, maxWidth: Float, size: Float) {
-        p.color = white; p.typeface = semiTypeface; p.textSize = size
+    private fun drawMarqueeTitle(
+        c: Canvas,
+        title: String,
+        x: Float,
+        y: Float,
+        maxWidth: Float,
+        size: Float,
+        timeSec: Double,
+        speedFactor: Double
+    ) {
         val clean = title.ifBlank { "Midnight Echoes" }
-        val text = if (p.measureText(clean) > maxWidth) {
-            var end = clean.length
-            while (end > 2 && p.measureText(clean.substring(0, end) + "…") > maxWidth) end--
-            clean.substring(0, end) + "…"
-        } else clean
-        c.save()
-        c.clipRect(x, y - size * 1.2f, x + maxWidth, y + size * .4f)
-        c.drawText(text, x, y, p)
-        c.restore()
+        p.color = white
+        p.typeface = semiTypeface
+        p.textSize = size
+        p.textAlign = Paint.Align.LEFT
+        val textWidth = p.measureText(clean)
+        if (textWidth <= maxWidth + 2f) {
+            c.drawText(clean, x, y, p)
+            return
+        }
+
+        val scale = size / if (size > 20f) 27f else 18f
+        val cssWidth = maxWidth / scale.coerceAtLeast(.1f)
+        val cssGap = (cssWidth * .032f).coerceIn(28f, 48f)
+        val gap = cssGap * scale
+        val distance = textWidth + gap
+        val speedCss = (cssWidth * speedFactor.toFloat()).coerceIn(
+            if (speedFactor < .12) 26f else 24f,
+            if (speedFactor < .12) 44f else 40f
+        )
+        val speed = speedCss * scale
+        val duration = distance / speed.coerceAtLeast(1f)
+        val cycle = 6.0 + duration
+        val phase = ((timeSec % cycle) + cycle) % cycle
+        val offset = when {
+            phase < 3.0 -> 0f
+            phase < 3.0 + duration -> ((phase - 3.0) * speed).toFloat().coerceIn(0f, distance)
+            else -> distance
+        }
+        val top = y - size * 1.22f
+        val bottom = y + size * .42f
+        val layer = c.saveLayer(x, top, x + maxWidth, bottom, null)
+        c.clipRect(x, top, x + maxWidth, bottom)
+        c.drawText(clean, x - offset, y, p)
+        c.drawText(clean, x + distance - offset, y, p)
+
+        val scrolling = phase >= 3.0 && phase < 3.0 + duration
+        val leftOpaque = if (scrolling) .035f else 0f
+        val maskGradient = LinearGradient(
+            x, 0f, x + maxWidth, 0f,
+            intArrayOf(Color.TRANSPARENT, Color.BLACK, Color.BLACK, Color.TRANSPARENT),
+            floatArrayOf(0f, leftOpaque, .93f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        marqueeMask.shader = maskGradient
+        c.drawRect(x, top, x + maxWidth, bottom, marqueeMask)
+        marqueeMask.shader = null
+        c.restoreToCount(layer)
     }
 
     private fun drawLrcLine(c: Canvas, text: String, x: Float, y: Float, size: Float, color: Int) {
