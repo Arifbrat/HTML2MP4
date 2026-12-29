@@ -110,6 +110,8 @@ class MainActivity : androidx.activity.ComponentActivity() {
     private var previewAudioComplete = false
     private var previewAudioPrepared = false
     private var previewRecoveryAttempts = 0
+    private var previewStartPending = false
+    private var previewRecoveryRunnable: Runnable? = null
     private var previewSurfaceActive = false
     private var isResumedState = false
     private var activeTab = TAB_HOME
@@ -139,6 +141,10 @@ class MainActivity : androidx.activity.ComponentActivity() {
     private val previewTick = object : Runnable {
         override fun run() {
             if (!previewPlaying) return
+            if (previewStartPending && mediaPlayer?.isPlaying == true) {
+                previewStartPending = false
+                previewRecoveryAttempts = 0
+            }
             previewTimeSec = previewStartOffset + (SystemClock.elapsedRealtime() - previewStartRealtime) / 1000.0
             val previewDuration = computePreviewDurationSec()
             updateSeekBounds(previewDuration)
@@ -1157,7 +1163,10 @@ class MainActivity : androidx.activity.ComponentActivity() {
         when (requestCode) {
             PICK_AUDIO -> {
                 audioUri = uri
+                previewRecoveryRunnable?.let { handler.removeCallbacks(it) }
+                previewRecoveryRunnable = null
                 previewRecoveryAttempts = 0
+                previewStartPending = false
                 val id3 = runCatching { MediaParsers.readId3(this, uri) }.getOrNull()
                 if (!id3?.title.isNullOrBlank()) titleEdit?.setText(id3?.title)
                 else titleEdit?.setText(originalName.substringBeforeLast('.', originalName).take(100))
@@ -1233,8 +1242,10 @@ class MainActivity : androidx.activity.ComponentActivity() {
         }
     }
 
-    private fun resetPreviewPlayer() {
+    private fun resetPreviewPlayer(showError: Boolean = true) {
+        val resumePendingStart = previewStartPending
         stopPreview()
+        previewStartPending = resumePendingStart
         previewTrackDurationSec = 0.0
         mediaPlayer?.release()
         mediaPlayer = null
@@ -1255,6 +1266,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
             player.setVolume(readVolume(), readVolume())
             player.setOnCompletionListener {
                 previewAudioComplete = true
+                previewStartPending = false
                 previewPlaying = false
                 handler.removeCallbacks(previewTick)
                 previewTimeSec = 0.0
@@ -1263,20 +1275,13 @@ class MainActivity : androidx.activity.ComponentActivity() {
             }
             player.setOnErrorListener { _, what, extra ->
                 Log.e("HTML2MP4", "Audio preview failed: what=$what extra=$extra")
+                previewStartPending = previewStartPending || previewPlaying
                 previewPlaying = false
                 previewAudioPrepared = false
                 handler.removeCallbacks(previewTick)
                 if (mediaPlayer === player) mediaPlayer = null
                 runCatching { player.release() }
-                if (previewRecoveryAttempts < 1 && audioUri == uri) {
-                    previewRecoveryAttempts++
-                    Log.w("HTML2MP4", "Retrying audio preview initialization after media-server error")
-                    handler.postDelayed({
-                        if (audioUri == uri && mediaPlayer == null) resetPreviewPlayer()
-                    }, 300L)
-                } else {
-                    toast("Musiqi önizləməsi açıla bilmədi (kod $what/$extra). Yenidən musiqi seçin.")
-                }
+                if (audioUri == uri) schedulePreviewRecovery(uri)
                 true
             }
             previewTimeSec = 0.0
@@ -1289,7 +1294,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 runCatching { mediaPlayer?.release() }
                 mediaPlayer = null
             }
-            toast(error.message ?: "Musiqi önizləməsi açıla bilmədi.")
+            if (showError) toast(error.message ?: "Musiqi önizləməsi açıla bilmədi.")
         }
     }
 
@@ -1329,30 +1334,54 @@ class MainActivity : androidx.activity.ComponentActivity() {
         handler.post(previewTick)
     }
 
-    private fun togglePreview() {
-        if (previewPlaying) {
-            pausePreview()
+    private fun schedulePreviewRecovery(uri: Uri) {
+        if (audioUri != uri || previewRecoveryRunnable != null) return
+        if (previewRecoveryAttempts >= 2) {
+            if (previewStartPending) {
+                previewStartPending = false
+                toast("Musiqi önizləməsini başlatmaq mümkün olmadı. Musiqi faylını yenidən seçin.")
+            }
             return
         }
-        var player = mediaPlayer
-        if (player == null) {
+
+        previewRecoveryAttempts++
+        Log.w("HTML2MP4", "Scheduling automatic audio preview recovery attempt $previewRecoveryAttempts")
+        val recovery = object : Runnable {
+            override fun run() {
+                if (previewRecoveryRunnable !== this) return
+                previewRecoveryRunnable = null
+                if (audioUri != uri || isFinishing || isDestroyed) {
+                    previewStartPending = false
+                    return
+                }
+
+                resetPreviewPlayer(showError = false)
+                if (mediaPlayer == null || !previewAudioPrepared) {
+                    if (previewStartPending) schedulePreviewRecovery(uri)
+                    return
+                }
+                if (previewStartPending) startPreviewPlayback()
+            }
+        }
+        previewRecoveryRunnable = recovery
+        handler.postDelayed(recovery, 250L)
+    }
+
+    private fun startPreviewPlayback() {
+        val uri = audioUri
+        if (uri == null) {
+            previewStartPending = false
             toast("Əvvəlcə musiqi seçin.")
             return
         }
-        if (!previewAudioPrepared) {
-            toast("Musiqi hazırlanır. Bir az gözləyin və yenidən başladın.")
+        val player = mediaPlayer
+        if (player == null || !previewAudioPrepared) {
+            previewStartPending = true
+            schedulePreviewRecovery(uri)
             return
         }
 
-        val previewDuration = computePreviewDurationSec()
-        if (previewAudioComplete || (previewDuration > 0.0 && previewTimeSec >= previewDuration - 0.05)) {
-            previewTimeSec = 0.0
-            resetPreviewPlayer()
-            player = mediaPlayer
-            if (player == null || !previewAudioPrepared) return
-        }
-
-        runCatching {
+        try {
             if (!player.isPlaying) {
                 val startMs = ((readClipStart() + previewTimeSec) * 1000.0)
                     .toLong()
@@ -1360,7 +1389,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 player.seekTo(startMs.toInt())
                 player.setVolume(readVolume(), readVolume())
                 player.start()
-                previewRecoveryAttempts = 0
+                previewStartPending = true
                 previewStartOffset = previewTimeSec
                 previewStartRealtime = SystemClock.elapsedRealtime()
                 previewPlaying = true
@@ -1368,15 +1397,40 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 handler.removeCallbacks(previewTick)
                 handler.post(previewTick)
             }
-        }.onFailure {
-            Log.e("HTML2MP4", "Audio preview start failed", it)
+        } catch (error: Throwable) {
+            Log.e("HTML2MP4", "Audio preview start failed; recovering automatically", error)
             previewPlaying = false
+            previewStartPending = true
             handler.removeCallbacks(previewTick)
-            toast(it.message ?: "Önizləmə başlatmaq mümkün olmadı.")
+            schedulePreviewRecovery(uri)
         }
     }
 
+    private fun togglePreview() {
+        if (previewPlaying) {
+            pausePreview()
+            return
+        }
+        val uri = audioUri
+        if (uri == null) {
+            toast("Əvvəlcə musiqi seçin.")
+            return
+        }
+
+        val previewDuration = computePreviewDurationSec()
+        if (previewAudioComplete || (previewDuration > 0.0 && previewTimeSec >= previewDuration - 0.05)) {
+            previewTimeSec = 0.0
+            resetPreviewPlayer(showError = false)
+            seekPreview?.progress = 0
+            currentPosition?.setText(formatTime(0.0))
+        }
+
+        previewStartPending = true
+        startPreviewPlayback()
+    }
+
     private fun pausePreview() {
+        previewStartPending = false
         previewPlaying = false
         handler.removeCallbacks(previewTick)
         runCatching { if (mediaPlayer?.isPlaying == true) mediaPlayer?.pause() }
