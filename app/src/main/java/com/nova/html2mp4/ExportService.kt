@@ -28,6 +28,7 @@ class ExportService : Service() {
         @Volatile var future: Future<*>? = null
         @Volatile var started = false
         @Volatile var completionSent = false
+        @Volatile var stoppedByTimeout = false
         @Volatile var exportStartedElapsed = 0L
         @Volatile var lastProgressAt = 0L
     }
@@ -195,10 +196,12 @@ class ExportService : Service() {
             if (activeRun?.runId == run.runId) {
                 activeRun = null
                 isExporting = false
-                stopForeground(
-                    if (run.completionSent) STOP_FOREGROUND_DETACH else STOP_FOREGROUND_REMOVE
-                )
-                stopSelf(run.serviceStartId)
+                if (!run.stoppedByTimeout) {
+                    stopForeground(
+                        if (run.completionSent) STOP_FOREGROUND_DETACH else STOP_FOREGROUND_REMOVE
+                    )
+                    stopSelf(run.serviceStartId)
+                }
             }
         }
     }
@@ -310,8 +313,9 @@ class ExportService : Service() {
     override fun onTimeout(startId: Int, fgsType: Int) {
         val timedOutRun = synchronized(exportLock) {
             activeRun?.also { run ->
+                run.stoppedByTimeout = true
                 run.cancelled.set(true)
-                if (run.started) run.future?.cancel(true)
+                run.future?.cancel(true)
                 sendTerminalStatus(
                     run, STATE_FAILED, 0, 0,
                     "Android ixrac üçün vaxt limitini tətbiq etdi; natamam fayllar təmizlənəcək.",
@@ -319,12 +323,9 @@ class ExportService : Service() {
                 )
             }
         }
-        if (timedOutRun != null) {
-            Log.w(
-                "HTML2MP4",
-                "Export stopped by foreground-service timeout; worker cancellation and codec/muxer cleanup remain owned by its finally block."
-            )
-        }
+        updateNotification("İxrac vaxt limiti ilə dayandırıldı", null, finished = true)
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf(timedOutRun?.serviceStartId ?: startId)
     }
 
     override fun onDestroy() {
