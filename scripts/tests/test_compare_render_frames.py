@@ -45,7 +45,9 @@ class CompareRenderFramesTests(unittest.TestCase):
         reference = Image.new("RGB", (4, 4), (0, 0, 0))
         rendered = reference.copy()
         rendered.putpixel((1, 1), (2, 0, 0))
-        self.assertEqual(0, compare_images(reference, rendered, changed_threshold=2)["changed_pixels"])
+        thresholded = compare_images(reference, rendered, changed_threshold=2)
+        self.assertEqual(0, thresholded["changed_pixels"])
+        self.assertFalse(thresholded["exact_match"])
         self.assertEqual(1, compare_images(reference, rendered, changed_threshold=1)["changed_pixels"])
 
 

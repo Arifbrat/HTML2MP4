@@ -72,6 +72,7 @@ def compare_images(
         max_channel = ImageChops.lighter(max_channel, channel)
     histogram = max_channel.histogram()
     changed_pixels = sum(histogram[changed_threshold + 1:])
+    exact_changed_pixels = sum(histogram[1:])
     total_pixels = a.width * a.height
     global_ssim = sum(
         _global_ssim(x, y) for x, y in zip(channels_a, channels_b)
@@ -81,7 +82,7 @@ def compare_images(
         "width": a.width,
         "height": a.height,
         "pixels": total_pixels,
-        "exact_match": changed_pixels == 0,
+        "exact_match": exact_changed_pixels == 0,
         "changed_pixels": changed_pixels,
         "changed_percent": changed_pixels * 100.0 / total_pixels if total_pixels else 0.0,
         "changed_threshold": changed_threshold,
