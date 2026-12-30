@@ -3,6 +3,7 @@ package com.nova.html2mp4
 import android.content.Context
 import android.media.AudioFormat
 import android.media.MediaCodec
+import android.media.MediaCodecInfo
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
@@ -34,6 +35,57 @@ data class AudioEncodeResult(
     val sampleFrames: Long,
     val encoderName: String
 )
+
+internal object AudioPcmMath {
+    fun adjustBufferStartUs(ptsUs: Long, expectedFrameUs: Double, sampleRate: Int): Double {
+        val pts = ptsUs.toDouble()
+        if (!expectedFrameUs.isFinite()) return pts
+        val halfFrameUs = 500_000.0 / sampleRate.coerceAtLeast(1)
+        return if (pts < expectedFrameUs - halfFrameUs) expectedFrameUs else pts
+    }
+
+    fun advanceCursorUs(previousEndUs: Double, currentEndUs: Double): Double =
+        if (previousEndUs.isFinite()) max(previousEndUs, currentEndUs) else currentEndUs
+
+    fun foldDownDivisor(channelCount: Int, right: Boolean): Float {
+        if (channelCount <= 2) return 1f
+        val centerWeight = 0.70710678f
+        val surroundCount = if (right) {
+            (if (channelCount > 5) 1 else 0) + (if (channelCount > 7) 1 else 0)
+        } else {
+            (if (channelCount > 4) 1 else 0) + (if (channelCount > 6) 1 else 0)
+        }
+        return 1f + centerWeight + surroundCount * centerWeight
+    }
+
+    fun cubicHermite(p0: Float, p1: Float, p2: Float, p3: Float, t: Float): Float {
+        val a = -0.5f * p0 + 1.5f * p1 - 1.5f * p2 + 0.5f * p3
+        val b = p0 - 2.5f * p1 + 2f * p2 - 0.5f * p3
+        val c = -0.5f * p0 + 0.5f * p2
+        return ((a * t + b) * t + c) * t + p1
+    }
+
+    fun resample(
+        position: Double,
+        frameCount: Int,
+        sourceRate: Int,
+        sampleAt: (Int) -> Float
+    ): Float {
+        fun cubicAt(at: Double): Float {
+            val index = floor(at).toInt()
+            val fraction = (at - index).toFloat().coerceIn(0f, 1f)
+            val p0 = sampleAt((index - 1).coerceIn(0, frameCount - 1))
+            val p1 = sampleAt(index.coerceIn(0, frameCount - 1))
+            val p2 = sampleAt((index + 1).coerceIn(0, frameCount - 1))
+            val p3 = sampleAt((index + 2).coerceIn(0, frameCount - 1))
+            return cubicHermite(p0, p1, p2, p3, fraction)
+        }
+        if (sourceRate <= ExactTimeline.AUDIO_SAMPLE_RATE) return cubicAt(position)
+        val halfStep = (sourceRate.toDouble() / ExactTimeline.AUDIO_SAMPLE_RATE * 0.5).coerceAtLeast(0.5)
+        return (cubicAt(position - halfStep) + 2f * cubicAt(position) +
+            cubicAt(position + halfStep)) * 0.25f
+    }
+}
 
 /**
  * Decodes one selected audio stream, converts it to 48 kHz stereo PCM16, applies
@@ -96,7 +148,7 @@ class AudioTrackProcessor(
                 ExactTimeline.AUDIO_SAMPLE_RATE,
                 ExactTimeline.AUDIO_CHANNELS
             ).apply {
-                setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfoCompat.AAC_OBJECT_LC)
+                setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
                 setInteger(MediaFormat.KEY_BIT_RATE, 192_000)
                 setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 32 * 1024)
             }
@@ -110,7 +162,7 @@ class AudioTrackProcessor(
             var lastEncodedAudioPts = -1L
             var primingOffsetUs = 0L
             var primingOffsetSet = false
-            var decoderCursorUs = Long.MIN_VALUE
+            var decoderCursorUs = Double.NaN
             val clipStartUs = (timeline.safeClipStartSec * 1_000_000.0).toLong()
             runCatching {
                 extractor.seekTo(max(0L, clipStartUs - 500_000L), MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
@@ -216,13 +268,16 @@ class AudioTrackProcessor(
                 if (framesInBuffer <= 0) return
 
                 val bufferEndLimit = info.offset + info.size
-                var bufferStartUs = info.presentationTimeUs
-                if (decoderCursorUs != Long.MIN_VALUE && bufferStartUs <= decoderCursorUs) {
-                    bufferStartUs = decoderCursorUs + max(1L, 1_000_000L / sourceRate)
-                    Log.w("HTML2MP4", "Audio decoder PTS repeated or moved backwards; using the decoded-frame cursor")
+                val bufferStartUs = AudioPcmMath.adjustBufferStartUs(
+                    info.presentationTimeUs, decoderCursorUs, sourceRate
+                )
+                val bufferEndUs = bufferStartUs + framesInBuffer.toDouble() * 1_000_000.0 / sourceRate
+                if (decoderCursorUs.isFinite() && bufferStartUs == decoderCursorUs &&
+                    info.presentationTimeUs.toDouble() < decoderCursorUs - 500_000.0 / sourceRate
+                ) {
+                    Log.w("HTML2MP4", "Audio decoder PTS overlaps the expected cursor by more than half a source frame; clamped without adding a frame.")
                 }
-                val bufferEndUs = bufferStartUs.toDouble() + framesInBuffer.toDouble() * 1_000_000.0 / sourceRate
-                decoderCursorUs = bufferEndUs.toLong()
+                decoderCursorUs = AudioPcmMath.advanceCursorUs(decoderCursorUs, bufferEndUs)
                 if (bufferEndUs <= clipStartUs.toDouble()) return
 
                 buffer.order(ByteOrder.LITTLE_ENDIAN)
@@ -253,7 +308,7 @@ class AudioTrackProcessor(
                             (if (sourceChannels > 6) readChannel(frame, 6) else 0f)
                     } * 0.70710678f
                     // ITU-R-style stereo fold-down with peak headroom; LFE is intentionally omitted.
-                    return ((front + center + surround) / 2.41421356f).coerceIn(-1f, 1f)
+                    return (front + center + surround) / AudioPcmMath.foldDownDivisor(sourceChannels, right)
                 }
 
                 fun flushChunk() {
@@ -278,16 +333,14 @@ class AudioTrackProcessor(
                         chunkPcm[written++] = 0
                         analyser.accept(0f, active = true)
                     } else {
-                        val sourcePosition = (sourceTimeUs - bufferStartUs.toDouble()) * sourceRate / 1_000_000.0
-                        val i0 = floor(sourcePosition).toInt().coerceIn(0, framesInBuffer - 1)
-                        val i1 = min(i0 + 1, framesInBuffer - 1)
-                        val fraction = (sourcePosition - i0).toFloat().coerceIn(0f, 1f)
+                        val sourcePosition = (sourceTimeUs - bufferStartUs) * sourceRate / 1_000_000.0
                         val sequenceTime = nextOutputSampleFrame.toDouble() / ExactTimeline.AUDIO_SAMPLE_RATE
                         val gain = timeline.audioGainAt(sequenceTime)
                         var mono = 0f
                         for (channel in 0..1) {
-                            val raw = readStereo(i0, channel == 1) * (1f - fraction) +
-                                readStereo(i1, channel == 1) * fraction
+                            val raw = AudioPcmMath.resample(
+                                sourcePosition, framesInBuffer, sourceRate
+                            ) { frame -> readStereo(frame, channel == 1) }.coerceIn(-1f, 1f)
                             mono += raw
                             val value = (raw * gain).coerceIn(-1f, 1f)
                             chunkPcm[written++] = (value * 32767f).roundToInt().toShort()
@@ -316,7 +369,7 @@ class AudioTrackProcessor(
                         inputEos = true
                         decoder.queueInputBuffer(inputIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                     } else {
-                        decoder.queueInputBuffer(inputIndex, 0, size, extractor.sampleTime, 0)
+                        decoder.queueInputBuffer(inputIndex, 0, size, extractor.sampleTime.coerceAtLeast(0L), 0)
                         extractor.advance()
                     }
                     didWork = true
@@ -537,10 +590,6 @@ class AudioTrackProcessor(
                 len = len shl 1
             }
         }
-    }
-
-    private object MediaCodecInfoCompat {
-        const val AAC_OBJECT_LC = 2
     }
 
     private fun MediaFormat.intOr(key: String, fallback: Int): Int =

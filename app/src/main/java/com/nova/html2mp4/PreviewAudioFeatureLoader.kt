@@ -23,7 +23,12 @@ import kotlin.math.min
 internal class PreviewAudioFeatureLoader(context: Context) {
     private val appContext = context.applicationContext
 
-    fun load(sourceUri: Uri, cancelled: () -> Boolean): List<EqFrame> {
+    fun load(
+        sourceUri: Uri,
+        cancelled: () -> Boolean,
+        clipStartSec: Double = 0.0,
+        durationSec: Double = MAX_PREVIEW_DURATION_SEC
+    ): List<EqFrame> {
         val extractor = MediaExtractor()
         var decoder: MediaCodec? = null
         val analyser = AudioTrackProcessor.FrameAnalyser()
@@ -35,8 +40,13 @@ internal class PreviewAudioFeatureLoader(context: Context) {
         var inputEos = false
         var decoderEos = false
         var nextSampleFrame = 0L
-        var decoderCursorUs = Long.MIN_VALUE
-        val maxSamples = 3600L * ExactTimeline.AUDIO_SAMPLE_RATE
+        var decoderCursorUs = Double.NaN
+        val clipStartUs = (clipStartSec.takeIf { it.isFinite() }?.coerceIn(0.0, 3600.0) ?: 0.0)
+            .times(1_000_000.0).toLong()
+        val analysisDurationSec = durationSec.takeIf { it.isFinite() && it > 0.0 }
+            ?.coerceAtMost(MAX_PREVIEW_DURATION_SEC) ?: MAX_PREVIEW_DURATION_SEC
+        val maxSamples = (analysisDurationSec * ExactTimeline.AUDIO_SAMPLE_RATE).toLong()
+            .coerceIn(1L, MAX_PREVIEW_DURATION_SEC.toLong() * ExactTimeline.AUDIO_SAMPLE_RATE)
         val decoderInfo = MediaCodec.BufferInfo()
 
         fun checkCancelled() {
@@ -70,6 +80,13 @@ internal class PreviewAudioFeatureLoader(context: Context) {
             }
             require(selectedTrack >= 0) { "Seçilən faylda audio axını tapılmadı." }
             extractor.selectTrack(selectedTrack)
+            if (clipStartUs > 0L) {
+                extractor.seekTo(max(0L, clipStartUs - 500_000L), MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                if (extractor.sampleTime > clipStartUs) {
+                    Log.w("HTML2MP4", "Preview audio seek skipped the requested clip start; decoding from zero.")
+                    extractor.seekTo(0L, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                }
+            }
             val format = extractor.getTrackFormat(selectedTrack)
             val mime = format.getString(MediaFormat.KEY_MIME)
                 ?: throw IllegalArgumentException("Audio MIME tipi müəyyən edilmədi.")
@@ -94,14 +111,16 @@ internal class PreviewAudioFeatureLoader(context: Context) {
                 if (framesInBuffer <= 0) return
 
                 val bufferEndLimit = info.offset + info.size
-                var startUs = info.presentationTimeUs
-                if (decoderCursorUs != Long.MIN_VALUE && startUs <= decoderCursorUs) {
-                    startUs = decoderCursorUs + max(1L, 1_000_000L / sourceRate)
-                    Log.w("HTML2MP4", "Preview decoder PTS repeated or moved backwards; using decoded-frame cursor.")
+                val startUs = AudioPcmMath.adjustBufferStartUs(
+                    info.presentationTimeUs, decoderCursorUs, sourceRate
+                )
+                val endUs = startUs + framesInBuffer.toDouble() * 1_000_000.0 / sourceRate
+                if (decoderCursorUs.isFinite() && startUs == decoderCursorUs &&
+                    info.presentationTimeUs.toDouble() < decoderCursorUs - 500_000.0 / sourceRate
+                ) {
+                    Log.w("HTML2MP4", "Preview decoder PTS overlap exceeded half a source frame; clamped.")
                 }
-                val endUs = startUs.toDouble() +
-                    framesInBuffer.toDouble() * 1_000_000.0 / sourceRate
-                decoderCursorUs = endUs.toLong()
+                decoderCursorUs = AudioPcmMath.advanceCursorUs(decoderCursorUs, endUs)
                 buffer.order(ByteOrder.LITTLE_ENDIAN)
 
                 fun channel(frame: Int, channelIndex: Int): Float {
@@ -128,23 +147,24 @@ internal class PreviewAudioFeatureLoader(context: Context) {
                         (if (sourceChannels > 4) channel(frame, 4) else 0f) +
                             (if (sourceChannels > 6) channel(frame, 6) else 0f)
                     } * 0.70710678f
-                    return ((front + center + surround) / 2.41421356f).coerceIn(-1f, 1f)
+                    return (front + center + surround) / AudioPcmMath.foldDownDivisor(sourceChannels, right)
                 }
 
                 while (nextSampleFrame < maxSamples) {
                     checkCancelled()
-                    val targetUs = nextSampleFrame.toDouble() * 1_000_000.0 /
-                        ExactTimeline.AUDIO_SAMPLE_RATE
+                    val targetUs = clipStartUs.toDouble() + nextSampleFrame.toDouble() *
+                        1_000_000.0 / ExactTimeline.AUDIO_SAMPLE_RATE
                     if (targetUs >= endUs) break
-                    if (targetUs < startUs.toDouble()) {
+                    if (targetUs < startUs) {
                         analyser.accept(0f, active = false)
                     } else {
-                        val sourcePosition = (targetUs - startUs.toDouble()) * sourceRate / 1_000_000.0
-                        val i0 = floor(sourcePosition).toInt().coerceIn(0, framesInBuffer - 1)
-                        val i1 = min(i0 + 1, framesInBuffer - 1)
-                        val fraction = (sourcePosition - i0).toFloat().coerceIn(0f, 1f)
-                        val left = stereo(i0, false) * (1f - fraction) + stereo(i1, false) * fraction
-                        val right = stereo(i0, true) * (1f - fraction) + stereo(i1, true) * fraction
+                        val sourcePosition = (targetUs - startUs) * sourceRate / 1_000_000.0
+                        val left = AudioPcmMath.resample(sourcePosition, framesInBuffer, sourceRate) {
+                            frame -> stereo(frame, false)
+                        }
+                        val right = AudioPcmMath.resample(sourcePosition, framesInBuffer, sourceRate) {
+                            frame -> stereo(frame, true)
+                        }
                         analyser.accept((left + right) * 0.5f, active = true)
                     }
                     nextSampleFrame++
@@ -170,7 +190,7 @@ internal class PreviewAudioFeatureLoader(context: Context) {
                             )
                             inputEos = true
                         } else {
-                            decoder!!.queueInputBuffer(inputIndex, 0, size, extractor.sampleTime, 0)
+                            decoder!!.queueInputBuffer(inputIndex, 0, size, extractor.sampleTime.coerceAtLeast(0L), 0)
                             extractor.advance()
                         }
                         didWork = true
@@ -203,6 +223,9 @@ internal class PreviewAudioFeatureLoader(context: Context) {
             }
 
             appendReadyFrames()
+            if (analysisDurationSec >= MAX_PREVIEW_DURATION_SEC) {
+                Log.i("HTML2MP4", "Preview EQ analysis is capped at 10 minutes to keep memory bounded.")
+            }
             if (nextSampleFrame % (ExactTimeline.AUDIO_SAMPLE_RATE / ExactTimeline.FPS) != 0L) {
                 features += analyser.finishFrame()
             }
@@ -212,6 +235,10 @@ internal class PreviewAudioFeatureLoader(context: Context) {
             runCatching { decoder?.release() }
             runCatching { extractor.release() }
         }
+    }
+
+    companion object {
+        private const val MAX_PREVIEW_DURATION_SEC = 600.0
     }
 
     private fun MediaFormat.intOr(key: String, fallback: Int): Int =
