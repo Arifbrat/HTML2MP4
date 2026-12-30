@@ -122,7 +122,8 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
     fun stageTransformAt(
         timeSec: Double,
         config: ExportConfig,
-        sequenceDurationSec: Double
+        sequenceDurationSec: Double,
+        outroStartAt: Double = max(0.0, sequenceDurationSec - ExactTimeline.OUTRO_DUR)
     ): StageTransform {
         if (config.fxIntroEnabled && timeSec < ExactTimeline.INTRO_DUR + ExactTimeline.INTRO_DISSOLVE_DUR) {
             return StageTransform(scale = introStageScale(timeSec))
@@ -137,17 +138,11 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
                 blurPx = (10.0 * (1.0 - p)).toFloat()
             )
         }
-        if (config.fxOutroEnabled) {
-            val outroStart = max(0.0, sequenceDurationSec - ExactTimeline.OUTRO_DUR)
-            if (timeSec >= outroStart) {
-                return StageTransform(scale = outroStageScale(timeSec - outroStart))
-            }
+        if (config.fxOutroEnabled && timeSec >= outroStartAt) {
+            return StageTransform(scale = outroStageScale(timeSec - outroStartAt))
         }
         return StageTransform()
     }
-
-    fun stageScaleAt(timeSec: Double, config: ExportConfig, sequenceDurationSec: Double): Float =
-        stageTransformAt(timeSec, config, sequenceDurationSec).scale
 
     fun introStageScale(t: Double): Float {
         if (t >= ExactTimeline.INTRO_DUR) return 1f

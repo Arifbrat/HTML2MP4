@@ -149,70 +149,106 @@ class OfflineExportEngine(
         cleanupStalePending()
         val trackDuration = config.audioUri?.let { durationOf(it) } ?: 0.0
         val timeline = ExactTimeline(config, trackDuration)
-        require(timeline.sequenceDurationSec > 0.0) { "Musiqi müddəti müəyyən edilmədi. Video müddətini saniyə ilə daxil edin." }
-        val cover = loadCover(config)
-        val background = if (!config.bgIsVideo && config.bgUri != null) decodeImage(config.bgUri, 768) else cover
-        val lyrics = config.lrcUri?.let { MediaParsers.readLrc(context.contentResolver, it, File(context.filesDir, "selected-media")) } ?: emptyList()
-        cleanupStaleTemporaryFiles()
-        val videoFile = File.createTempFile("offline-video-", ".mp4", context.cacheDir)
-        val audioFile = File.createTempFile("offline-audio-", ".m4a", context.cacheDir)
-        val joinedFile = File.createTempFile("offline-joined-", ".mp4", context.cacheDir)
+        require(timeline.sequenceDurationSec > 0.0) {
+            "Musiqi müddəti müəyyən edilmədi. Video müddətini saniyə ilə daxil edin."
+        }
+
+        val expectedVideoBitrate = if (config.outputWidth >= 1080) 16_000_000.0 else 8_000_000.0
+        val expectedAudioBitrate = 192_000.0
+        val estimatedTempBytes = (
+            timeline.sequenceDurationSec * (expectedVideoBitrate * 2.0 + expectedAudioBitrate) / 8.0 * 1.15
+        ).toLong().coerceAtLeast(0L)
+        val minimumReserve = 128L * 1024L * 1024L
+        val requiredSpace = (estimatedTempBytes + minimumReserve).coerceAtLeast(minimumReserve)
+        val availableSpace = context.cacheDir.usableSpace
+        if (availableSpace < requiredSpace) {
+            val needMb = requiredSpace / (1024L * 1024L)
+            val freeMb = availableSpace / (1024L * 1024L)
+            throw IOException(
+                "İxrac üçün keş yaddaşında kifayət qədər boş yer yoxdur. " +
+                    "Təxminən $needMb MB tələb olunur, $freeMb MB boşdur."
+            )
+        }
+
+        var cover: Bitmap? = null
+        var background: Bitmap? = null
+        var videoFile: File? = null
+        var audioFile: File? = null
+        var joinedFile: File? = null
         var bgReader: BgVideoFrameReader? = null
         var published: Uri? = null
         try {
-            if (config.bgIsVideo && config.bgUri != null) bgReader = BgVideoFrameReader(context, config.bgUri, 384)
+            val exportCover = loadCover(config).also { cover = it }
+            val exportBackground = if (!config.bgIsVideo && config.bgUri != null) {
+                decodeImage(config.bgUri, 768).also { background = it }
+            } else {
+                exportCover
+            }
+            val lyrics = config.lrcUri?.let {
+                MediaParsers.readLrc(context.contentResolver, it, File(context.filesDir, "selected-media"))
+            } ?: emptyList()
+            cleanupStaleTemporaryFiles()
+            videoFile = File.createTempFile("offline-video-", ".mp4", context.cacheDir)
+            audioFile = File.createTempFile("offline-audio-", ".m4a", context.cacheDir)
+            joinedFile = File.createTempFile("offline-joined-", ".mp4", context.cacheDir)
+            if (config.bgIsVideo && config.bgUri != null) {
+                bgReader = BgVideoFrameReader(context, config.bgUri, 384)
+            }
+
             val audioUri = config.audioUri ?: throw IllegalArgumentException("Musiqi faylı seçilməyib.")
-            onProgress(0, timeline.totalFrames, "Audio 48 kHz PCM və AAC-LC hazırlanır")
+            onProgress(0, 100, "Audio 48 kHz PCM və AAC-LC hazırlanır")
             var lastAudioProgressAt = 0L
             var lastAudioProgressPercent = -1
             val audioResult = AudioTrackProcessor(context, timeline, cancelled) { done, total ->
-                val completed = if (total > 0L) {
-                    (done * timeline.totalFrames / total).toInt().coerceIn(0, timeline.totalFrames)
+                val stageProgress = if (total > 0L) {
+                    (done * 15L / total).toInt().coerceIn(0, 15)
                 } else 0
                 val percent = if (total > 0L) (done * 100L / total).toInt() else 0
                 val now = SystemClock.elapsedRealtime()
                 if (percent != lastAudioProgressPercent || now - lastAudioProgressAt >= 200L || done >= total) {
-                    onProgress(completed, timeline.totalFrames, "Audio emalı: " +
-                        if (total > 0L) "$percent%" else "hazırlanır")
+                    onProgress(stageProgress, 100, "Audio emalı: ${if (total > 0L) "$percent%" else "hazırlanır"}")
                     lastAudioProgressAt = now
                     lastAudioProgressPercent = percent
                 }
             }.encodeToAac(audioUri, audioFile)
             checkNotCancelled()
             val eq = audioResult.frameFeatures
-            onProgress(0, timeline.totalFrames, "H.264 encoder və OpenGL hazırlanır")
-            val stats = encodeVideo(videoFile, config, timeline, cover, background, bgReader, lyrics, eq)
+            onProgress(15, 100, "H.264 encoder və OpenGL hazırlanır")
+            val stats = encodeVideo(
+                videoFile, config, timeline, exportCover, exportBackground, bgReader, lyrics, eq
+            )
             check(stats.encodedFrames == timeline.totalFrames && stats.ptsUs.size == timeline.totalFrames) {
                 "Encoder " + stats.encodedFrames + " kadr yazdı, gözlənilən " + timeline.totalFrames + "."
             }
             check(validateFrameTimestamps(stats.ptsUs, timeline)) {
                 "Encoder-in MP4 PTS aralığı 60 FPS deyil; natamam fayl saxlanmadı."
             }
-            onProgress(timeline.totalFrames, timeline.totalFrames, "Audio və video MP4-də birləşdirilir")
+            onProgress(98, 100, "Audio və video MP4-də birləşdirilir")
             muxStreams(videoFile, audioFile, joinedFile)
-            val finalFile = joinedFile
             checkNotCancelled()
-            published = publish(finalFile)
+            published = publish(joinedFile)
+            onProgress(100, 100, "MP4 faylı yayımlandı")
             val elapsed = SystemClock.elapsedRealtime() - startMs
             val fps = if (stats.ptsUs.size > 1) {
-                (stats.ptsUs.size - 1) * 1_000_000.0 / (stats.ptsUs.last() - stats.ptsUs.first()).coerceAtLeast(1L)
+                (stats.ptsUs.size - 1) * 1_000_000.0 /
+                    (stats.ptsUs.last() - stats.ptsUs.first()).coerceAtLeast(1L)
             } else 60.0
             return ExportReport(
                 published, stats.encodedFrames, timeline.totalFrames, fps,
                 config.outputWidth, config.outputHeight, timeline.sequenceDurationSec,
-                stats.codecName, stats.profile, stats.bitrate, finalFile.length(),
+                stats.codecName, stats.profile, stats.bitrate, joinedFile.length(),
                 elapsed, true
             )
         } catch (t: Throwable) {
             published?.let { runCatching { context.contentResolver.delete(it, null, null) } }
             throw t
         } finally {
-            bgReader?.close()
-            if (background !== cover) background.recycle()
-            cover.recycle()
-            videoFile.delete()
-            audioFile.delete()
-            joinedFile.delete()
+            runCatching { bgReader?.close() }
+            background?.takeIf { it !== cover }?.let { runCatching { if (!it.isRecycled) it.recycle() } }
+            cover?.let { runCatching { if (!it.isRecycled) it.recycle() } }
+            videoFile?.let { runCatching { it.delete() } }
+            audioFile?.let { runCatching { it.delete() } }
+            joinedFile?.let { runCatching { it.delete() } }
         }
     }
 
@@ -416,7 +452,11 @@ class OfflineExportEngine(
                 val now = SystemClock.elapsedRealtime()
                 val percent = (frame + 1) * 100 / timeline.totalFrames
                 if (percent != lastProgressPercent || now - lastProgressAt >= 200L) {
-                    onProgress(frame + 1, timeline.totalFrames, "Kadr " + (frame + 1) + " / " + timeline.totalFrames)
+                    onProgress(
+                        15 + ((frame + 1) * 83 / timeline.totalFrames).coerceIn(0, 83),
+                        100,
+                        "Kadr " + (frame + 1) + " / " + timeline.totalFrames
+                    )
                     lastProgressAt = now
                     lastProgressPercent = percent
                 }
@@ -446,7 +486,7 @@ class OfflineExportEngine(
         val infos = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
             .filter { it.isEncoder && it.supportedTypes.any { t -> t.equals(MediaFormat.MIMETYPE_VIDEO_AVC, true) } }
             .sortedByDescending { runCatching { it.isHardwareAccelerated }.getOrDefault(false) }
-        val bitrates = intArrayOf(if (fullHd) 12 else 8)
+        val targetBitrate = if (fullHd) 16_000_000 else 8_000_000
         val profiles = listOf(
             Triple("high-vbr", MediaCodecInfo.CodecProfileLevel.AVCProfileHigh, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR),
             Triple("high-cbr", MediaCodecInfo.CodecProfileLevel.AVCProfileHigh, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR),
@@ -474,14 +514,14 @@ class OfflineExportEngine(
                 // the exact output timestamps are validated after encoding.
                 Log.w("HTML2MP4", "Encoder ${info.name} does not advertise ${ExactTimeline.FPS} FPS at ${width}x${height}; testing configure()")
             }
-            for (mbit in bitrates) for (profile in profiles) {
+            for (profile in profiles) {
                 checkNotCancelled()
                 attempted++
                 val codec = runCatching { MediaCodec.createByCodecName(info.name) }.getOrNull() ?: continue
                 var surface: Surface? = null
-                val bitrate = (mbit * 1_000_000).let {
-                    if (profile.first == "minimal") max(2_000_000, it / 2) else it
-                }
+                val bitrate = if (profile.first == "minimal") {
+                    max(if (fullHd) 10_000_000 else 6_000_000, targetBitrate / 2)
+                } else targetBitrate
                 try {
                     val format = MediaFormat.createVideoFormat(
                         MediaFormat.MIMETYPE_VIDEO_AVC,
@@ -533,9 +573,13 @@ class OfflineExportEngine(
         if (pts.size != timeline.totalFrames || pts.isEmpty()) return false
         for (i in pts.indices) {
             val expected = timeline.framePresentationTimeNs(i) / 1000L
-            if (abs(pts[i] - expected) > 500L) return false
-            if (i > 0 && pts[i] <= pts[i - 1]) return false
-            if (i > 0 && pts[i] - pts[i - 1] !in 16_000L..17_500L) return false
+            if (abs(pts[i] - expected) > 1_500L) return false
+            if (i > 0) {
+                val step = pts[i] - pts[i - 1]
+                if (step <= 0L || abs(step.toDouble() - 1_000_000.0 / ExactTimeline.FPS) > 1_500.0) {
+                    return false
+                }
+            }
         }
         return true
     }
@@ -658,21 +702,26 @@ class OfflineExportEngine(
     private fun cleanupStalePending() {
         val cutoff = System.currentTimeMillis() / 1000L - 86400L
         val selection = MediaStore.MediaColumns.RELATIVE_PATH + "=? AND " + MediaStore.MediaColumns.IS_PENDING + "=1"
-        context.contentResolver.query(
-            MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-            arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DATE_ADDED),
-            selection,
-            arrayOf(Environment.DIRECTORY_MOVIES + "/HTML2MP4/"),
-            null
-        )?.use { cursor ->
-            val idCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
-            val dateCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_ADDED)
-            while (cursor.moveToNext()) {
-                if (cursor.getLong(dateCol) < cutoff) {
-                    val stale = Uri.withAppendedPath(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, cursor.getLong(idCol).toString())
-                    runCatching { context.contentResolver.delete(stale, null, null) }
+        runCatching {
+            context.contentResolver.query(
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DATE_ADDED),
+                selection,
+                arrayOf(Environment.DIRECTORY_MOVIES + "/HTML2MP4/"),
+                null
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+                val dateCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_ADDED)
+                while (cursor.moveToNext()) {
+                    if (cursor.getLong(dateCol) < cutoff) {
+                        val stale = Uri.withAppendedPath(
+                            MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                            cursor.getLong(idCol).toString()
+                        )
+                        runCatching { context.contentResolver.delete(stale, null, null) }
+                    }
                 }
             }
-        }
+        }.onFailure { Log.w("HTML2MP4", "Stale pending MediaStore query failed; export will continue.", it) }
     }
 }

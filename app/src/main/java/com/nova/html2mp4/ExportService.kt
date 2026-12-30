@@ -14,12 +14,13 @@ import android.util.Log
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 class ExportService : Service() {
     private val cancelled = AtomicBoolean(false)
+    private val terminalStatusSent = AtomicBoolean(false)
     private val worker = Executors.newSingleThreadExecutor()
+    @Volatile private var completionSent = false
     @Volatile private var exporting = false
     private var exportStartedElapsed = 0L
     private var lastProgressAt = 0L
@@ -44,7 +45,6 @@ class ExportService : Service() {
                     startExport(intent, startId)
                 } else {
                     Log.w("HTML2MP4", "ACTION_START ignored: an export is already running")
-                    sendStatus(STATE_PROGRESS, 0, 0, "İxrac artıq davam edir.", null)
                 }
             }
             else -> stopSelf(startId)
@@ -52,15 +52,17 @@ class ExportService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun startExport(intent: Intent, startId: Int) {
+    private fun     private fun startExport(intent: Intent, startId: Int) {
         cancelled.set(false)
+        terminalStatusSent.set(false)
+        completionSent = false
         exportStartedElapsed = SystemClock.elapsedRealtime()
         lastProgressAt = 0L
         lastProgressPercent = -1
         createChannel()
         startAsForeground(buildNotification("İxrac hazırlanır", 0))
         val config = runCatching { ExportConfig.fromIntent(intent, filesDir).validated() }.getOrElse {
-            sendStatus(STATE_FAILED, 0, 0, it.message ?: "Parametrlər düzgün deyil.", null)
+            sendTerminalStatus(STATE_FAILED, 0, 0, it.message ?: "Parametrlər düzgün deyil.", null)
             stopForeground(STOP_FOREGROUND_REMOVE)
             synchronized(exportLock) {
                 exporting = false
@@ -77,31 +79,59 @@ class ExportService : Service() {
                     { completed, total, detail ->
                         val percent = if (total > 0) (completed * 100 / total).coerceIn(0, 100) else 0
                         val elapsed = SystemClock.elapsedRealtime() - exportStartedElapsed
-                        val eta = if (completed > 0 && total > completed) elapsed * (total - completed) / completed else -1L
+                        val eta = if (completed > 0 && total > completed) {
+                            elapsed * (total - completed) / completed
+                        } else -1L
                         val now = SystemClock.elapsedRealtime()
                         if (percent != lastProgressPercent || now - lastProgressAt >= 200L || completed >= total) {
-                            sendStatus(STATE_PROGRESS, completed, total, detail, null, elapsed, eta)
-                            updateNotification(detail, percent)
+                            if (!terminalStatusSent.get()) {
+                                sendStatus(STATE_PROGRESS, completed, total, detail, null, elapsed, eta)
+                                updateNotification(detail, percent)
+                            }
                             lastProgressAt = now
                             lastProgressPercent = percent
                         }
                     }
                 ).export(config)
-                sendStatus(STATE_DONE, report.frames, report.targetFrames, report.toDisplayText(), report.uri.toString())
-                updateNotification("İxrac tamamlandı", 100)
+                if (sendTerminalStatus(
+                        STATE_DONE, report.frames, report.targetFrames,
+                        report.toDisplayText(), report.uri.toString()
+                    )
+                ) {
+                    completionSent = true
+                    updateNotification("İxrac tamamlandı", 100)
+                }
             } catch (_: java.util.concurrent.CancellationException) {
-                sendStatus(STATE_CANCELLED, 0, 0, "İxrac ləğv edildi. Natamam MP4 silindi.", null)
-                updateNotification("İxrac ləğv edildi", 0)
+                if (sendTerminalStatus(STATE_CANCELLED, 0, 0, "İxrac ləğv edildi. Natamam MP4 silindi.", null)) {
+                    updateNotification("İxrac ləğv edildi", 0)
+                }
             } catch (t: Throwable) {
-                sendStatus(STATE_FAILED, 0, 0, t.message ?: t.javaClass.simpleName, null)
-                updateNotification("İxrac xətası", 0)
+                if (sendTerminalStatus(STATE_FAILED, 0, 0, t.message ?: t.javaClass.simpleName, null)) {
+                    updateNotification("İxrac xətası", 0)
+                }
             } finally {
                 synchronized(exportLock) {
                     exporting = false
                     isExporting = false
                 }
-                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopForeground(if (completionSent) STOP_FOREGROUND_DETACH else STOP_FOREGROUND_REMOVE)
                 stopSelf(startId)
+            }
+        }
+    }
+
+    private fun sendTerminalStatus(
+        state: String,
+        completed: Int,
+        total: Int,
+        message: String,
+        uri: String?
+    ): Boolean {
+        if (!terminalStatusSent.compareAndSet(false, true)) return false
+        sendStatus(state, completed, total, message, uri)
+        return true
+    }
+     stopSelf(startId)
             }
         }
     }
@@ -194,14 +224,14 @@ class ExportService : Service() {
         if (isExporting) {
             cancelled.set(true)
             sendStatus(STATE_CANCELLING, 0, 0, "Android ixrac xidmətinə vaxt limiti tətbiq etdi; təmizləmə davam edir.", null)
+            if (sendTerminalStatus(
+                    STATE_FAILED, 0, 0,
+                    "Android ixrac üçün vaxt limitini tətbiq etdi; natamam fayllar təmizlənəcək.", null
+                )
+            ) {
+                Log.w("HTML2MP4", "Export stopped by foreground-service timeout; cancellation was signalled asynchronously.")
+            }
             worker.shutdownNow()
-            val finished = runCatching { worker.awaitTermination(750L, TimeUnit.MILLISECONDS) }.getOrDefault(false)
-            if (!finished) {
-                Log.w("HTML2MP4", "Export cleanup did not finish within timeout grace period")
-            }
-            if (!finished) {
-                sendStatus(STATE_FAILED, 0, 0, "Android ixrac üçün vaxt limitini tətbiq etdi; müvəqqəti fayllar növbəti açılışda təmizlənəcək.", null)
-            }
         }
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf(startId)
