@@ -10,39 +10,68 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
-import android.util.Log
 import android.os.SystemClock
+import android.util.Log
 import androidx.core.app.NotificationCompat
+import java.util.concurrent.CancellationException
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicBoolean
 
 class ExportService : Service() {
-    private val cancelled = AtomicBoolean(false)
-    private val terminalStatusSent = AtomicBoolean(false)
-    private val worker = Executors.newSingleThreadExecutor()
-    @Volatile private var completionSent = false
-    @Volatile private var exporting = false
-    private var exportStartedElapsed = 0L
-    private var lastProgressAt = 0L
-    private var lastProgressPercent = -1
+    private class ExportRun(val runId: Long, var serviceStartId: Int) {
+        val cancelled = AtomicBoolean(false)
+        val terminalStatusSent = AtomicBoolean(false)
+        val cancellingStatusSent = AtomicBoolean(false)
+        val executor: ExecutorService = Executors.newSingleThreadExecutor()
+        @Volatile var future: Future<*>? = null
+        @Volatile var started = false
+        @Volatile var completionSent = false
+        @Volatile var exportStartedElapsed = 0L
+        @Volatile var lastProgressAt = 0L
+    }
+
+    @Volatile private var activeRun: ExportRun? = null
+    private var nextRunId = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_CANCEL -> synchronized(exportLock) {
-                if (exporting && isExporting) {
-                    cancelled.set(true)
-                    sendStatus(STATE_CANCELLING, 0, 0, "Ləğv edilir…", null)
-                } else {
-                    Log.i("HTML2MP4", "ACTION_CANCEL ignored: no export is active")
+            ACTION_CANCEL -> {
+                synchronized(exportLock) {
+                    val run = activeRun
+                    if (run != null) {
+                        run.serviceStartId = startId
+                        run.cancelled.set(true)
+                        if (!run.terminalStatusSent.get() &&
+                            run.cancellingStatusSent.compareAndSet(false, true)
+                        ) {
+                            sendStatus(STATE_CANCELLING, 0, 0, "Ləğv edilir…", null)
+                        }
+                    } else {
+                        Log.i("HTML2MP4", "ACTION_CANCEL ignored: no export is active")
+                    }
                 }
             }
-            ACTION_START -> synchronized(exportLock) {
-                if (!isExporting) {
-                    exporting = true
-                    isExporting = true
-                    startExport(intent)
+            ACTION_START -> {
+                val run = synchronized(exportLock) {
+                    val current = activeRun
+                    if (current != null || isExporting) {
+                        current?.serviceStartId = startId
+                        null
+                    } else {
+                        ExportRun(++nextRunId, startId).also {
+                            activeRun = it
+                            isExporting = true
+                        }
+                    }
+                }
+                if (run != null) {
+                    // Config parsing (including canonical-file checks) and channel creation
+                    // intentionally happen after the exportLock has been released.
+                    startExport(intent, run)
                 } else {
                     Log.w("HTML2MP4", "ACTION_START ignored: an export is already running")
                 }
@@ -52,99 +81,126 @@ class ExportService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun startExport(intent: Intent) {
-        cancelled.set(false)
-        terminalStatusSent.set(false)
-        completionSent = false
-        exportStartedElapsed = SystemClock.elapsedRealtime()
-        lastProgressAt = 0L
-        lastProgressPercent = -1
-        createChannel()
+    private fun startExport(intent: Intent, run: ExportRun) {
+        run.exportStartedElapsed = SystemClock.elapsedRealtime()
         try {
+            createChannel()
             startAsForeground(buildNotification("İxrac hazırlanır", 0))
         } catch (error: Throwable) {
             Log.e("HTML2MP4", "Foreground export notification could not be promoted.", error)
             sendTerminalStatus(
-                STATE_FAILED, 0, 0,
+                run, STATE_FAILED, 0, 0,
                 error.message ?: "Foreground ixrac xidməti başlatmaq mümkün olmadı.", null
             )
-            synchronized(exportLock) {
-                exporting = false
-                isExporting = false
-            }
-            stopSelf()
+            finishRun(run)
             return
         }
-        val config = runCatching { ExportConfig.fromIntent(intent, filesDir).validated() }.getOrElse {
-            sendTerminalStatus(STATE_FAILED, 0, 0, it.message ?: "Parametrlər düzgün deyil.", null)
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            synchronized(exportLock) {
-                exporting = false
-                isExporting = false
-            }
-            stopSelf()
+
+        val config = runCatching {
+            ExportConfig.fromIntent(intent, filesDir).validated()
+        }.getOrElse {
+            sendTerminalStatus(run, STATE_FAILED, 0, 0, it.message ?: "Parametrlər düzgün deyil.", null)
+            updateNotification(it.message ?: "İxrac parametrləri düzgün deyil", null, finished = true)
+            finishRun(run)
             return
         }
-        worker.execute {
-            try {
-                val report = OfflineExportEngine(
-                    applicationContext,
-                    { cancelled.get() },
-                    { completed, total, detail ->
-                        val percent = if (total > 0) (completed * 100 / total).coerceIn(0, 100) else 0
-                        val elapsed = SystemClock.elapsedRealtime() - exportStartedElapsed
-                        val eta = if (completed > 0 && total > completed) {
-                            elapsed * (total - completed) / completed
-                        } else -1L
-                        val now = SystemClock.elapsedRealtime()
-                        if (percent != lastProgressPercent || now - lastProgressAt >= 200L || completed >= total) {
-                            if (!terminalStatusSent.get()) {
-                                sendStatus(STATE_PROGRESS, completed, total, detail, null, elapsed, eta)
-                                updateNotification(detail, percent)
+
+        try {
+            run.future = run.executor.submit {
+                run.started = true
+                try {
+                    if (run.cancelled.get()) throw CancellationException("İxrac ləğv edildi.")
+                    val report = OfflineExportEngine(
+                        applicationContext,
+                        { run.cancelled.get() || Thread.currentThread().isInterrupted },
+                        { completed, total, detail ->
+                            val percent = if (total > 0) {
+                                (completed * 100 / total).coerceIn(0, 100)
+                            } else 0
+                            val elapsed = SystemClock.elapsedRealtime() - run.exportStartedElapsed
+                            val eta = if (completed > 0 && total > completed) {
+                                elapsed * (total - completed) / completed
+                            } else -1L
+                            val now = SystemClock.elapsedRealtime()
+                            if (now - run.lastProgressAt >= 500L || completed >= total) {
+                                synchronized(exportLock) {
+                                    if (activeRun?.runId == run.runId && !run.terminalStatusSent.get()) {
+                                        sendStatus(STATE_PROGRESS, completed, total, detail, null, elapsed, eta)
+                                        updateNotification(detail, percent)
+                                    }
+                                    run.lastProgressAt = now
+                                }
                             }
-                            lastProgressAt = now
-                            lastProgressPercent = percent
                         }
+                    ).export(config)
+
+                    if (sendTerminalStatus(
+                            run, STATE_DONE, report.frames, report.targetFrames,
+                            report.toDisplayText(), report.uri.toString()
+                        )
+                    ) {
+                        run.completionSent = true
+                        updateNotification("İxrac tamamlandı", null, finished = true)
                     }
-                ).export(config)
-                if (sendTerminalStatus(
-                        STATE_DONE, report.frames, report.targetFrames,
-                        report.toDisplayText(), report.uri.toString()
-                    )
-                ) {
-                    completionSent = true
-                    updateNotification("İxrac tamamlandı", 100)
+                } catch (_: CancellationException) {
+                    if (sendTerminalStatus(
+                            run, STATE_CANCELLED, 0, 0,
+                            "İxrac ləğv edildi. Natamam MP4 silindi.", null
+                        )
+                    ) {
+                        updateNotification("İxrac ləğv edildi", null, finished = true)
+                    }
+                } catch (error: Throwable) {
+                    if (sendTerminalStatus(
+                            run, STATE_FAILED, 0, 0,
+                            error.message ?: error.javaClass.simpleName, null
+                        )
+                    ) {
+                        updateNotification("İxrac xətası", null, finished = true)
+                    }
+                } finally {
+                    finishRun(run)
                 }
-            } catch (_: java.util.concurrent.CancellationException) {
-                if (sendTerminalStatus(STATE_CANCELLED, 0, 0, "İxrac ləğv edildi. Natamam MP4 silindi.", null)) {
-                    updateNotification("İxrac ləğv edildi", 0)
-                }
-            } catch (t: Throwable) {
-                if (sendTerminalStatus(STATE_FAILED, 0, 0, t.message ?: t.javaClass.simpleName, null)) {
-                    updateNotification("İxrac xətası", 0)
-                }
-            } finally {
-                synchronized(exportLock) {
-                    exporting = false
-                    isExporting = false
-                }
-                stopForeground(if (completionSent) STOP_FOREGROUND_DETACH else STOP_FOREGROUND_REMOVE)
-                // Ignore later duplicate ACTION_START startIds; stop after the active export.
-                stopSelf()
             }
+        } catch (error: Throwable) {
+            Log.e("HTML2MP4", "Export worker could not be scheduled.", error)
+            sendTerminalStatus(
+                run, STATE_FAILED, 0, 0,
+                error.message ?: error.javaClass.simpleName, null
+            )
+            updateNotification("İxrac işçisi başladılmadı", null, finished = true)
+            finishRun(run)
         }
     }
 
     private fun sendTerminalStatus(
+        run: ExportRun,
         state: String,
         completed: Int,
         total: Int,
         message: String,
         uri: String?
-    ): Boolean {
-        if (!terminalStatusSent.compareAndSet(false, true)) return false
+    ): Boolean = synchronized(exportLock) {
+        if (activeRun?.runId != run.runId ||
+            !run.terminalStatusSent.compareAndSet(false, true)
+        ) return@synchronized false
         sendStatus(state, completed, total, message, uri)
-        return true
+        true
+    }
+
+    private fun finishRun(run: ExportRun) {
+        run.executor.shutdown()
+        synchronized(exportLock) {
+            // An old worker must never tear down a newer run's foreground notification.
+            if (activeRun?.runId == run.runId) {
+                activeRun = null
+                isExporting = false
+                stopForeground(
+                    if (run.completionSent) STOP_FOREGROUND_DETACH else STOP_FOREGROUND_REMOVE
+                )
+                stopSelf(run.serviceStartId)
+            }
+        }
     }
 
     private fun startAsForeground(notification: Notification) {
@@ -174,31 +230,44 @@ class ExportService : Service() {
         }
     }
 
-    private fun buildNotification(text: String, progress: Int? = null): Notification {
-        val cancelIntent = PendingIntent.getService(
-            this, 1,
-            Intent(this, ExportService::class.java).setAction(ACTION_CANCEL),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val contentIntent = PendingIntent.getActivity(
-            this, 2, Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+    private fun buildNotification(
+        text: String,
+        progress: Int? = null,
+        finished: Boolean = false
+    ): Notification {
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.html2mp4_notification)
             .setContentTitle("HTML2MP4")
             .setContentText(text)
-            .setContentIntent(contentIntent)
-            .setOngoing(progress != 100)
+            .setContentIntent(
+                PendingIntent.getActivity(
+                    this, 2, Intent(this, MainActivity::class.java),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+            )
+            .setOngoing(!finished)
             .setOnlyAlertOnce(true)
-            .setProgress(100, progress ?: 0, progress == null)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Ləğv et", cancelIntent)
-            .build()
+
+        if (finished) {
+            builder.setProgress(0, 0, false)
+        } else {
+            builder.setProgress(100, progress ?: 0, progress == null)
+            builder.addAction(
+                android.R.drawable.ic_menu_close_clear_cancel,
+                "Ləğv et",
+                PendingIntent.getService(
+                    this, 1,
+                    Intent(this, ExportService::class.java).setAction(ACTION_CANCEL),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+            )
+        }
+        return builder.build()
     }
 
-    private fun updateNotification(text: String, progress: Int) {
+    private fun updateNotification(text: String, progress: Int?, finished: Boolean = false) {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        manager.notify(NOTIFICATION_ID, buildNotification(text, progress))
+        manager.notify(NOTIFICATION_ID, buildNotification(text, progress, finished))
     }
 
     private fun sendStatus(
@@ -210,15 +279,22 @@ class ExportService : Service() {
         elapsedMs: Long = 0L,
         etaMs: Long = -1L
     ) {
-        getSharedPreferences("lgmp_tiktok_prefs_v2", MODE_PRIVATE).edit()
+        val editor = getSharedPreferences("lgmp_tiktok_prefs_v2", MODE_PRIVATE).edit()
             .putString("export_state", state)
             .putInt("export_completed", completed)
             .putInt("export_total", total)
             .putString("export_message", message)
-            .putString("export_uri", uri)
             .putLong("export_elapsed", elapsedMs)
             .putLong("export_eta", etaMs)
-            .apply()
+        if (uri != null) {
+            editor.putString("export_uri", uri)
+            if (state == STATE_DONE) {
+                editor.putString("report:" + uri, message)
+                    .putString("latestReport", message)
+            }
+        }
+        editor.apply()
+
         val intent = Intent(ACTION_STATUS).setPackage(packageName).apply {
             putExtra(EXTRA_STATE, state)
             putExtra(EXTRA_COMPLETED, completed)
@@ -232,28 +308,38 @@ class ExportService : Service() {
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
-        synchronized(exportLock) {
-            if (isExporting) {
-                cancelled.set(true)
-                sendStatus(STATE_CANCELLING, 0, 0, "Android ixrac xidmətinə vaxt limiti tətbiq etdi; təmizləmə davam edir.", null)
-                if (sendTerminalStatus(
-                        STATE_FAILED, 0, 0,
-                        "Android ixrac üçün vaxt limitini tətbiq etdi; natamam fayllar təmizlənəcək.", null
-                    )
-                ) {
-                    Log.w("HTML2MP4", "Export stopped by foreground-service timeout; codec and muxer cleanup remains owned by the worker finally block.")
-                }
-                worker.shutdownNow()
+        val timedOutRun = synchronized(exportLock) {
+            activeRun?.also { run ->
+                run.cancelled.set(true)
+                if (run.started) run.future?.cancel(true)
+                sendTerminalStatus(
+                    run, STATE_FAILED, 0, 0,
+                    "Android ixrac üçün vaxt limitini tətbiq etdi; natamam fayllar təmizlənəcək.",
+                    null
+                )
             }
         }
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        if (timedOutRun != null) {
+            Log.w(
+                "HTML2MP4",
+                "Export stopped by foreground-service timeout; worker cancellation and codec/muxer cleanup remain owned by its finally block."
+            )
+        }
     }
 
     override fun onDestroy() {
-        cancelled.set(true)
-        worker.shutdownNow()
-        // The worker's finally block owns the global isExporting transition.
+        val run = synchronized(exportLock) {
+            activeRun?.also {
+                it.cancelled.set(true)
+                if (it.started) it.future?.cancel(true)
+                // shutdown() preserves a queued task so it can observe cancellation
+                // and execute its finally block instead of leaving isExporting stuck.
+                it.executor.shutdown()
+            }
+        }
+        if (run != null) {
+            Log.i("HTML2MP4", "Export service destroyed; active worker was signalled to cancel.")
+        }
         super.onDestroy()
     }
 
