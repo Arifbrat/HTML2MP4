@@ -149,6 +149,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
     private val activeRepeatCallbacks = mutableSetOf<Runnable>()
     private val mediaImportsInProgress = mutableSetOf<String>()
     private val recentMediaImports = mutableMapOf<String, Long>()
+    private val mediaImportGeneration = mutableMapOf<Int, Long>()
     private var pendingVisualRequest = PICK_COVER
     private val preferences by lazy { getSharedPreferences(PREFS_NAME, MODE_PRIVATE) }
 
@@ -1118,7 +1119,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
     private fun importPickedUri(sourceUri: Uri, requestCode: Int) {
         val importKey = "$requestCode:$sourceUri"
         val now = SystemClock.elapsedRealtime()
-        synchronized(mediaImportLock) {
+        val importGeneration = synchronized(mediaImportLock) {
             val previous = recentMediaImports[importKey] ?: 0L
             if (importKey in mediaImportsInProgress || now - previous < 2000L) {
                 Log.w("HTML2MP4", "Duplicate media import ignored: $importKey")
@@ -1127,6 +1128,9 @@ class MainActivity : androidx.activity.ComponentActivity() {
             mediaImportsInProgress.add(importKey)
             recentMediaImports[importKey] = now
             recentMediaImports.entries.removeAll { now - it.value > 10000L }
+            val nextGeneration = (mediaImportGeneration[requestCode] ?: 0L) + 1L
+            mediaImportGeneration[requestCode] = nextGeneration
+            nextGeneration
         }
         toast("Fayl tətbiqin yaddaşına köçürülür…")
         Thread({
@@ -1164,8 +1168,15 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 }
                 runOnUiThread {
                     try {
-                        if (isFinishing || isDestroyed) {
-                            result.getOrNull()?.first?.first?.path?.let { File(it).delete() }
+                        val staleImport = synchronized(mediaImportLock) {
+                            mediaImportGeneration[requestCode] != importGeneration
+                        }
+                        if (isFinishing || isDestroyed || staleImport) {
+                            val imported = result.getOrNull()
+                            discardPreparedSelection(imported?.first?.first, imported?.second)
+                            if (staleImport) {
+                                Log.i("HTML2MP4", "Superseded media import discarded: $importKey")
+                            }
                             return@runOnUiThread
                         }
                         result.onSuccess { (source, prepared) ->
@@ -1189,6 +1200,24 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 Log.e("HTML2MP4", "Unexpected media import failure", error)
             }
         }, "HTML2MP4-MediaImport").start()
+    }
+
+    private fun discardPreparedSelection(localUri: Uri?, prepared: PreparedSelection?) {
+        localUri?.path?.let { path ->
+            runCatching { File(path).delete() }
+        }
+        prepared?.bitmap?.let { bitmap ->
+            if (!bitmap.isRecycled && bitmap !== coverBitmap && bitmap !== bgBitmap) {
+                runCatching { bitmap.recycle() }
+            }
+        }
+        prepared?.id3?.cover?.let { bitmap ->
+            if (!bitmap.isRecycled && bitmap !== coverBitmap && bitmap !== bgBitmap &&
+                bitmap !== prepared.bitmap
+            ) {
+                runCatching { bitmap.recycle() }
+            }
+        }
     }
 
     private fun copyPickedUriToAppStorage(sourceUri: Uri, requestCode: Int, originalName: String): Uri {
