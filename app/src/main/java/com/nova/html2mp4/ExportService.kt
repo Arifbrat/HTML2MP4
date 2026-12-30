@@ -122,7 +122,7 @@ class ExportService : Service() {
                                 elapsed * (total - completed) / completed
                             } else -1L
                             val now = SystemClock.elapsedRealtime()
-                            if (now - run.lastProgressAt >= 500L || completed >= total) {
+                            if (now - run.lastProgressAt >= 500L) {
                                 synchronized(exportLock) {
                                     if (activeRun?.runId == run.runId && !run.terminalStatusSent.get()) {
                                         sendStatus(STATE_PROGRESS, completed, total, detail, null, elapsed, eta)
