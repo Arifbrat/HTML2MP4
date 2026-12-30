@@ -645,7 +645,11 @@ class OverlayRenderer(context: Context) {
             if (lrc) {
                 drawLrc(canvas, lrcLayout!!, config, timeSec, eq, isPlaying, accent, accentBright)
             } else {
-                drawClassic(canvas, classicLayout!!, config, timeSec, timeline, eq, isPlaying, playMorphOpacity, playMorphScale, accent, accentBright, accentCream)
+                drawClassic(
+                    canvas, classicLayout!!, config, timeSec, timeline, eq, isPlaying,
+                    playMorphOpacity, playMorphScale, primaryFillGlow, primaryBorder,
+                    accent, accentBright, accentCream
+                )
             }
             canvas.restoreToCount(savedLayer)
         }
@@ -765,6 +769,8 @@ class OverlayRenderer(context: Context) {
         playing: Boolean,
         playMorphOpacity: Float,
         playMorphScale: Float,
+        primaryFillGlow: Float,
+        primaryBorder: Float,
         accent: Int,
         accentBright: Int,
         accentCream: Int
