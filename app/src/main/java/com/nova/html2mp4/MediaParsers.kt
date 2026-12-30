@@ -54,6 +54,18 @@ fun openMediaInputStream(
     }
 }
 
+internal fun isVideoMagicBytes(header: ByteArray): Boolean {
+    val mp4 = header.size >= 8 &&
+        header[4] == 'f'.code.toByte() && header[5] == 't'.code.toByte() &&
+        header[6] == 'y'.code.toByte() && header[7] == 'p'.code.toByte()
+    val ebml = header.size >= 4 &&
+        (header[0].toInt() and 0xFF) == 0x1A &&
+        (header[1].toInt() and 0xFF) == 0x45 &&
+        (header[2].toInt() and 0xFF) == 0xDF &&
+        (header[3].toInt() and 0xFF) == 0xA3
+    return mp4 || ebml
+}
+
 data class LyricLine(val timeSec: Double, val text: String)
 data class Id3Metadata(val title: String? = null, val artist: String? = null, val cover: Bitmap? = null)
 data class AccentPalette(

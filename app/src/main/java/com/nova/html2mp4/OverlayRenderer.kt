@@ -748,6 +748,7 @@ class OverlayRenderer(context: Context) {
         t: Double,
         timeline: ExactTimeline,
         eq: EqFrame,
+        playing: Boolean,
         playMorphOpacity: Float,
         playMorphScale: Float,
         accent: Int,
@@ -1215,7 +1216,6 @@ class OverlayRenderer(context: Context) {
         accentBright: Int,
         bassEnergy: Float,
         time: Double,
-        playing: Boolean,
         playMorphOpacity: Float,
         playMorphScale: Float
     ) {

@@ -66,12 +66,6 @@ data class ExportConfig(
         val cleanDoneButton = trimAndValidateText(outroDoneBtn, 18, "Düymə mətni")
         val cleanCta = trimAndValidateText(outroCta, 80, "Alt yazı")
         require(audioUri != null) { "Tam ixrac üçün musiqi faylı seçilməlidir." }
-        require(cleanTitle.length <= 100) { "Musiqi adı 100 simvoldan uzun ola bilməz." }
-        require(cleanArtist.length <= 80) { "Sənətçi adı 80 simvoldan uzun ola bilməz." }
-        require(cleanHandle.length <= 30) { "Səhifə adı 30 simvoldan uzun ola bilməz." }
-        require(cleanButton.length <= 16) { "Düymə mətni 16 simvoldan uzun ola bilməz." }
-        require(cleanDoneButton.length <= 18) { "Düymə mətni 18 simvoldan uzun ola bilməz." }
-        require(cleanCta.length <= 80) { "Alt yazı 80 simvoldan uzun ola bilməz." }
         require(clipStartSec.isFinite() && clipStartSec >= 0.0) { "Başlanğıc vaxtı düzgün deyil." }
         require(clipDurationSec.isFinite() && clipDurationSec in 0.0..3600.0) { "Video müddəti 0–3600 saniyə aralığında olmalıdır." }
         require(volume.isFinite() && volume in 0f..1f) { "Səs səviyyəsi 0–100% aralığında olmalıdır." }

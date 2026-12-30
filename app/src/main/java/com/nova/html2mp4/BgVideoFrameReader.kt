@@ -509,6 +509,7 @@ class BgVideoFrameReader(
         val resolvedOutputTransfer = HdrToneMapping.resolveOutputTransfer(
             sourceColorTransfer, outputTransfer, inputTransferRequest
         )
+        val outputStandard = format?.getIntegerOrNull(MediaFormat.KEY_COLOR_STANDARD)
         if (outputTransfer == null && HdrToneMapping.isHdrTransfer(sourceColorTransfer)) {
             Log.w("HTML2MP4", "Decoder output format omitted COLOR_TRANSFER; using source metadata and accepted SDR request as fallback.")
         }

@@ -410,6 +410,13 @@ class NativeEngineTest {
     }
 
     @Test
+    fun backgroundVideoMagicBytesRecognizeMp4AndEbmlContainers() {
+        assertTrue(MediaParsers.isVideoMagicBytes(byteArrayOf(0, 0, 0, 24, 102, 116, 121, 112)))
+        assertTrue(MediaParsers.isVideoMagicBytes(byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte())))
+        assertFalse(MediaParsers.isVideoMagicBytes(byteArrayOf(0, 0, 0, 0, 1, 2, 3, 4)))
+    }
+
+    @Test
     fun lrcAdjacentLinesHiddenDuringIntroDoNotCreatePhantomExit() {
         assertFalse(shouldUsePreviousLrcLine(1, 0.40, 1.25, 2.15, 0.0, 2.15, 0.21))
         assertTrue(shouldUsePreviousLrcLine(1, 0.0, 2.30, 2.35, 0.0, 2.15, 0.21))
