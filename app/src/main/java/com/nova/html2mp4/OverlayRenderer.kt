@@ -766,8 +766,8 @@ class OverlayRenderer(context: Context) {
         textPaint.reset()
         textPaint.isAntiAlias = true
         textPaint.isSubpixelText = true
-        textPaint.typeface = fonts.medium
         textPaint.textSize = layout.artistSize
+        textPaint.typeface = InterFonts.load(context, layout.artistSize).medium
         textPaint.letterSpacing = -0.015f
         textPaint.color = Color.argb(209, 236, 242, 248) // rgba(236,242,248,.82)
         val artistDisplay = TextUtils.ellipsize(cfg.artist, textPaint, infoWidth, TextUtils.TruncateAt.END).toString()
@@ -870,8 +870,8 @@ class OverlayRenderer(context: Context) {
         textPaint.reset()
         textPaint.isAntiAlias = true
         textPaint.isSubpixelText = true
-        textPaint.typeface = fonts.regular
         textPaint.textSize = layout.artistSize
+        textPaint.typeface = InterFonts.load(context, layout.artistSize).regular
         textPaint.color = Color.argb(189, 232, 240, 248) // var(--muted) rgba(232,240,248,.74)
         val artistDisplay = TextUtils.ellipsize(cfg.artist, textPaint, textMaxW, TextUtils.TruncateAt.END).toString()
         val artistFm = textPaint.fontMetrics
@@ -905,8 +905,8 @@ class OverlayRenderer(context: Context) {
         p.isAntiAlias = true
         p.isSubpixelText = true
         p.color = Color.WHITE
-        p.typeface = fonts.bold
         p.textSize = size
+        p.typeface = InterFonts.load(context, size).bold
         p.letterSpacing = letterSpacing
         p.textAlign = Paint.Align.LEFT
         if (withShadow) {
@@ -1077,9 +1077,9 @@ class OverlayRenderer(context: Context) {
         p.reset()
         p.isAntiAlias = true
         p.isSubpixelText = true
-        p.typeface = fonts.regular
-        p.fontFeatureSettings = "tnum"
         p.textSize = timeSize
+        p.typeface = InterFonts.load(context, timeSize).regular
+        p.fontFeatureSettings = "tnum"
         p.color = Color.argb(204, 232, 238, 246) // rgba(232,238,246,.80)
         val fm = p.fontMetrics
         val baseline = (wrapBottom + timeMarginTop + timeLineH * 0.5f) - (fm.ascent + fm.descent) * 0.5f

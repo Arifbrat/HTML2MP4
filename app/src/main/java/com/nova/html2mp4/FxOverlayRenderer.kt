@@ -491,10 +491,12 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
         // Typewriter handle
         val txtStartX = r.left + cap.pad + cap.lensD + if (cap.isVert) 9f else 13f
         val maxTW = (cap.btnX - if (cap.isVert) 8f else 12f) - txtStartX
-        fill.typeface = fonts.bold
+        val handleStartSize = if (cap.isVert) 16f else 19f
+        fill.typeface = InterFonts.load(context, handleStartSize).bold
         fill.textAlign = Paint.Align.LEFT
-        val hPx = fitFont(handle, maxTW, if (cap.isVert) 16f else 19f, 9.2f)
+        val hPx = fitFont(handle, maxTW, handleStartSize, 9.2f)
         fill.textSize = hPx
+        fill.typeface = InterFonts.load(context, hPx).bold
         val fm = fill.fontMetrics
         val textCenterOffset = -(fm.ascent + fm.descent) * 0.5f
         var runX = txtStartX
@@ -564,11 +566,13 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
         line.color = withAlpha(Color.WHITE, capAl * lerp(0.36, 0.16, btnMorph))
         canvas.drawRoundRect(bRect, bRad, bRad, line)
 
-        fill.typeface = fonts.bold
         if (btnMorph < 0.99) {
             val preTxt = "+ $followLbl"
             fill.textAlign = Paint.Align.CENTER
-            fill.textSize = fitFont(preTxt, cap.btnW - 14f, if (cap.isVert) 12.4f else 14f, 8.8f)
+            val preStartSize = if (cap.isVert) 12.4f else 14f
+            fill.typeface = InterFonts.load(context, preStartSize).bold
+            fill.textSize = fitFont(preTxt, cap.btnW - 14f, preStartSize, 8.8f)
+            fill.typeface = InterFonts.load(context, fill.textSize).bold
             val preFm = fill.fontMetrics
             val preOffset = -(preFm.ascent + preFm.descent) * 0.5f
             fill.color = withAlpha(Color.rgb(4, 18, 27), min(1.0, capAl) * (1.0 - btnMorph))
@@ -576,7 +580,10 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
         }
         if (btnMorph > 0.01) {
             val doneAlpha = min(1.0, capAl) * btnMorph
-            fill.textSize = fitFont(doneLbl, cap.btnW - 26f, if (cap.isVert) 11.8f else 13.5f, 8.6f)
+            val doneStartSize = if (cap.isVert) 11.8f else 13.5f
+            fill.typeface = InterFonts.load(context, doneStartSize).bold
+            fill.textSize = fitFont(doneLbl, cap.btnW - 26f, doneStartSize, 8.6f)
+            fill.typeface = InterFonts.load(context, fill.textSize).bold
             val doneFm = fill.fontMetrics
             val doneOffset = -(doneFm.ascent + doneFm.descent) * 0.5f
             val tw = fill.measureText(doneLbl) + 16f
@@ -719,11 +726,11 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
 
         val cx = sb.cx
         val maxW = min(sb.w * 0.88f, cap.rect.width() + 18f)
-        fill.typeface = fonts.semiBold
         fill.textAlign = Paint.Align.CENTER
         var fPx = if (sb.isVert) 13.5f else 14.5f
         var lines: List<String> = emptyList()
         while (fPx >= 10.5f) {
+            fill.typeface = InterFonts.load(context, fPx).semiBold
             fill.textSize = fPx
             lines = wrap(clean, maxW, fill)
             val widest = lines.maxOfOrNull { fill.measureText(it) } ?: 0f
@@ -731,6 +738,7 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
             fPx -= 0.6f
         }
         fPx = max(10.5f, fPx)
+        fill.typeface = InterFonts.load(context, fPx).semiBold
         fill.textSize = fPx
 
         val baseY = cap.capCy + cap.rect.height() * 0.5f + 32f + lerp(12.0, 0.0, cIn).toFloat()
