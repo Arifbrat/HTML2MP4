@@ -32,6 +32,7 @@ internal class PreviewAudioFeatureLoader(context: Context) {
         val extractor = MediaExtractor()
         var decoder: MediaCodec? = null
         val analyser = AudioTrackProcessor.FrameAnalyser()
+        val pcmHistory = PcmSampleHistory()
         val features = ArrayList<EqFrame>()
         var selectedTrack = -1
         var sourceRate = ExactTimeline.AUDIO_SAMPLE_RATE
@@ -135,20 +136,10 @@ internal class PreviewAudioFeatureLoader(context: Context) {
                     }
                 }
 
-                fun stereo(frame: Int, right: Boolean): Float {
-                    if (sourceChannels == 1) return channel(frame, 0)
-                    if (sourceChannels == 2) return channel(frame, if (right) 1 else 0)
-                    val front = channel(frame, if (right) 1 else 0)
-                    val center = channel(frame, 2) * 0.70710678f
-                    val surround = if (right) {
-                        (if (sourceChannels > 5) channel(frame, 5) else 0f) +
-                            (if (sourceChannels > 7) channel(frame, 7) else 0f)
-                    } else {
-                        (if (sourceChannels > 4) channel(frame, 4) else 0f) +
-                            (if (sourceChannels > 6) channel(frame, 6) else 0f)
-                    } * 0.70710678f
-                    return (front + center + surround) / AudioPcmMath.foldDownDivisor(sourceChannels, right)
-                }
+                fun stereo(frame: Int, right: Boolean): Float =
+                    AudioPcmMath.foldDownStereo(sourceChannels, right) { channelIndex ->
+                        channel(frame, channelIndex)
+                    }
 
                 while (nextSampleFrame < maxSamples) {
                     checkCancelled()
@@ -159,18 +150,21 @@ internal class PreviewAudioFeatureLoader(context: Context) {
                         analyser.accept(0f, active = false)
                     } else {
                         val sourcePosition = (targetUs - startUs) * sourceRate / 1_000_000.0
-                        val left = AudioPcmMath.resample(sourcePosition, framesInBuffer, sourceRate) {
-                            frame -> stereo(frame, false)
-                        }
-                        val right = AudioPcmMath.resample(sourcePosition, framesInBuffer, sourceRate) {
-                            frame -> stereo(frame, true)
-                        }
+                        val left = AudioPcmMath.resample(
+                            sourcePosition, framesInBuffer, sourceRate, pcmHistory.samplesForChannel(0)
+                        ) { frame -> stereo(frame, false) }
+                        val right = AudioPcmMath.resample(
+                            sourcePosition, framesInBuffer, sourceRate, pcmHistory.samplesForChannel(1)
+                        ) { frame -> stereo(frame, true) }
                         analyser.accept((left + right) * 0.5f, active = true)
                     }
                     nextSampleFrame++
                     if (nextSampleFrame % (ExactTimeline.AUDIO_SAMPLE_RATE / ExactTimeline.FPS) == 0L) {
                         appendReadyFrames()
                     }
+                }
+                pcmHistory.capture(framesInBuffer) { frame, channelIndex ->
+                    stereo(frame, channelIndex == 1)
                 }
             }
 

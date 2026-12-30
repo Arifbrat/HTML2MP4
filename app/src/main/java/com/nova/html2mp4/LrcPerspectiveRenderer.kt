@@ -141,6 +141,8 @@ class LrcPerspectiveRenderer(private val context: Context) {
     private val blurFramebuffers = IntArray(3)
     private var blurTargetWidth = 0
     private var blurTargetHeight = 0
+    private var blurSmallWidth = 0
+    private var blurSmallHeight = 0
     private var initialized = false
     private var font: Typeface = Typeface.DEFAULT_BOLD
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
@@ -506,8 +508,10 @@ class LrcPerspectiveRenderer(private val context: Context) {
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+            val targetWidth = if (index == 0) width else max(1, (width + 3) / 4)
+            val targetHeight = if (index == 0) height else max(1, (height + 3) / 4)
             GLES30.glTexImage2D(
-                GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, width, height, 0,
+                GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, targetWidth, targetHeight, 0,
                 GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, null
             )
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, blurFramebuffers[index])
@@ -523,6 +527,8 @@ class LrcPerspectiveRenderer(private val context: Context) {
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
         blurTargetWidth = width
         blurTargetHeight = height
+        blurSmallWidth = max(1, (width + 3) / 4)
+        blurSmallHeight = max(1, (height + 3) / 4)
     }
 
     private fun drawBlurPass(
@@ -559,13 +565,15 @@ class LrcPerspectiveRenderer(private val context: Context) {
     }
 
     private fun finishBlurLayer(width: Int, height: Int) {
+        // First pass downsamples to 1/4 resolution while applying the horizontal Gaussian.
         drawBlurPass(
-            blurTextures[0], blurFramebuffers[1], width, height,
+            blurTextures[0], blurFramebuffers[1], blurSmallWidth, blurSmallHeight,
             1f, 0f, currentBlurPx * 0.5f, 1.5f, false
         )
+        // The second pass works in quarter-resolution texels, preserving the same output sigma.
         drawBlurPass(
-            blurTextures[1], blurFramebuffers[2], width, height,
-            0f, 1f, currentBlurPx * 0.5f, 1.5f, false
+            blurTextures[1], blurFramebuffers[2], blurSmallWidth, blurSmallHeight,
+            0f, 1f, currentBlurPx * 0.125f, 0.375f, false
         )
         drawBlurPass(
             blurTextures[2], 0, width, height,
@@ -647,8 +655,10 @@ class LrcPerspectiveRenderer(private val context: Context) {
             bitmapW.toLong() * bitmapH.toLong() * 4L
         )
         cache.put(key, item).forEach { evicted ->
-            if (evicted.texture != item.texture) GLES30.glDeleteTextures(1, intArrayOf(evicted.texture), 0)
+            GLES30.glDeleteTextures(1, intArrayOf(evicted.texture), 0)
         }
+        // Oversized single glyph textures are deliberately not admitted to the cache.
+        if (cache.get(key) !== item) GLES30.glDeleteTextures(1, intArrayOf(item.texture), 0)
         return item
     }
 
@@ -693,6 +703,8 @@ class LrcPerspectiveRenderer(private val context: Context) {
         blurTextures.fill(0)
         blurTargetWidth = 0
         blurTargetHeight = 0
+        blurSmallWidth = 0
+        blurSmallHeight = 0
         blurProgram = 0
         GLES30.glDeleteBuffers(1, intArrayOf(vbo), 0)
         GLES30.glDeleteVertexArrays(1, intArrayOf(vao), 0)

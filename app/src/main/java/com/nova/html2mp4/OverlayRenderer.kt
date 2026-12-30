@@ -13,6 +13,7 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.text.TextPaint
 import android.text.TextUtils
+import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
 
@@ -20,8 +21,8 @@ internal fun cssBlurToSkiaRadius(cssBlur: Float, scale: Float = 1f): Float =
     max(0.1f, (0.5f * cssBlur * scale - 0.5f) / 0.57735f)
 
 internal object TransportGlyphScale {
-    fun play(morph: Float): Float = 1f - 0.35f * morph.coerceIn(0f, 1f)
-    fun pause(morph: Float): Float = 0.65f + 0.35f * morph.coerceIn(0f, 1f)
+    fun play(morph: Float): Float = 1f - 0.35f * morph
+    fun pause(morph: Float): Float = 0.65f + 0.35f * morph
 }
 
 internal fun interpolateArgb(from: Int, to: Int, fraction: Float): Int {
@@ -1161,12 +1162,14 @@ class OverlayRenderer(context: Context) {
         // Clipped rounded inset stroke keeps the shadow wrapped around groove ends.
         p.style = Paint.Style.STROKE
         p.strokeWidth = max(1.5f * s, 1f)
-        p.color = Color.argb(1, 0, 0, 0)
-        p.setShadowLayer(max(2f * s, 1f), 0f, 1f * s, Color.argb(150, 0, 0, 0))
-        val shadowInset = p.strokeWidth * 0.5f + s
-        val shadowRect = RectF(trackRect).apply { inset(shadowInset, shadowInset) }
-        val shadowRadius = max(0f, radius - shadowInset)
-        c.drawRoundRect(shadowRect, shadowRadius, shadowRadius, p)
+        p.color = Color.BLACK
+        p.strokeWidth = max(4f * s, 3f)
+        p.setShadowLayer(
+            cssBlurToSkiaRadius(4f, s), 0f, 1.5f * s, Color.argb(173, 0, 0, 0)
+        )
+        // Draw across the clip boundary: the clip removes the outer half of the thick
+        // opaque stroke, leaving its blurred inner edge as a CSS inset shadow.
+        c.drawRoundRect(trackRect, radius, radius, p)
         p.clearShadowLayer()
         p.style = Paint.Style.FILL
 
@@ -1346,7 +1349,7 @@ class OverlayRenderer(context: Context) {
         val iconSize = primaryRadius * 2f * 0.42f
         val playAlpha = (1f - playMorphOpacity).coerceIn(0f, 1f)
         val pauseAlpha = playMorphOpacity.coerceIn(0f, 1f)
-        val morph = playMorphScale.coerceIn(0f, 1f)
+        val morph = playMorphScale
         fun drawPlayGlyph(alpha: Float) {
             if (alpha <= 0.001f) return
             val scale = TransportGlyphScale.play(morph)
@@ -1501,8 +1504,8 @@ class OverlayRenderer(context: Context) {
         val hours = whole / 3600L
         val minutes = (whole / 60L) % 60L
         val seconds = whole % 60L
-        return if (hours > 0L) "%d:%02d:%02d".format(hours, minutes, seconds)
-        else "%d:%02d".format(whole / 60L, seconds)
+        return if (hours > 0L) String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+        else String.format(Locale.US, "%d:%02d", whole / 60L, seconds)
     }
 
     private fun withAlpha(color: Int, alpha: Double): Int =

@@ -1927,7 +1927,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
                     offset += count
                 }
             } ?: return@runCatching false
-            MediaParsers.isVideoMagicBytes(header)
+            isVideoMagicBytes(header)
         }.getOrDefault(false)
     }
 

@@ -411,9 +411,82 @@ class NativeEngineTest {
 
     @Test
     fun backgroundVideoMagicBytesRecognizeMp4AndEbmlContainers() {
-        assertTrue(MediaParsers.isVideoMagicBytes(byteArrayOf(0, 0, 0, 24, 102, 116, 121, 112)))
-        assertTrue(MediaParsers.isVideoMagicBytes(byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte())))
-        assertFalse(MediaParsers.isVideoMagicBytes(byteArrayOf(0, 0, 0, 0, 1, 2, 3, 4)))
+        assertTrue(isVideoMagicBytes(byteArrayOf(0, 0, 0, 24, 102, 116, 121, 112)))
+        assertTrue(isVideoMagicBytes(byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte())))
+        assertFalse(isVideoMagicBytes(byteArrayOf(0, 0, 0, 0, 1, 2, 3, 4)))
+    }
+
+    @Test
+    fun stereoFoldDownSupportsQuadAndSurroundLayouts() {
+        fun folded(channels: List<Float>, right: Boolean): Float =
+            AudioPcmMath.foldDownStereo(channels.size, right) { channels[it] }
+
+        val quad = listOf(1f, 2f, 3f, 4f)
+        val quadDivisor = 1f + 0.70710678f
+        assertEquals((1f + 3f * 0.70710678f) / quadDivisor, folded(quad, false), 0.00001f)
+        assertEquals((2f + 4f * 0.70710678f) / quadDivisor, folded(quad, true), 0.00001f)
+
+        val three = listOf(1f, 2f, 3f)
+        assertEquals(
+            (1f + 3f * 0.70710678f) / AudioPcmMath.foldDownDivisor(3, false),
+            folded(three, false), 0.00001f
+        )
+        val five = listOf(1f, 2f, 3f, 4f, 5f)
+        val six = five + 6f
+        val seven = six + 7f
+        val eight = seven + 8f
+        assertEquals(
+            (1f + 3f * 0.70710678f + 4f * 0.70710678f) /
+                AudioPcmMath.foldDownDivisor(5, false),
+            folded(five, false), 0.00001f
+        )
+        assertEquals(
+            (2f + 3f * 0.70710678f + 5f * 0.70710678f) /
+                AudioPcmMath.foldDownDivisor(5, true),
+            folded(five, true), 0.00001f
+        )
+        assertEquals(
+            (1f + 3f * 0.70710678f + 5f * 0.70710678f) /
+                AudioPcmMath.foldDownDivisor(6, false),
+            folded(six, false), 0.00001f
+        )
+        assertEquals(
+            (2f + 3f * 0.70710678f + 6f * 0.70710678f) /
+                AudioPcmMath.foldDownDivisor(6, true),
+            folded(six, true), 0.00001f
+        )
+        assertEquals(
+            (1f + 3f * 0.70710678f + 5f * 0.5f + 6f * 0.70710678f) /
+                AudioPcmMath.foldDownDivisor(7, false),
+            folded(seven, false), 0.00001f
+        )
+        assertEquals(
+            (2f + 3f * 0.70710678f + 5f * 0.5f + 7f * 0.70710678f) /
+                AudioPcmMath.foldDownDivisor(7, true),
+            folded(seven, true), 0.00001f
+        )
+        assertEquals(
+            (1f + 3f * 0.70710678f + 5f * 0.70710678f + 7f * 0.70710678f) /
+                AudioPcmMath.foldDownDivisor(8, false),
+            folded(eight, false), 0.00001f
+        )
+        assertEquals(
+            (2f + 3f * 0.70710678f + 6f * 0.70710678f + 8f * 0.70710678f) /
+                AudioPcmMath.foldDownDivisor(8, true),
+            folded(eight, true), 0.00001f
+        )
+    }
+
+    @Test
+    fun cubicResamplingUsesFourPreviousSamplesAcrossDecoderBufferBoundary() {
+        val history = PcmSampleHistory()
+        history.capture(4) { frame, _ -> (frame + 1).toFloat() }
+        val nextBuffer = floatArrayOf(5f, 6f, 7f, 8f)
+        val actual = AudioPcmMath.resample(
+            0.25, nextBuffer.size, 48_000, history.samplesForChannel(0)
+        ) { nextBuffer[it] }
+        val expected = AudioPcmMath.cubicHermite(4f, 5f, 6f, 7f, 0.25f)
+        assertEquals(expected, actual, 0.000001f)
     }
 
     @Test

@@ -42,7 +42,7 @@ class ExportService : Service() {
                 if (!isExporting) {
                     exporting = true
                     isExporting = true
-                    startExport(intent, startId)
+                    startExport(intent)
                 } else {
                     Log.w("HTML2MP4", "ACTION_START ignored: an export is already running")
                 }
@@ -52,7 +52,7 @@ class ExportService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun startExport(intent: Intent, startId: Int) {
+    private fun startExport(intent: Intent) {
         cancelled.set(false)
         terminalStatusSent.set(false)
         completionSent = false
@@ -60,7 +60,21 @@ class ExportService : Service() {
         lastProgressAt = 0L
         lastProgressPercent = -1
         createChannel()
-        startAsForeground(buildNotification("İxrac hazırlanır", 0))
+        try {
+            startAsForeground(buildNotification("İxrac hazırlanır", 0))
+        } catch (error: Throwable) {
+            Log.e("HTML2MP4", "Foreground export notification could not be promoted.", error)
+            sendTerminalStatus(
+                STATE_FAILED, 0, 0,
+                error.message ?: "Foreground ixrac xidməti başlatmaq mümkün olmadı.", null
+            )
+            synchronized(exportLock) {
+                exporting = false
+                isExporting = false
+            }
+            stopSelf()
+            return
+        }
         val config = runCatching { ExportConfig.fromIntent(intent, filesDir).validated() }.getOrElse {
             sendTerminalStatus(STATE_FAILED, 0, 0, it.message ?: "Parametrlər düzgün deyil.", null)
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -68,7 +82,7 @@ class ExportService : Service() {
                 exporting = false
                 isExporting = false
             }
-            stopSelf(startId)
+            stopSelf()
             return
         }
         worker.execute {
@@ -115,7 +129,8 @@ class ExportService : Service() {
                     isExporting = false
                 }
                 stopForeground(if (completionSent) STOP_FOREGROUND_DETACH else STOP_FOREGROUND_REMOVE)
-                stopSelf(startId)
+                // Ignore later duplicate ACTION_START startIds; stop after the active export.
+                stopSelf()
             }
         }
     }
@@ -217,20 +232,22 @@ class ExportService : Service() {
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
-        if (isExporting) {
-            cancelled.set(true)
-            sendStatus(STATE_CANCELLING, 0, 0, "Android ixrac xidmətinə vaxt limiti tətbiq etdi; təmizləmə davam edir.", null)
-            if (sendTerminalStatus(
-                    STATE_FAILED, 0, 0,
-                    "Android ixrac üçün vaxt limitini tətbiq etdi; natamam fayllar təmizlənəcək.", null
-                )
-            ) {
-                Log.w("HTML2MP4", "Export stopped by foreground-service timeout; cancellation was signalled asynchronously.")
+        synchronized(exportLock) {
+            if (isExporting) {
+                cancelled.set(true)
+                sendStatus(STATE_CANCELLING, 0, 0, "Android ixrac xidmətinə vaxt limiti tətbiq etdi; təmizləmə davam edir.", null)
+                if (sendTerminalStatus(
+                        STATE_FAILED, 0, 0,
+                        "Android ixrac üçün vaxt limitini tətbiq etdi; natamam fayllar təmizlənəcək.", null
+                    )
+                ) {
+                    Log.w("HTML2MP4", "Export stopped by foreground-service timeout; codec and muxer cleanup remains owned by the worker finally block.")
+                }
+                worker.shutdownNow()
             }
-            worker.shutdownNow()
         }
         stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf(startId)
+        stopSelf()
     }
 
     override fun onDestroy() {

@@ -175,8 +175,9 @@ class LiquidGlassShader {
         val cssScale = classic?.cssScale ?: lrcLayout!!.cssScale
         val stageCenterX = classic?.stageCenterX ?: lrcLayout!!.stageCenterX
         val stageCenterY = classic?.stageCenterY ?: lrcLayout!!.stageCenterY
-        val smoothPlay = playingSmooth.coerceIn(0f, 1f)
-        if (!lrcZoomInitialized || animationClockSec < lastAnimationClockSec) {
+        val animationClockReversed = lrcZoomInitialized && animationClockSec < lastAnimationClockSec
+        val smoothPlay = if (animationClockReversed) 0f else playingSmooth.coerceIn(0f, 1f)
+        if (!lrcZoomInitialized || animationClockReversed) {
             lrcZoomInitialized = true
             lrcZoomLastPlaying = playing
             lrcZoomFrom = 0f
@@ -506,13 +507,20 @@ class LiquidGlassShader {
                     outColor = texture(uOverlay, uv);
                     return;
                 }
-                vec2 stepUv = uBlurDirection * clamp(uBlurPixels, 0.0, 48.0) / size;
-                vec4 color = texture(uOverlay, uv) * 0.227027;
-                color += texture(uOverlay, uv + stepUv * 1.384615) * 0.316216;
-                color += texture(uOverlay, uv - stepUv * 1.384615) * 0.316216;
-                color += texture(uOverlay, uv + stepUv * 3.230769) * 0.070270;
-                color += texture(uOverlay, uv - stepUv * 3.230769) * 0.070270;
-                outColor = color;
+                // Separable 13-tap Gaussian. Offsets scale with sigma, not fixed rings,
+                // so broad intro blur cannot create the old five-tap ghost copies.
+                float sigma = max(clamp(uBlurPixels, 0.0, 48.0) * 0.5, 0.5);
+                float sampleStep = sigma * 0.5;
+                vec4 color = vec4(0.0);
+                float totalWeight = 0.0;
+                for (int i = -6; i <= 6; i++) {
+                    float offsetPx = float(i) * sampleStep;
+                    float weight = exp(-0.5 * offsetPx * offsetPx / (sigma * sigma));
+                    vec2 sampleUv = uv + uBlurDirection * offsetPx / size;
+                    color += texture(uOverlay, sampleUv) * weight;
+                    totalWeight += weight;
+                }
+                outColor = color / max(totalWeight, 1e-5);
             }"""
     }
 }

@@ -37,6 +37,21 @@ data class AudioEncodeResult(
     val encoderName: String
 )
 
+internal class PcmSampleHistory {
+    private val samples = Array(2) { FloatArray(4) }
+
+    fun samplesForChannel(channel: Int): FloatArray = samples[channel.coerceIn(0, 1)]
+
+    fun capture(frameCount: Int, sample: (Int, Int) -> Float) {
+        if (frameCount <= 0) return
+        for (channel in 0..1) {
+            for (index in 0 until 4) {
+                samples[channel][index] = sample((frameCount - 4 + index).coerceAtLeast(0), channel)
+            }
+        }
+    }
+}
+
 internal object AudioPcmMath {
     fun adjustBufferStartUs(ptsUs: Long, expectedFrameUs: Double, sampleRate: Int): Double {
         val pts = ptsUs.toDouble()
@@ -50,13 +65,38 @@ internal object AudioPcmMath {
 
     fun foldDownDivisor(channelCount: Int, right: Boolean): Float {
         if (channelCount <= 2) return 1f
-        val centerWeight = 0.70710678f
-        val surroundCount = if (right) {
-            (if (channelCount > 5) 1 else 0) + (if (channelCount > 7) 1 else 0)
-        } else {
-            (if (channelCount > 4) 1 else 0) + (if (channelCount > 6) 1 else 0)
+        val surround = 0.70710678f
+        return when (channelCount.coerceIn(3, 8)) {
+            3, 4 -> 1f + surround
+            5, 6 -> 1f + surround * 2f
+            7 -> 1f + surround * 2f + 0.5f
+            else -> 1f + surround * 3f
         }
-        return 1f + centerWeight + surroundCount * centerWeight
+    }
+
+    fun foldDownStereo(
+        channelCount: Int,
+        right: Boolean,
+        sample: (Int) -> Float
+    ): Float {
+        val channels = channelCount.coerceIn(1, 8)
+        if (channels == 1) return sample(0)
+        if (channels == 2) return sample(if (right) 1 else 0)
+        val centerWeight = 0.70710678f
+        val surroundWeight = 0.70710678f
+        val front = sample(if (right) 1 else 0)
+        val extra = when (channels) {
+            3 -> sample(2) * centerWeight
+            4 -> sample(if (right) 3 else 2) * surroundWeight
+            5 -> sample(2) * centerWeight + sample(if (right) 4 else 3) * surroundWeight
+            6 -> sample(2) * centerWeight + sample(if (right) 5 else 4) * surroundWeight
+            7 -> sample(2) * centerWeight + sample(4) * 0.5f +
+                sample(if (right) 6 else 5) * surroundWeight
+            else -> sample(2) * centerWeight +
+                sample(if (right) 5 else 4) * surroundWeight +
+                sample(if (right) 7 else 6) * surroundWeight
+        }
+        return (front + extra) / foldDownDivisor(channels, right)
     }
 
     fun cubicHermite(p0: Float, p1: Float, p2: Float, p3: Float, t: Float): Float {
@@ -70,21 +110,49 @@ internal object AudioPcmMath {
         position: Double,
         frameCount: Int,
         sourceRate: Int,
+        historySamples: FloatArray? = null,
         sampleAt: (Int) -> Float
     ): Float {
+        if (frameCount <= 0 || !position.isFinite()) return 0f
+        fun read(index: Int): Float {
+            if (index < 0) {
+                val previous = historySamples ?: return sampleAt(0)
+                return previous[(4 + index).coerceIn(0, 3)]
+            }
+            return sampleAt(index.coerceAtMost(frameCount - 1))
+        }
         fun cubicAt(at: Double): Float {
             val index = floor(at).toInt()
             val fraction = (at - index).toFloat().coerceIn(0f, 1f)
-            val p0 = sampleAt((index - 1).coerceIn(0, frameCount - 1))
-            val p1 = sampleAt(index.coerceIn(0, frameCount - 1))
-            val p2 = sampleAt((index + 1).coerceIn(0, frameCount - 1))
-            val p3 = sampleAt((index + 2).coerceIn(0, frameCount - 1))
-            return cubicHermite(p0, p1, p2, p3, fraction)
+            return cubicHermite(read(index - 1), read(index), read(index + 1), read(index + 2), fraction)
         }
         if (sourceRate <= ExactTimeline.AUDIO_SAMPLE_RATE) return cubicAt(position)
-        val halfStep = (sourceRate.toDouble() / ExactTimeline.AUDIO_SAMPLE_RATE * 0.5).coerceAtLeast(0.5)
-        return (cubicAt(position - halfStep) + 2f * cubicAt(position) +
-            cubicAt(position + halfStep)) * 0.25f
+
+        // 16-tap Blackman-windowed sinc suppresses aliases when converting 96/192 kHz to 48 kHz.
+        val cutoff = (
+            ExactTimeline.AUDIO_SAMPLE_RATE.toDouble() * 0.5 / sourceRate * 0.94
+        ).coerceIn(0.005, 0.49)
+        val center = floor(position).toInt()
+        var weighted = 0.0
+        var weightSum = 0.0
+        for (tap in -7..8) {
+            val sourceIndex = center + tap
+            val distance = position - sourceIndex
+            val windowPosition = distance / 8.0
+            if (kotlin.math.abs(windowPosition) > 1.0) continue
+            val x = 2.0 * cutoff * distance
+            val sinc = if (kotlin.math.abs(x) < 1e-9) 1.0 else sin(PI * x) / (PI * x)
+            val window = 0.42 + 0.5 * cos(PI * windowPosition) +
+                0.08 * cos(2.0 * PI * windowPosition)
+            val weight = 2.0 * cutoff * sinc * window
+            weighted += read(sourceIndex) * weight
+            weightSum += weight
+        }
+        return if (kotlin.math.abs(weightSum) > 1e-9) {
+            (weighted / weightSum).toFloat()
+        } else {
+            cubicAt(position)
+        }
     }
 }
 
@@ -118,6 +186,7 @@ class AudioTrackProcessor(
         var pcmEncoding = AudioFormat.ENCODING_PCM_16BIT
         var selectedTrack = -1
         val analyser = FrameAnalyser()
+        val pcmHistory = PcmSampleHistory()
         val chunkPcm = ShortArray(PCM_CHUNK_FRAMES * ExactTimeline.AUDIO_CHANNELS)
 
         try {
@@ -245,10 +314,17 @@ class AudioTrackProcessor(
                 while (sampleOffset < count) {
                     if (cancelled()) throw CancellationException("İxrac ləğv edildi.")
                     val codec = encoder!!
-                    val inputIndex = codec.dequeueInputBuffer(10_000)
-                    if (inputIndex < 0) {
-                        drainEncoder(false)
-                        continue
+                    val inputDeadline = SystemClock.elapsedRealtime() + 30_000L
+                    var inputIndex = -1
+                    while (inputIndex < 0) {
+                        if (cancelled()) throw CancellationException("İxrac ləğv edildi.")
+                        inputIndex = codec.dequeueInputBuffer(10_000)
+                        if (inputIndex < 0) {
+                            if (SystemClock.elapsedRealtime() >= inputDeadline) {
+                                throw IOException("AAC encoder 30 saniyə ərzində giriş buffer-i vermədi.")
+                            }
+                            drainEncoder(false)
+                        }
                     }
                     val input = codec.getInputBuffer(inputIndex)
                         ?: throw IllegalStateException("AAC encoder input buffer əlçatan deyil.")
@@ -312,21 +388,10 @@ class AudioTrackProcessor(
                     }
                 }
 
-                fun readStereo(frame: Int, right: Boolean): Float {
-                    if (sourceChannels == 1) return readChannel(frame, 0)
-                    if (sourceChannels == 2) return readChannel(frame, if (right) 1 else 0)
-                    val front = readChannel(frame, if (right) 1 else 0)
-                    val center = readChannel(frame, 2) * 0.70710678f
-                    val surround = if (right) {
-                        (if (sourceChannels > 5) readChannel(frame, 5) else 0f) +
-                            (if (sourceChannels > 7) readChannel(frame, 7) else 0f)
-                    } else {
-                        (if (sourceChannels > 4) readChannel(frame, 4) else 0f) +
-                            (if (sourceChannels > 6) readChannel(frame, 6) else 0f)
-                    } * 0.70710678f
-                    // ITU-R-style stereo fold-down with peak headroom; LFE is intentionally omitted.
-                    return (front + center + surround) / AudioPcmMath.foldDownDivisor(sourceChannels, right)
-                }
+                fun readStereo(frame: Int, right: Boolean): Float =
+                    AudioPcmMath.foldDownStereo(sourceChannels, right) { channel ->
+                        readChannel(frame, channel)
+                    }
 
                 fun flushChunk() {
                     if (written > 0) {
@@ -356,7 +421,8 @@ class AudioTrackProcessor(
                         var mono = 0f
                         for (channel in 0..1) {
                             val raw = AudioPcmMath.resample(
-                                sourcePosition, framesInBuffer, sourceRate
+                                sourcePosition, framesInBuffer, sourceRate,
+                                pcmHistory.samplesForChannel(channel)
                             ) { frame -> readStereo(frame, channel == 1) }.coerceIn(-1f, 1f)
                             mono += raw
                             val value = (raw * gain).coerceIn(-1f, 1f)
@@ -368,6 +434,9 @@ class AudioTrackProcessor(
                     if (written >= chunkPcm.size) flushChunk()
                 }
                 flushChunk()
+                pcmHistory.capture(framesInBuffer) { frame, channel ->
+                    readStereo(frame, channel == 1)
+                }
             }
 
             val inputBufferTimeoutUs = 10_000L
