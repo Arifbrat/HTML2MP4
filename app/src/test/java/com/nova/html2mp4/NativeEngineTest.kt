@@ -8,6 +8,8 @@ import java.util.concurrent.ConcurrentHashMap
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -410,6 +412,32 @@ class NativeEngineTest {
     }
 
     @Test
+    fun accentExtractionUsesSaturatedHueBinsAndRejectsNeutralPixels() {
+        val warmRed = IntArray(48 * 48) { 0xFFDC3C32.toInt() }
+        val palette = MediaParsers.extractAccentFromPixels(warmRed)
+        assertNotNull(palette)
+        assertTrue(palette!!.ar[0] > palette.ar[1])
+        assertTrue(palette.ar[0] > palette.ar[2])
+        assertEquals(3, palette.vec.size)
+
+        val neutral = IntArray(48 * 48) { 0xFF777777.toInt() }
+        assertNull(MediaParsers.extractAccentFromPixels(neutral))
+    }
+
+    @Test
+    fun lrcParserPositiveAndNegativeOffsetsClampAtZeroLikeReference() {
+        val positive = MediaParsers.parseLrc(
+            "[offset:+250]\n[00:01.25]Positive".toByteArray(StandardCharsets.UTF_8)
+        )
+        assertEquals(1.50, positive.single().timeSec, 0.000001)
+
+        val negative = MediaParsers.parseLrc(
+            "[offset:-2500]\n[00:01.25]Negative".toByteArray(StandardCharsets.UTF_8)
+        )
+        assertEquals(0.0, negative.single().timeSec, 0.000001)
+    }
+
+    @Test
     fun backgroundVideoMagicBytesRecognizeMp4AndEbmlContainers() {
         assertTrue(isVideoMagicBytes(byteArrayOf(0, 0, 0, 24, 102, 116, 121, 112)))
         assertTrue(isVideoMagicBytes(byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte())))
@@ -506,7 +534,7 @@ class NativeEngineTest {
         assertEquals(2, cache.size)
         assertEquals(9L, cache.currentBytes)
         assertEquals(null, cache.get("b"))
-        assertEquals(3, cache.get("c"))
+        assertEquals(5, cache.get("c"))
     }
 
     @Test

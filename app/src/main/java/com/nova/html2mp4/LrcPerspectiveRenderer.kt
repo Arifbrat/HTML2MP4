@@ -654,11 +654,11 @@ class LrcPerspectiveRenderer(private val context: Context) {
             texture[0], rawWidth, bitmapW.toFloat(), bitmapH.toFloat(),
             bitmapW.toLong() * bitmapH.toLong() * 4L
         )
+        // The cache returns every evicted item, including an oversized item that was
+        // not admitted. Delete each texture exactly once on the GL thread.
         cache.put(key, item).forEach { evicted ->
             GLES30.glDeleteTextures(1, intArrayOf(evicted.texture), 0)
         }
-        // Oversized single glyph textures are deliberately not admitted to the cache.
-        if (cache.get(key) !== item) GLES30.glDeleteTextures(1, intArrayOf(item.texture), 0)
         return item
     }
 

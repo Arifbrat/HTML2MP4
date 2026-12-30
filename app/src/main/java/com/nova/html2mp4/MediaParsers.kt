@@ -312,21 +312,32 @@ object MediaParsers {
 
     fun extractAccent(bitmap: Bitmap): AccentPalette? {
         val sample = Bitmap.createScaledBitmap(bitmap, 48, 48, true)
+        return try {
+            val pixels = IntArray(48 * 48)
+            sample.getPixels(pixels, 0, 48, 0, 0, 48, 48)
+            extractAccentFromPixels(pixels)
+        } finally {
+            if (sample !== bitmap && !sample.isRecycled) sample.recycle()
+        }
+    }
+
+    internal fun extractAccentFromPixels(pixels: IntArray): AccentPalette? {
+        require(pixels.size == 48 * 48) { "Accent palette requires a 48x48 sampled pixel buffer." }
         val bins = Array(12) { HueBin() }
-        val pixels = IntArray(48 * 48)
-        sample.getPixels(pixels, 0, 48, 0, 0, 48, 48)
         for (pixel in pixels) {
-            val (h, s, l) = rgbToHsl(Color.red(pixel), Color.green(pixel), Color.blue(pixel))
-            if (l < 0.14 || l > 0.90 || s < 0.16) continue
-            val weight = s * (1.0 - abs(l - 0.52) * 1.6)
+            val red = (pixel ushr 16) and 0xFF
+            val green = (pixel ushr 8) and 0xFF
+            val blue = pixel and 0xFF
+            val (h, saturation, lightness) = rgbToHsl(red, green, blue)
+            if (lightness < 0.14 || lightness > 0.90 || saturation < 0.16) continue
+            val weight = saturation * (1.0 - abs(lightness - 0.52) * 1.6)
             val index = floor(h / 30.0).toInt().coerceIn(0, 11)
             val radians = h * PI / 180.0
             bins[index].weight += weight
             bins[index].sin += sin(radians) * weight
             bins[index].cos += cos(radians) * weight
-            bins[index].sat += s * weight
+            bins[index].sat += saturation * weight
         }
-        if (sample !== bitmap) sample.recycle()
         val best = bins.maxByOrNull { it.weight } ?: return null
         if (best.weight < 1.2) return null
         val hue = (atan2(best.sin, best.cos) * 180.0 / PI + 360.0) % 360.0
