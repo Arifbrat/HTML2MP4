@@ -1,5 +1,6 @@
 package com.nova.html2mp4
 
+import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -64,7 +65,7 @@ internal fun resolveOutroStartAt(sequenceDurationSec: Double, timelineOutroStart
  * Renders in logical CSS coordinates scaled by min(width, height) / 360f so every
  * pixel dimension, font size, stroke, blur, and particle matches the HTML 1:1.
  */
-class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
+class FxOverlayRenderer(private val context: Context, private val fonts: InterTypefaceSet) {
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val line = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
         style = Paint.Style.STROKE

@@ -522,14 +522,15 @@ internal object PlayerLayout {
  * transparent bitmap and composited over the live player exactly like HTML #fxCanvas.
  */
 class OverlayRenderer(context: Context) {
-    val fonts: InterTypefaceSet = InterFonts.load(context, 24f)
+    private val appContext = context.applicationContext
+    val fonts: InterTypefaceSet = InterFonts.load(appContext, 24f)
     private val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG)
     private val marqueeMask = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
     }
     private val fxBitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private val fxRenderer = FxOverlayRenderer(fonts)
+    private val fxRenderer = FxOverlayRenderer(appContext, fonts)
     private var fxBitmap: Bitmap? = null
     private var fxCanvas: Canvas? = null
     private var introDissolveBitmap: Bitmap? = null
@@ -767,7 +768,7 @@ class OverlayRenderer(context: Context) {
         textPaint.isAntiAlias = true
         textPaint.isSubpixelText = true
         textPaint.textSize = layout.artistSize
-        textPaint.typeface = InterFonts.load(context, layout.artistSize).medium
+        textPaint.typeface = InterFonts.load(appContext, layout.artistSize).medium
         textPaint.letterSpacing = -0.015f
         textPaint.color = Color.argb(209, 236, 242, 248) // rgba(236,242,248,.82)
         val artistDisplay = TextUtils.ellipsize(cfg.artist, textPaint, infoWidth, TextUtils.TruncateAt.END).toString()
@@ -906,7 +907,7 @@ class OverlayRenderer(context: Context) {
         p.isSubpixelText = true
         p.color = Color.WHITE
         p.textSize = size
-        p.typeface = InterFonts.load(context, size).bold
+        p.typeface = InterFonts.load(appContext, size).bold
         p.letterSpacing = letterSpacing
         p.textAlign = Paint.Align.LEFT
         if (withShadow) {
@@ -1078,7 +1079,7 @@ class OverlayRenderer(context: Context) {
         p.isAntiAlias = true
         p.isSubpixelText = true
         p.textSize = timeSize
-        p.typeface = InterFonts.load(context, timeSize).regular
+        p.typeface = InterFonts.load(appContext, timeSize).regular
         p.fontFeatureSettings = "tnum"
         p.color = Color.argb(204, 232, 238, 246) // rgba(232,238,246,.80)
         val fm = p.fontMetrics
