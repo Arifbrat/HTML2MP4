@@ -19,6 +19,7 @@ import android.os.HandlerThread
 import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
+import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
@@ -27,6 +28,16 @@ import kotlin.math.roundToInt
 internal fun resolveManualVideoRotation(rotationDegrees: Int, surfaceTransformRotates: Boolean): Float {
     if (surfaceTransformRotates) return 0f
     return (((rotationDegrees % 360) + 360) % 360).toFloat()
+}
+
+internal fun resolveManualVideoRotation(rotationDegrees: Int, surfaceTransform: FloatArray): Float {
+    val normalizedRotation = ((rotationDegrees % 360) + 360) % 360
+    val transformRotates = surfaceTransform.size > 4 && (
+        abs(surfaceTransform[1]) > 0.001f ||
+            abs(surfaceTransform[4]) > 0.001f ||
+            (normalizedRotation == 180 && surfaceTransform[0] < -0.5f)
+        )
+    return resolveManualVideoRotation(rotationDegrees, transformRotates)
 }
 
 internal fun backgroundVideoFrameSlotUs(
@@ -366,9 +377,7 @@ class BgVideoFrameReader(
 
         val texture = surfaceTexture ?: return false
         texture.getTransformMatrix(transform)
-        val transformAlreadyRotates = kotlin.math.abs(transform[1]) > 0.001f ||
-            kotlin.math.abs(transform[4]) > 0.001f
-        val manualRotation = resolveManualVideoRotation(rotation, transformAlreadyRotates)
+        val manualRotation = resolveManualVideoRotation(rotation, transform)
 
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, framebuffer)
         GLES30.glViewport(0, 0, fboWidth, fboHeight)
@@ -743,13 +752,6 @@ class BgVideoFrameReader(
                         );
                         linear100Nit = mix(vec3(luma709), linear100Nit, desaturate);
                     }
-                    float maxChannel = max(linear100Nit.r, max(linear100Nit.g, linear100Nit.b));
-                    if (maxChannel > 1.0) {
-                        float compress = clamp(
-                            (1.0 - luma709) / max(maxChannel - luma709, 1e-6), 0.0, 1.0
-                        );
-                        linear100Nit = mix(vec3(luma709), linear100Nit, compress);
-                    }
                 }
                 linear100Nit = max(linear100Nit, vec3(0.0));
                 float sourceLuma = dot(linear100Nit, vec3(0.2126, 0.7152, 0.0722));
@@ -757,6 +759,17 @@ class BgVideoFrameReader(
                 float mappedLuma = clamp(hableCurve(sourceLuma) / whiteScale, 0.0, 1.0);
                 vec3 mappedLinear = linear100Nit *
                     (mappedLuma / max(sourceLuma, 1e-5));
+                float mappedLuma709 = dot(mappedLinear, vec3(0.2126, 0.7152, 0.0722));
+                float mappedMaxChannel = max(
+                    mappedLinear.r, max(mappedLinear.g, mappedLinear.b)
+                );
+                if (mappedMaxChannel > 1.0) {
+                    float compress = clamp(
+                        (1.0 - mappedLuma709) / max(mappedMaxChannel - mappedLuma709, 1e-6),
+                        0.0, 1.0
+                    );
+                    mappedLinear = mix(vec3(mappedLuma709), mappedLinear, compress);
+                }
                 return linearToSrgb(mappedLinear);
             }
 
