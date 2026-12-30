@@ -1572,7 +1572,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
         }
         previewTimeSec = 0.0
         previewAudioComplete = false
-                previewRenderer?.setSuppressFx(true)
+        previewRenderer?.setSuppressFx(true)
         seekPreview?.progress = 0
         currentPosition?.setText(formatTime(0.0))
         previewStartPending = true
