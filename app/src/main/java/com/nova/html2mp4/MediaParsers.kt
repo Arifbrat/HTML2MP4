@@ -191,7 +191,11 @@ object MediaParsers {
             p += 10 + rawSize
             if (major == 3 && frameFlags and 0x00C0 != 0) continue
             if (major == 4 && frameFlags and 0x000C != 0) continue
-            if (major == 4 && frameFlags and 0x0002 != 0) frame = deUnsynchronise(frame)
+            if (major == 4 && frameFlags and 0x0002 != 0) {
+                frame = deUnsynchronise(frame)
+            } else if (major == 4 && tagFlags and 0x80 != 0) {
+                frame = deUnsynchronise(frame)
+            }
             if (major == 4 && frameFlags and 0x0001 != 0) {
                 if (frame.size < 4) continue
                 frame = frame.copyOfRange(4, frame.size)
@@ -241,7 +245,7 @@ object MediaParsers {
                     max(1, (info.size.height * ratio).roundToInt())
                 )
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                decoder.isMutableRequired = true
+                decoder.isMutableRequired = false
             }
         }.getOrNull()
     }
@@ -297,8 +301,9 @@ object MediaParsers {
     fun extractAccent(bitmap: Bitmap): AccentPalette? {
         val sample = Bitmap.createScaledBitmap(bitmap, 48, 48, true)
         val bins = Array(12) { HueBin() }
-        for (y in 0 until 48) for (x in 0 until 48) {
-            val pixel = sample.getPixel(x, y)
+        val pixels = IntArray(48 * 48)
+        sample.getPixels(pixels, 0, 48, 0, 0, 48, 48)
+        for (pixel in pixels) {
             val (h, s, l) = rgbToHsl(Color.red(pixel), Color.green(pixel), Color.blue(pixel))
             if (l < 0.14 || l > 0.90 || s < 0.16) continue
             val weight = s * (1.0 - abs(l - 0.52) * 1.6)
@@ -538,7 +543,7 @@ object MediaParsers {
             val alpha = if (x < edge * .44f) .06 + random() * .14 else .03 + random() * .08
             rainPaint.color = if (x < edge * .44f) rgba(alpha, 176, 248, 248) else rgba(alpha, 235, 212, 204)
             rainPaint.strokeWidth = (.8f + rand() * 1.4f) * k
-            val dx = (rand() - .5f) * 3.5f
+            val dx = (rand() - .5f) * 3.5f * k
             canvas.drawLine(x, y, x + dx, y + len, rainPaint)
         }
         rainPaint.maskFilter = null
@@ -574,7 +579,7 @@ object MediaParsers {
         paint.textAlign = Paint.Align.LEFT
         paint.textSize = 44f * k
         paint.typeface = lightTypeface
-        paint.setShadowLayer(cssBlurToSkiaRadius(18f), 0f, 0f, Color.argb(115, 0, 0, 0))
+        paint.setShadowLayer(cssBlurToSkiaRadius(18f, k), 0f, 0f, Color.argb(115, 0, 0, 0))
         drawSpacedText(canvas, paint, "MIDNIGHT", edge * .815f, 19f * k, edge * .5f)
         paint.color = Color.argb(214, 232, 240, 248)
         paint.textSize = 24f * k

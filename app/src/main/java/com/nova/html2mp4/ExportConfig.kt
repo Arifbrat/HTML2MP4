@@ -53,24 +53,30 @@ data class ExportConfig(
         }
 
     fun validated(): ExportConfig {
+        val cleanTitle = title.trim()
+        val cleanArtist = artist.trim()
+        val cleanHandle = outroHandle.trim()
+        val cleanButton = outroBtn.trim()
+        val cleanDoneButton = outroDoneBtn.trim()
+        val cleanCta = outroCta.trim()
         require(audioUri != null) { "Tam ixrac üçün musiqi faylı seçilməlidir." }
-        require(title.length <= 100) { "Musiqi adı 100 simvoldan uzun ola bilməz." }
-        require(artist.length <= 80) { "Sənətçi adı 80 simvoldan uzun ola bilməz." }
-        require(outroHandle.length <= 30) { "Səhifə adı 30 simvoldan uzun ola bilməz." }
-        require(outroBtn.length <= 16) { "Düymə mətni 16 simvoldan uzun ola bilməz." }
-        require(outroDoneBtn.length <= 18) { "Düymə mətni 18 simvoldan uzun ola bilməz." }
-        require(outroCta.length <= 80) { "Alt yazı 80 simvoldan uzun ola bilməz." }
+        require(cleanTitle.length <= 100) { "Musiqi adı 100 simvoldan uzun ola bilməz." }
+        require(cleanArtist.length <= 80) { "Sənətçi adı 80 simvoldan uzun ola bilməz." }
+        require(cleanHandle.length <= 30) { "Səhifə adı 30 simvoldan uzun ola bilməz." }
+        require(cleanButton.length <= 16) { "Düymə mətni 16 simvoldan uzun ola bilməz." }
+        require(cleanDoneButton.length <= 18) { "Düymə mətni 18 simvoldan uzun ola bilməz." }
+        require(cleanCta.length <= 80) { "Alt yazı 80 simvoldan uzun ola bilməz." }
         require(clipStartSec.isFinite() && clipStartSec >= 0.0) { "Başlanğıc vaxtı düzgün deyil." }
         require(clipDurationSec.isFinite() && clipDurationSec in 0.0..3600.0) { "Video müddəti 0–3600 saniyə aralığında olmalıdır." }
         require(volume.isFinite() && volume in 0f..1f) { "Səs səviyyəsi 0–100% aralığında olmalıdır." }
         return copy(
-            title = title.trim().ifEmpty { "Midnight Echoes" }.take(100),
-            artist = artist.trim().ifEmpty { "Luna Ray" }.take(80),
+            title = cleanTitle.ifEmpty { "Midnight Echoes" },
+            artist = cleanArtist.ifEmpty { "Luna Ray" },
             clipStartSec = (clipStartSec * 100.0).roundToInt().coerceAtLeast(0) / 100.0,
-            outroHandle = outroHandle.trim().ifEmpty { "@midnight.vibes" }.take(30),
-            outroBtn = outroBtn.trim().ifEmpty { "İzlə" }.take(16),
-            outroDoneBtn = outroDoneBtn.trim().ifEmpty { "İzlənildi" }.take(18),
-            outroCta = outroCta.trim().take(80)
+            outroHandle = cleanHandle.ifEmpty { "@midnight.vibes" },
+            outroBtn = cleanButton.ifEmpty { "İzlə" },
+            outroDoneBtn = cleanDoneButton.ifEmpty { "İzlənildi" },
+            outroCta = cleanCta
         )
     }
 
