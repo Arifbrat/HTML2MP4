@@ -59,15 +59,17 @@ internal fun shouldUsePreviousLrcLine(
     introDurationSec: Double,
     exitDurationSec: Double
 ): Boolean {
-    if (activeIndex <= 0 || previousLineTimeSec >= activeLineTimeSec) return false
+    if (
+        activeIndex <= 0 ||
+        activeLineTimeSec <= clipStartSec ||
+        previousLineTimeSec >= activeLineTimeSec
+    ) return false
     val introEnd = clipStartSec + introDurationSec.coerceAtLeast(0.0)
     val previousWasHiddenByIntro = previousLineTimeSec > clipStartSec &&
         previousLineTimeSec < introEnd && activeLineTimeSec < introEnd
-    val transitionStart = if (previousLineTimeSec <= clipStartSec && activeLineTimeSec < introEnd) {
-        introEnd
-    } else {
-        lrcTransitionStartAt(activeLineTimeSec, clipStartSec, introDurationSec)
-    }
+    val transitionStart = lrcTransitionStartAt(
+        activeLineTimeSec, clipStartSec, introDurationSec
+    )
     return !previousWasHiddenByIntro && lyricTimeSec - transitionStart < exitDurationSec
 }
 

@@ -176,7 +176,6 @@ class MainActivity : androidx.activity.ComponentActivity() {
             if (!previewPlaying) return
             val now = SystemClock.elapsedRealtime()
             if (previewStartPending && mediaPlayer?.isPlaying == true) {
-                val now = SystemClock.elapsedRealtime()
                 if (previewPlaybackConfirmedAt == 0L) {
                     previewPlaybackConfirmedAt = now
                 } else if (now - previewPlaybackConfirmedAt >= 1500L) {
@@ -373,6 +372,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
         activeRepeatCallbacks.forEach { handler.removeCallbacks(it) }
         activeRepeatCallbacks.clear()
         handler.removeCallbacks(stateSaveRunnable)
+        handler.removeCallbacks(audioFeatureDebounceRunnable)
         persistStateNow()
         pausePreview()
         pausePreviewSurface()

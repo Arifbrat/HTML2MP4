@@ -190,9 +190,10 @@ class LiquidGlassShader {
         if (!lrcZoomInitialized || animationClockReversed) {
             lrcZoomInitialized = true
             lrcZoomLastPlaying = playing
-            lrcZoomFrom = 0f
+            val reversePlaying = animationClockReversed && playing
+            lrcZoomFrom = if (reversePlaying) 1f else 0f
             lrcZoomTarget = if (playing) 1f else 0f
-            lrcZoomValue = 0f
+            lrcZoomValue = if (reversePlaying) 1f else 0f
             lrcZoomStartClockSec = animationClockSec
         } else if (playing != lrcZoomLastPlaying) {
             lrcZoomLastPlaying = playing
