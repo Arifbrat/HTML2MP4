@@ -26,13 +26,16 @@ internal object TransportGlyphScale {
 
 internal fun interpolateArgb(from: Int, to: Int, fraction: Float): Int {
     val t = fraction.coerceIn(0f, 1f)
-    fun channel(a: Int, b: Int): Int = (a + (b - a) * t).toInt().coerceIn(0, 255)
-    return Color.argb(
-        channel(Color.alpha(from), Color.alpha(to)),
-        channel(Color.red(from), Color.red(to)),
-        channel(Color.green(from), Color.green(to)),
-        channel(Color.blue(from), Color.blue(to))
-    )
+    fun channel(shift: Int): Int {
+        val a = (from ushr shift) and 0xFF
+        val b = (to ushr shift) and 0xFF
+        return (a + (b - a) * t).toInt().coerceIn(0, 255)
+    }
+    // Keep this helper JVM-unit-testable: avoid android.graphics.Color static stubs.
+    return (channel(24) shl 24) or
+        (channel(16) shl 16) or
+        (channel(8) shl 8) or
+        channel(0)
 }
 
 /**
