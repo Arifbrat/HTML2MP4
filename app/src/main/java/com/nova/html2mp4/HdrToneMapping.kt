@@ -70,4 +70,24 @@ internal object HdrToneMapping {
         val normalized = hable(max(0.0, nits) / 100.0) / hable(11.2)
         return normalized.coerceIn(0.0, 1.0)
     }
+
+    /** Hable luminance mapping and post-map Rec.709 gamut compression. */
+    fun mapRgbNitsToSdrLinear(redNits: Double, greenNits: Double, blueNits: Double): DoubleArray {
+        val rgb = doubleArrayOf(max(0.0, redNits), max(0.0, greenNits), max(0.0, blueNits))
+        val sourceLuma = rgb[0] * 0.2126 + rgb[1] * 0.7152 + rgb[2] * 0.0722
+        if (sourceLuma <= 1e-5) return doubleArrayOf(0.0, 0.0, 0.0)
+        val mappedLuma = mapNitsToSdrLinear(sourceLuma)
+        val scale = mappedLuma / sourceLuma
+        val mapped = DoubleArray(3) { rgb[it] * scale }
+        val mappedLuma709 = mapped[0] * 0.2126 + mapped[1] * 0.7152 + mapped[2] * 0.0722
+        val maxChannel = max(mapped[0], max(mapped[1], mapped[2]))
+        if (maxChannel > 1.0) {
+            val compress = ((1.0 - mappedLuma709) / max(maxChannel - mappedLuma709, 1e-6))
+                .coerceIn(0.0, 1.0)
+            for (index in mapped.indices) {
+                mapped[index] = mappedLuma709 + (mapped[index] - mappedLuma709) * compress
+            }
+        }
+        return DoubleArray(3) { mapped[it].coerceIn(0.0, 1.0) }
+    }
 }
