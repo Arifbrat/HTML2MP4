@@ -150,7 +150,7 @@ class LiquidGlassShader {
                 bgTexW = backgroundTextureWidth.coerceAtLeast(1).toFloat()
                 bgTexH = backgroundTextureHeight.coerceAtLeast(1).toFloat()
             } else {
-                val bgMaxEdge = if (config.bgIsVideo) 384 else 768
+                val bgMaxEdge = if (config.bgIsVideo) max(width, height).coerceIn(384, 2048) else 768
                 val bgGen = background.generationId
                 if (lastBackground !== background || lastBgGen != bgGen || lastBgMaxEdge != bgMaxEdge) {
                     val dims = uploadTexture(textures[1], background, bgMaxEdge, true)

@@ -24,9 +24,20 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
+internal fun backgroundVideoFrameSlotUs(
+    sequenceTimeSec: Double,
+    durationSec: Double,
+    fps: Int = ExactTimeline.FPS
+): Long {
+    if (!sequenceTimeSec.isFinite() || !durationSec.isFinite() || durationSec <= 0.0) return 0L
+    val safeFps = fps.coerceAtLeast(1)
+    val loopTime = ((sequenceTimeSec % durationSec) + durationSec) % durationSec
+    return (floor(loopTime * safeFps) / safeFps * 1_000_000.0).toLong()
+}
+
 /**
  * Deterministic background-video source:
- * MediaExtractor -> MediaCodec -> SurfaceTexture/OES -> 384px GLES3 FBO.
+ * MediaExtractor -> MediaCodec -> SurfaceTexture/OES -> bounded output-resolution GLES3 FBO.
  *
  * A bounded MediaMetadataRetriever path remains as the compatibility fallback.
  * Call initializeGl() only after the export/preview EGL context is current, and
@@ -264,7 +275,8 @@ class BgVideoFrameReader(
             GLES30.glUniform1i(uVideoLoc, 0)
             glReady = true
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
-        } catch (_: Throwable) {
+        } catch (error: Throwable) {
+            Log.e("HTML2MP4", "Background video hardware decoder initialization failed; MediaMetadataRetriever fallback will be used.", error)
             glFailed = true
             releaseGl()
             releaseDecoder()
@@ -274,8 +286,7 @@ class BgVideoFrameReader(
     @Synchronized
     fun textureAt(sequenceTimeSec: Double): Int {
         if (durationSec <= 0.0 || !glReady || glFailed) return 0
-        val loopTime = ((sequenceTimeSec % durationSec) + durationSec) % durationSec
-        val slot = (floor(loopTime * 30.0) / 30.0 * 1_000_000.0).toLong()
+        val slot = backgroundVideoFrameSlotUs(sequenceTimeSec, durationSec)
         if (cachedSlot == slot) return fboTexture
         return try {
             if (decodeToFbo(slot)) {
@@ -306,8 +317,9 @@ class BgVideoFrameReader(
             Log.w("HTML2MP4", "Using MediaMetadataRetriever compatibility fallback for background video frames.")
             fallbackWarningLogged = true
         }
-        val loopTime = ((sequenceTimeSec % durationSec) + durationSec) % durationSec
-        val slot = (floor(loopTime * 30.0) / 30.0 * 1_000_000.0).toLong()
+        // MediaMetadataRetriever remains a 30 FPS compatibility fallback to avoid
+        // excessive CPU decoding on devices where the SurfaceTexture path fails.
+        val slot = backgroundVideoFrameSlotUs(sequenceTimeSec, durationSec, fps = 30)
         if (cachedFallbackSlot == slot) return cachedFallbackFrame
         val now = SystemClock.elapsedRealtime()
         if (cachedFallbackFrame != null && now - lastFallbackQueryElapsed < 100L) {

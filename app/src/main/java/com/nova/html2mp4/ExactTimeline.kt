@@ -60,13 +60,17 @@ data class ExactTimeline(
     val introActiveDur: Double =
         if (config.fxIntroEnabled) INTRO_DUR else FALLBACK_INTRO_DUR
 
-    // Short clips begin O-06 only after the intro ends; the available outro window is
-    // therefore shorter than 3.75 s. This avoids overlapping the intro and outro.
+    // The HTML outro clock is anchored to the end of the sequence, even when
+    // the intro is still running. The overlay itself only becomes visible after
+    // the intro/fallback intro has completed.
     val outroStartAt: Double =
-        if (config.fxOutroEnabled) max(introActiveDur, sequenceDurationSec - OUTRO_DUR) else sequenceDurationSec
+        if (config.fxOutroEnabled) max(0.0, sequenceDurationSec - OUTRO_DUR) else sequenceDurationSec
+
+    val outroVisibleStartAt: Double =
+        max(introActiveDur, outroStartAt)
 
     val outroActiveDurationSec: Double =
-        if (config.fxOutroEnabled) max(0.0, sequenceDurationSec - outroStartAt) else 0.0
+        if (config.fxOutroEnabled) max(0.0, sequenceDurationSec - outroVisibleStartAt) else 0.0
 
     val fadeWindowSec: Double =
         min(AUDIO_FADE_OUT, sequenceDurationSec * 0.45)
@@ -123,7 +127,8 @@ data class ExactTimeline(
         (sequenceTimeSec - outroStartAt).coerceIn(0.0, OUTRO_DUR)
 
     fun isOutroFrame(sequenceTimeSec: Double): Boolean =
-        config.fxOutroEnabled && sequenceTimeSec >= outroStartAt && sequenceTimeSec < sequenceDurationSec
+        config.fxOutroEnabled && sequenceTimeSec >= outroVisibleStartAt &&
+            sequenceTimeSec < sequenceDurationSec
 
     fun lyricsAllowed(sequenceTimeSec: Double): Boolean =
         sequenceTimeSec >= 0.0 && sequenceTimeSec < sequenceDurationSec

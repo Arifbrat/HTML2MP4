@@ -220,12 +220,13 @@ class NativeEngineTest {
     }
 
     @Test
-    fun shortClipKeepsIntroAndOutroFromOverlapping() {
+    fun shortClipOutroClockMatchesHtmlWhileOverlayWaitsForIntro() {
         val short = ExactTimeline(
             ExportConfig(clipDurationSec = 1.8, fxIntroEnabled = true, fxOutroEnabled = true),
             1.8
         )
-        assertEquals(ExactTimeline.INTRO_DUR, short.outroStartAt, 0.000001)
+        assertEquals(0.0, short.outroStartAt, 0.000001)
+        assertEquals(ExactTimeline.INTRO_DUR, short.outroVisibleStartAt, 0.000001)
         assertEquals(0.0, short.outroActiveDurationSec, 0.000001)
         assertTrue(!short.isOutroFrame(1.79))
 
@@ -233,8 +234,39 @@ class NativeEngineTest {
             ExportConfig(clipDurationSec = 2.5, fxIntroEnabled = true, fxOutroEnabled = true),
             2.5
         )
-        assertEquals(2.15, medium.outroStartAt, 0.000001)
+        assertEquals(0.0, medium.outroStartAt, 0.000001)
+        assertEquals(ExactTimeline.INTRO_DUR, medium.outroVisibleStartAt, 0.000001)
         assertEquals(0.35, medium.outroActiveDurationSec, 0.000001)
+        assertTrue(!medium.isOutroFrame(2.14))
+        assertTrue(medium.isOutroFrame(2.15))
+        assertEquals(2.15, medium.outroLocalTime(2.15), 0.000001)
+
+        val long = ExactTimeline(
+            ExportConfig(clipDurationSec = 10.0, fxIntroEnabled = true, fxOutroEnabled = true),
+            10.0
+        )
+        assertEquals(6.25, long.outroStartAt, 0.000001)
+        assertEquals(6.25, long.outroVisibleStartAt, 0.000001)
+        assertEquals(3.75, long.outroActiveDurationSec, 0.000001)
+        assertEquals(0.0, long.outroLocalTime(6.25), 0.000001)
+
+        val fallbackIntro = ExactTimeline(
+            ExportConfig(clipDurationSec = 1.8, fxIntroEnabled = false, fxOutroEnabled = true),
+            1.8
+        )
+        assertEquals(0.0, fallbackIntro.outroStartAt, 0.000001)
+        assertEquals(ExactTimeline.FALLBACK_INTRO_DUR, fallbackIntro.outroVisibleStartAt, 0.000001)
+        assertEquals(0.95, fallbackIntro.outroActiveDurationSec, 0.000001)
+        assertEquals(0.85, fallbackIntro.outroLocalTime(0.85), 0.000001)
+    }
+
+    @Test
+    fun backgroundVideoFrameSlotsFollowTheSixtyFpsExportClock() {
+        assertEquals(0L, backgroundVideoFrameSlotUs(0.0, 12.0))
+        assertEquals(16_666L, backgroundVideoFrameSlotUs(1.0 / 60.0, 12.0))
+        assertEquals(33_333L, backgroundVideoFrameSlotUs(1.0 / 30.0, 12.0))
+        assertEquals(0L, backgroundVideoFrameSlotUs(12.0, 12.0))
+        assertEquals(16_666L, backgroundVideoFrameSlotUs(12.0 + 1.0 / 60.0, 12.0))
     }
 
     @Test
