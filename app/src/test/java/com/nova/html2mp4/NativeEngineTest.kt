@@ -1,5 +1,7 @@
 package com.nova.html2mp4
 
+import android.net.Uri
+
 import java.io.File
 import java.nio.charset.Charset
 import java.nio.charset.StandardCharsets
@@ -402,6 +404,15 @@ class NativeEngineTest {
     }
 
     @Test
+    fun hdrToneMappingPreservesColorAboveReferenceWhite() {
+        val mapped = HdrToneMapping.mapRgbNitsToSdrLinear(600.0, 360.0, 200.0)
+        assertTrue(mapped.all { it in 0.0..1.0 })
+        assertTrue("HDR red channel must remain above green", mapped[0] > mapped[1])
+        assertTrue("HDR green channel must remain above blue", mapped[1] > mapped[2])
+        assertTrue("HDR mapping must not collapse chroma to gray", mapped[0] - mapped[2] > 0.05)
+    }
+
+    @Test
     fun mediaUriSchemeAllowListRejectsNetworkAndUnknownSchemes() {
         assertTrue(isAllowedMediaUriScheme("content"))
         assertTrue(isAllowedMediaUriScheme("file"))
@@ -449,10 +460,17 @@ class NativeEngineTest {
     }
 
     @Test
-    fun exportMetadataTrimsBeforeApplyingMaximumLength() {
+    fun exportMetadataTrimsControlsRejectsLongClipStartAndRestoresDefaultTitle() {
         assertEquals("Title", trimAndValidateText("   Title   ", 5, "Musiqi adı"))
         assertTrue(runCatching {
             trimAndValidateText(" 123456 ", 5, "Musiqi adı")
+        }.isFailure)
+        assertEquals("A B C", trimAndValidateText("A\u0000B\nC", 10, "Sənətçi adı"))
+
+        val audio = Uri.parse("content://media/audio/1")
+        assertEquals("Midnight Echoes", ExportConfig(audioUri = audio, title = "").validated().title)
+        assertTrue(runCatching {
+            ExportConfig(audioUri = audio, clipStartSec = 36_000.01).validated()
         }.isFailure)
     }
 
@@ -612,6 +630,12 @@ class NativeEngineTest {
     }
 
     @Test
+    fun manual180DegreeSurfaceTransformDoesNotApplyRotationTwice() {
+        val transform = floatArrayOf(-1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 0f, 1f)
+        assertEquals(0f, resolveManualVideoRotation(180, transform), 0f)
+    }
+
+    @Test
     fun hdrMissingOutputTransferUsesDecoderSdrRequestAsFallback() {
         assertEquals(
             HdrToneMapping.TRANSFER_SDR,
@@ -629,6 +653,12 @@ class NativeEngineTest {
         assertEquals(1f, TransportGlyphScale.pause(1f), 0.0001f)
         assertEquals(0.5275f, TransportGlyphScale.play(1.35f), 0.0001f)
         assertEquals(1.1225f, TransportGlyphScale.pause(1.35f), 0.0001f)
+    }
+
+    @Test
+    fun glyphTransitionsMatchCssTimingAndKeepScaleOvershoot() {
+        assertEquals(1f, TransportGlyphTransition.playOpacity(0.20, 1f, false), 0.0001f)
+        assertTrue(TransportGlyphTransition.playScale(0.13, 1f, false) > 1f)
     }
 
     @Test
