@@ -188,9 +188,12 @@ class OfflineExportEngine(
                 MediaParsers.readLrc(context.contentResolver, it, File(context.filesDir, "selected-media"))
             } ?: emptyList()
             cleanupStaleTemporaryFiles()
-            videoFile = File.createTempFile("offline-video-", ".mp4", context.cacheDir)
-            audioFile = File.createTempFile("offline-audio-", ".m4a", context.cacheDir)
-            joinedFile = File.createTempFile("offline-joined-", ".mp4", context.cacheDir)
+            val videoOutput = File.createTempFile("offline-video-", ".mp4", context.cacheDir)
+                .also { videoFile = it }
+            val audioOutput = File.createTempFile("offline-audio-", ".m4a", context.cacheDir)
+                .also { audioFile = it }
+            val joinedOutput = File.createTempFile("offline-joined-", ".mp4", context.cacheDir)
+                .also { joinedFile = it }
             if (config.bgIsVideo && config.bgUri != null) {
                 bgReader = BgVideoFrameReader(context, config.bgUri, 384)
             }
@@ -210,12 +213,12 @@ class OfflineExportEngine(
                     lastAudioProgressAt = now
                     lastAudioProgressPercent = percent
                 }
-            }.encodeToAac(audioUri, audioFile)
+            }.encodeToAac(audioUri, audioOutput)
             checkNotCancelled()
             val eq = audioResult.frameFeatures
             onProgress(15, 100, "H.264 encoder və OpenGL hazırlanır")
             val stats = encodeVideo(
-                videoFile, config, timeline, exportCover, exportBackground, bgReader, lyrics, eq
+                videoOutput, config, timeline, exportCover, exportBackground, bgReader, lyrics, eq
             )
             check(stats.encodedFrames == timeline.totalFrames && stats.ptsUs.size == timeline.totalFrames) {
                 "Encoder " + stats.encodedFrames + " kadr yazdı, gözlənilən " + timeline.totalFrames + "."
@@ -224,9 +227,9 @@ class OfflineExportEngine(
                 "Encoder-in MP4 PTS aralığı 60 FPS deyil; natamam fayl saxlanmadı."
             }
             onProgress(98, 100, "Audio və video MP4-də birləşdirilir")
-            muxStreams(videoFile, audioFile, joinedFile)
+            muxStreams(videoOutput, audioOutput, joinedOutput)
             checkNotCancelled()
-            published = publish(joinedFile)
+            published = publish(joinedOutput)
             onProgress(100, 100, "MP4 faylı yayımlandı")
             val elapsed = SystemClock.elapsedRealtime() - startMs
             val fps = if (stats.ptsUs.size > 1) {
@@ -236,7 +239,7 @@ class OfflineExportEngine(
             return ExportReport(
                 published, stats.encodedFrames, timeline.totalFrames, fps,
                 config.outputWidth, config.outputHeight, timeline.sequenceDurationSec,
-                stats.codecName, stats.profile, stats.bitrate, joinedFile.length(),
+                stats.codecName, stats.profile, stats.bitrate, joinedOutput.length(),
                 elapsed, true
             )
         } catch (t: Throwable) {
