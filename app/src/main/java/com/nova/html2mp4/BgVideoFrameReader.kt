@@ -55,6 +55,13 @@ class BgVideoFrameReader(
     private var uVideoLoc = -1
     private var uTransformLoc = -1
     private var uRotationLoc = -1
+    private var uToneMapTransferLoc = -1
+    private var uToneMapStandardLoc = -1
+    private var sourceColorTransfer: Int? = null
+    private var sourceColorStandard: Int? = null
+    private var toneMapTransfer = 0
+    private var toneMapStandard = MediaFormat.COLOR_STANDARD_BT2020
+    private var sdrToneMapRequested = false
     private var fboWidth = 1
     private var fboHeight = 1
     private val transform = FloatArray(16)
@@ -142,11 +149,14 @@ class BgVideoFrameReader(
             val transfer = if (extractorFormat.containsKey(MediaFormat.KEY_COLOR_TRANSFER)) {
                 runCatching { extractorFormat.getInteger(MediaFormat.KEY_COLOR_TRANSFER) }.getOrNull()
             } else null
-            if (transfer == 6 || transfer == 7) {
-                Log.w("HTML2MP4", "HDR background detected (transfer=$transfer); SDR output may need tone mapping on this device.")
+            sourceColorTransfer = transfer
+            sourceColorStandard = extractorFormat.getIntegerOrNull(MediaFormat.KEY_COLOR_STANDARD)
+            sdrToneMapRequested = HdrToneMapping.shouldRequestSdr(Build.VERSION.SDK_INT, transfer)
+            if (HdrToneMapping.isHdrTransfer(transfer)) {
+                Log.i("HTML2MP4", "HDR background detected (transfer=$transfer); requesting SDR decoder output when supported.")
             }
             val decoderInfo = findDecoder(mime)
-            val codec = if (decoderInfo != null) {
+            var codec = if (decoderInfo != null) {
                 MediaCodec.createByCodecName(decoderInfo.name)
             } else {
                 MediaCodec.createDecoderByType(mime)
@@ -183,8 +193,41 @@ class BgVideoFrameReader(
                 }, listenerHandler)
             }
             decoderSurface = Surface(surfaceTexture)
-            codec.configure(extractorFormat, decoderSurface, null, 0)
+            if (sdrToneMapRequested) {
+                runCatching {
+                    extractorFormat.setInteger(
+                        MediaFormat.KEY_COLOR_TRANSFER_REQUEST,
+                        MediaFormat.COLOR_TRANSFER_SDR_VIDEO
+                    )
+                }.onFailure {
+                    sdrToneMapRequested = false
+                    Log.w("HTML2MP4", "Decoder does not accept KEY_COLOR_TRANSFER_REQUEST; applying GLES tone mapping.", it)
+                }
+            }
+            try {
+                codec.configure(extractorFormat, decoderSurface, null, 0)
+            } catch (error: Throwable) {
+                if (!sdrToneMapRequested) throw error
+                Log.w("HTML2MP4", "Decoder SDR-output request was rejected; retrying with source HDR format.", error)
+                runCatching { codec.release() }
+                val retryFormat = metadataExtractor.getTrackFormat(selectedVideoTrack)
+                codec = if (decoderInfo != null) {
+                    MediaCodec.createByCodecName(decoderInfo.name)
+                } else {
+                    MediaCodec.createDecoderByType(mime)
+                }
+                decoder = codec
+                sdrToneMapRequested = false
+                codec.configure(retryFormat, decoderSurface, null, 0)
+            }
             codec.start()
+            if (sdrToneMapRequested) {
+                val acceptedRequest = runCatching {
+                    codec.inputFormat.getInteger(MediaFormat.KEY_COLOR_TRANSFER_REQUEST)
+                }.getOrNull()
+                sdrToneMapRequested = acceptedRequest == MediaFormat.COLOR_TRANSFER_SDR_VIDEO
+            }
+            updateDecodedColorInfo(runCatching { codec.outputFormat }.getOrNull())
 
             fboTexture = IntArray(1).also { GLES30.glGenTextures(1, it, 0) }[0]
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, fboTexture)
@@ -210,6 +253,8 @@ class BgVideoFrameReader(
             uVideoLoc = GLES30.glGetUniformLocation(program, "uVideo")
             uTransformLoc = GLES30.glGetUniformLocation(program, "uTransform")
             uRotationLoc = GLES30.glGetUniformLocation(program, "uRotation")
+            uToneMapTransferLoc = GLES30.glGetUniformLocation(program, "uToneMapTransfer")
+            uToneMapStandardLoc = GLES30.glGetUniformLocation(program, "uToneMapStandard")
 
             val vaoIds = IntArray(1)
             GLES30.glGenVertexArrays(1, vaoIds, 0)
@@ -308,6 +353,8 @@ class BgVideoFrameReader(
         GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, externalTexture)
         GLES30.glUniformMatrix4fv(uTransformLoc, 1, false, transform, 0)
         GLES30.glUniform1f(uRotationLoc, manualRotation)
+        GLES30.glUniform1i(uToneMapTransferLoc, toneMapTransfer)
+        GLES30.glUniform1i(uToneMapStandardLoc, toneMapStandard)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
         GLES30.glBindVertexArray(0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, fboTexture)
@@ -366,7 +413,10 @@ class BgVideoFrameReader(
             val out = codec.dequeueOutputBuffer(info, 0)
             when {
                 out == MediaCodec.INFO_TRY_AGAIN_LATER -> {}
-                out == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> worked = true
+                out == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                    updateDecodedColorInfo(codec.outputFormat)
+                    worked = true
+                }
                 out >= 0 -> {
                     val pts = info.presentationTimeUs
                     val eos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
@@ -405,6 +455,27 @@ class BgVideoFrameReader(
             }
             check(frameAvailable) { "SurfaceTexture fon video kadrını vaxtında vermədi." }
             frameAvailable = false
+        }
+    }
+
+    private fun updateDecodedColorInfo(format: MediaFormat?) {
+        val outputTransfer = format?.let {
+            if (it.containsKey(MediaFormat.KEY_COLOR_TRANSFER)) {
+                runCatching { it.getInteger(MediaFormat.KEY_COLOR_TRANSFER) }.getOrNull()
+            } else null
+        }
+        val outputStandard = format?.getIntegerOrNull(MediaFormat.KEY_COLOR_STANDARD)
+        toneMapTransfer = if (
+            HdrToneMapping.shouldToneMap(sourceColorTransfer, outputTransfer, sdrToneMapRequested)
+        ) {
+            sourceColorTransfer ?: 0
+        } else 0
+        toneMapStandard = outputStandard ?: sourceColorStandard ?: MediaFormat.COLOR_STANDARD_BT2020
+        if (toneMapTransfer != 0) {
+            Log.w(
+                "HTML2MP4",
+                "Applying GLES HDR-to-SDR tone mapping (transfer=$toneMapTransfer, standard=$toneMapStandard)."
+            )
         }
     }
 
@@ -483,6 +554,8 @@ class BgVideoFrameReader(
         uVideoLoc = -1
         uTransformLoc = -1
         uRotationLoc = -1
+        uToneMapTransferLoc = -1
+        uToneMapStandardLoc = -1
         glReady = false
         cachedSlot = Long.MIN_VALUE
     }
@@ -546,8 +619,81 @@ class BgVideoFrameReader(
             uniform samplerExternalOES uVideo;
             uniform mat4 uTransform;
             uniform float uRotation;
+            uniform int uToneMapTransfer;
+            uniform int uToneMapStandard;
             in vec2 vUv;
             out vec4 outColor;
+
+            float pqEotf(float value) {
+                const float m1 = 2610.0 / 16384.0;
+                const float m2 = 2523.0 / 32.0;
+                const float c1 = 3424.0 / 4096.0;
+                const float c2 = 2413.0 / 128.0;
+                const float c3 = 2392.0 / 128.0;
+                float p = pow(clamp(value, 0.0, 1.0), 1.0 / m2);
+                return pow(max(p - c1, 0.0) / max(c2 - c3 * p, 1e-6), 1.0 / m1);
+            }
+
+            float hlgEotf(float value) {
+                const float a = 0.17883277;
+                const float b = 0.28466892;
+                const float c = 0.55991073;
+                float v = clamp(value, 0.0, 1.0);
+                float sceneLinear = v <= 0.5
+                    ? (v * v) / 3.0
+                    : (exp((v - c) / a) + b) / 12.0;
+                return pow(max(sceneLinear, 0.0), 1.2) * 10.0;
+            }
+
+            float hableCurve(float x) {
+                const float A = 0.15;
+                const float B = 0.50;
+                const float C = 0.10;
+                const float D = 0.20;
+                const float E = 0.02;
+                const float F = 0.30;
+                return ((x * (A * x + C * B) + D * E) /
+                    (x * (A * x + B) + D * F)) - E / F;
+            }
+
+            vec3 rec2020To709(vec3 value) {
+                return vec3(
+                    1.6605 * value.r - 0.5876 * value.g - 0.0728 * value.b,
+                   -0.1246 * value.r + 1.1329 * value.g - 0.0083 * value.b,
+                   -0.0182 * value.r - 0.1006 * value.g + 1.1187 * value.b
+                );
+            }
+
+            vec3 linearToSrgb(vec3 value) {
+                vec3 v = max(value, vec3(0.0));
+                vec3 low = v * 12.92;
+                vec3 high = 1.055 * pow(v, vec3(1.0 / 2.4)) - 0.055;
+                return clamp(mix(low, high, step(vec3(0.0031308), v)), 0.0, 1.0);
+            }
+
+            vec3 toneMapHdr(vec3 encoded) {
+                vec3 linear100Nit;
+                if (uToneMapTransfer == 6) {
+                    linear100Nit = vec3(
+                        pqEotf(encoded.r), pqEotf(encoded.g), pqEotf(encoded.b)
+                    ) * 100.0;
+                } else {
+                    linear100Nit = vec3(
+                        hlgEotf(encoded.r), hlgEotf(encoded.g), hlgEotf(encoded.b)
+                    );
+                }
+                if (uToneMapStandard == 6) {
+                    linear100Nit = rec2020To709(linear100Nit);
+                }
+                linear100Nit = max(linear100Nit, vec3(0.0));
+                float sourceLuma = dot(linear100Nit, vec3(0.2126, 0.7152, 0.0722));
+                float whiteScale = max(hableCurve(11.2), 1e-5);
+                float mappedLuma = clamp(hableCurve(sourceLuma) / whiteScale, 0.0, 1.0);
+                vec3 mappedLinear = linear100Nit *
+                    (mappedLuma / max(sourceLuma, 1e-5));
+                return linearToSrgb(mappedLinear);
+            }
+
             void main() {
                 vec2 uv = (uTransform * vec4(vUv, 0.0, 1.0)).xy;
                 vec2 centered = uv - vec2(0.5);
@@ -558,7 +704,11 @@ class BgVideoFrameReader(
                 } else if (uRotation >= 225.0 && uRotation < 315.0) {
                     uv = vec2(0.5) + vec2(centered.y, -centered.x);
                 }
-                outColor = texture(uVideo, uv);
+                vec4 sampleColor = texture(uVideo, uv);
+                if (uToneMapTransfer == 6 || uToneMapTransfer == 7) {
+                    sampleColor.rgb = toneMapHdr(sampleColor.rgb);
+                }
+                outColor = vec4(sampleColor.rgb, 1.0);
             }"""
     }
 }

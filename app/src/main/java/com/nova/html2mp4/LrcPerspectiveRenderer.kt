@@ -47,6 +47,7 @@ class LrcPerspectiveRenderer(private val context: Context) {
     private var vbo = 0
     private var uTextureLoc = -1
     private var uOpacityLoc = -1
+    private var uBlurPxLoc = -1
     private var uMvpLoc = -1
     private var initialized = false
     private var font: Typeface = Typeface.DEFAULT_BOLD
@@ -70,6 +71,7 @@ class LrcPerspectiveRenderer(private val context: Context) {
         program = link(VERTEX_SHADER, FRAGMENT_SHADER)
         uTextureLoc = GLES30.glGetUniformLocation(program, "uTexture")
         uOpacityLoc = GLES30.glGetUniformLocation(program, "uOpacity")
+        uBlurPxLoc = GLES30.glGetUniformLocation(program, "uBlurPixels")
         uMvpLoc = GLES30.glGetUniformLocation(program, "uMvp")
 
         val arrays = IntArray(1)
@@ -118,7 +120,8 @@ class LrcPerspectiveRenderer(private val context: Context) {
         stageOffsetYCss: Float = 0f,
         cardAlpha: Float = 1f,
         instantMode: Boolean = false,
-        freezeTransitions: Boolean = false
+        freezeTransitions: Boolean = false,
+        cardBlurPx: Float = 0f
     ) {
         if (!initialized || !visible || lines.isEmpty() || cardAlpha <= 0.001f) return
         val lyricTime = clipStartSec + if (freezeTransitions) 0.0 else sequenceTimeSec
@@ -295,6 +298,7 @@ class LrcPerspectiveRenderer(private val context: Context) {
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
         GLES30.glDisable(GLES30.GL_CULL_FACE)
         GLES30.glUniform1i(uTextureLoc, 0)
+        GLES30.glUniform1f(uBlurPxLoc, cardBlurPx.coerceIn(0f, 48f))
 
         val stageOffsetYGl = -stageOffsetYCss * scale
         rows.forEachIndexed { rowIndex, row ->
@@ -546,9 +550,20 @@ class LrcPerspectiveRenderer(private val context: Context) {
             in vec2 vTexCoord;
             uniform sampler2D uTexture;
             uniform float uOpacity;
+            uniform float uBlurPixels;
             out vec4 outColor;
             void main() {
-                vec4 c = texture(uTexture, vTexCoord);
+                vec2 texel = 1.0 / vec2(textureSize(uTexture, 0));
+                vec2 d = texel * clamp(uBlurPixels, 0.0, 48.0) * 0.65;
+                vec4 c = texture(uTexture, vTexCoord) * 0.25;
+                c += texture(uTexture, vTexCoord + vec2( d.x, 0.0)) * 0.125;
+                c += texture(uTexture, vTexCoord + vec2(-d.x, 0.0)) * 0.125;
+                c += texture(uTexture, vTexCoord + vec2(0.0,  d.y)) * 0.125;
+                c += texture(uTexture, vTexCoord + vec2(0.0, -d.y)) * 0.125;
+                c += texture(uTexture, vTexCoord + vec2( d.x,  d.y)) * 0.0625;
+                c += texture(uTexture, vTexCoord + vec2(-d.x,  d.y)) * 0.0625;
+                c += texture(uTexture, vTexCoord + vec2( d.x, -d.y)) * 0.0625;
+                c += texture(uTexture, vTexCoord + vec2(-d.x, -d.y)) * 0.0625;
                 outColor = vec4(c.rgb * uOpacity, c.a * uOpacity);
             }"""
     }

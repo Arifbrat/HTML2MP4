@@ -56,6 +56,7 @@ import java.io.File
 import java.io.IOException
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.UUID
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
@@ -282,6 +283,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
             restoreState()
             buildShell()
             renderHome()
+            audioUri?.let { previewRenderer?.loadAudioFeatures(it) }
             if (ExportService.isExporting) {
                 showProgress(true)
                 window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -359,6 +361,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
         coverBitmap = null
         bgBitmap = null
         previewRenderer?.clearExternalBitmaps()
+        previewRenderer?.cancelAudioAnalysis()
         cleanupExecutor.shutdown()
         mediaIoExecutor.shutdownNow()
         super.onDestroy()
@@ -738,6 +741,10 @@ class MainActivity : androidx.activity.ComponentActivity() {
 
     private inner class PreviewRenderer : GLSurfaceView.Renderer {
         private val mediaLock = Object()
+        private var audioFeatureGeneration = 0L
+        private var audioFeatureFuture: Future<*>? = null
+        @Volatile private var audioFeaturesUri: Uri? = null
+        @Volatile private var audioFeatures: List<EqFrame> = emptyList()
         private val fonts = InterFonts.load(this@MainActivity, 44f)
         private val overlays = OverlayRenderer(this@MainActivity)
         @Volatile private var config = ExportConfig()
@@ -756,6 +763,42 @@ class MainActivity : androidx.activity.ComponentActivity() {
         @Volatile private var suppressFx = false
 
         fun setSuppressFx(value: Boolean) { suppressFx = value }
+
+        fun loadAudioFeatures(uri: Uri) {
+            audioFeatureGeneration++
+            val generation = audioFeatureGeneration
+            audioFeatureFuture?.cancel(true)
+            audioFeaturesUri = uri
+            audioFeatures = emptyList()
+            audioFeatureFuture = mediaIoExecutor.submit {
+                val result = runCatching {
+                    PreviewAudioFeatureLoader(this@MainActivity).load(uri) {
+                        Thread.currentThread().isInterrupted
+                    }
+                }
+                runOnUiThread {
+                    if (isFinishing || isDestroyed || generation != audioFeatureGeneration ||
+                        audioUri != uri || audioFeaturesUri != uri
+                    ) return@runOnUiThread
+                    result.onSuccess { frames ->
+                        audioFeatures = frames
+                        Log.i("HTML2MP4", "Preview PCM analysis ready: " + frames.size + " FFT frames.")
+                    }.onFailure { error ->
+                        Log.e("HTML2MP4", "Preview PCM analysis failed; EQ remains at rest level.", error)
+                        audioFeatures = emptyList()
+                    }
+                    previewSurface?.requestRender()
+                }
+            }
+        }
+
+        fun cancelAudioAnalysis() {
+            audioFeatureGeneration++
+            audioFeatureFuture?.cancel(true)
+            audioFeatureFuture = null
+            audioFeaturesUri = null
+            audioFeatures = emptyList()
+        }
 
         fun updateConfig(value: ExportConfig, lyricLines: List<LyricLine>) {
             config = value
@@ -908,13 +951,14 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 val activePlaying = isPlayingNow && !timeline.isSilentTail(t)
 
                 val eq = if (activePlaying) {
-                    val bars = FloatArray(5) { i ->
-                        val w1 = sin(t * 5.2 + i * 1.45)
-                        val w2 = sin(t * 8.4 + i * 2.6)
-                        (0.46 + 0.30 * w1 + 0.18 * w2).toFloat().coerceIn(0.16f, 0.96f)
+                    val featureIndex = ((cfg.clipStartSec + t) * ExactTimeline.FPS)
+                        .toInt().coerceAtLeast(0)
+                    val features = audioFeatures
+                    if (audioFeaturesUri == cfg.audioUri && featureIndex in features.indices) {
+                        features[featureIndex]
+                    } else {
+                        EqFrame(floatArrayOf(0.24f, 0.44f, 0.64f, 0.44f, 0.24f), 0f)
                     }
-                    val bass = (0.4 + 0.4 * sin(t * 4.5)).toFloat().coerceIn(0f, 1f)
-                    EqFrame(bars, bass)
                 } else {
                     EqFrame(floatArrayOf(0.24f, 0.44f, 0.64f, 0.44f, 0.24f), 0f)
                 }
@@ -1298,6 +1342,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
         when (requestCode) {
             PICK_AUDIO -> {
                 audioUri = uri
+                previewRenderer?.loadAudioFeatures(uri)
                 previewRecoveryRunnable?.let { handler.removeCallbacks(it) }
                 previewRecoveryRunnable = null
                 previewRecoveryAttempts = 0

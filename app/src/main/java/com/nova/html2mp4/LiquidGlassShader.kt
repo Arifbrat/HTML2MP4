@@ -22,6 +22,7 @@ class LiquidGlassShader {
     private var sceneProgram = 0
     private var overlayProgram = 0
     private var uOverlayLoc = -1
+    private var uOverlayBlurLoc = -1
     private var vao = 0
     private val textures = IntArray(3) // cover=0, background=1, overlay=2
     private val sceneLocations = HashMap<String, Int>()
@@ -58,6 +59,7 @@ class LiquidGlassShader {
         lrcRenderer = LrcPerspectiveRenderer(context).apply { initialize() }
         overlayProgram = link(VERTEX_SHADER, OVERLAY_FRAGMENT_SHADER)
         uOverlayLoc = GLES30.glGetUniformLocation(overlayProgram, "uOverlay")
+        uOverlayBlurLoc = GLES30.glGetUniformLocation(overlayProgram, "uBlurPixels")
 
         val vaoIds = IntArray(1)
         GLES30.glGenVertexArrays(1, vaoIds, 0)
@@ -286,7 +288,8 @@ class LiquidGlassShader {
                 stageOffsetYCss = stageOffsetYCss,
                 cardAlpha = cardAlpha,
                 instantMode = instantLrc,
-                freezeTransitions = timeSec < (if (config.fxIntroEnabled) ExactTimeline.INTRO_DUR else ExactTimeline.FALLBACK_INTRO_DUR)
+                freezeTransitions = timeSec < (if (config.fxIntroEnabled) ExactTimeline.INTRO_DUR else ExactTimeline.FALLBACK_INTRO_DUR),
+                cardBlurPx = cardBlur * cssScale
             )
         }
 
@@ -298,6 +301,7 @@ class LiquidGlassShader {
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textures[2])
         GLES30.glUniform1i(uOverlayLoc, 0)
+        GLES30.glUniform1f(uOverlayBlurLoc, (cardBlur * cssScale).coerceIn(0f, 48f))
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
         GLES30.glDisable(GLES30.GL_BLEND)
         GLES30.glBindVertexArray(0)
@@ -409,6 +413,7 @@ class LiquidGlassShader {
         sceneProgram = 0
         overlayProgram = 0
         uOverlayLoc = -1
+        uOverlayBlurLoc = -1
         vao = 0
     }
 
@@ -423,11 +428,24 @@ class LiquidGlassShader {
         private const val OVERLAY_FRAGMENT_SHADER = """#version 300 es
             precision highp float;
             uniform sampler2D uOverlay;
+            uniform float uBlurPixels;
             out vec4 outColor;
             void main() {
-                vec2 uv = gl_FragCoord.xy / vec2(textureSize(uOverlay, 0));
+                vec2 size = vec2(textureSize(uOverlay, 0));
+                vec2 uv = gl_FragCoord.xy / size;
                 uv.y = 1.0 - uv.y;
-                outColor = texture(uOverlay, uv);
+                float radius = clamp(uBlurPixels, 0.0, 48.0) * 0.65;
+                vec2 d = vec2(radius) / size;
+                vec4 color = texture(uOverlay, uv) * 0.25;
+                color += texture(uOverlay, uv + vec2( d.x, 0.0)) * 0.125;
+                color += texture(uOverlay, uv + vec2(-d.x, 0.0)) * 0.125;
+                color += texture(uOverlay, uv + vec2(0.0,  d.y)) * 0.125;
+                color += texture(uOverlay, uv + vec2(0.0, -d.y)) * 0.125;
+                color += texture(uOverlay, uv + vec2( d.x,  d.y)) * 0.0625;
+                color += texture(uOverlay, uv + vec2(-d.x,  d.y)) * 0.0625;
+                color += texture(uOverlay, uv + vec2( d.x, -d.y)) * 0.0625;
+                color += texture(uOverlay, uv + vec2(-d.x, -d.y)) * 0.0625;
+                outColor = color;
             }"""
     }
 }

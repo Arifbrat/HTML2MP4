@@ -21,7 +21,6 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
-import kotlin.math.sin
 import kotlin.math.sqrt
 
 data class EqFrame(
@@ -393,7 +392,7 @@ class AudioTrackProcessor(
         }
     }
 
-    private class FrameAnalyser {
+    internal class FrameAnalyser {
         private val ring = FloatArray(256)
         // Web Audio API AnalyserNode Blackman window (alpha = 0.16, N = 256).
         private val window = FloatArray(256) { i ->
@@ -407,7 +406,6 @@ class AudioTrackProcessor(
         private val average = floatArrayOf(0.25f, 0.28f, 0.35f, 0.30f, 0.18f)
         private val peaks = floatArrayOf(0.55f, 0.60f, 0.72f, 0.62f, 0.45f)
         private var bass = 0f
-        private var sampleCount = 0L
         private var ringPosition = 0
         private var samplesInVideoFrame = 0
         private var frameAudioActive = false
@@ -422,7 +420,6 @@ class AudioTrackProcessor(
             ring[ringPosition] = sample
             frameAudioActive = frameAudioActive || active
             ringPosition = (ringPosition + 1) and 255
-            sampleCount++
             samplesInVideoFrame++
             if (samplesInVideoFrame >= ExactTimeline.AUDIO_SAMPLE_RATE / ExactTimeline.FPS) {
                 pendingFrames.add(finishFrame())
@@ -471,7 +468,6 @@ class AudioTrackProcessor(
                 raw[i] = (mean * gains[i]).coerceIn(0f, 1f)
                 sumRaw += mean
             }
-            val elapsed = sampleCount.toDouble() / ExactTimeline.AUDIO_SAMPLE_RATE
             for (i in 0 until 5) {
                 val target: Float
                 if (sumRaw > 0.008f) {
@@ -482,9 +478,7 @@ class AudioTrackProcessor(
                     val absolute = raw[i].pow(2.1f)
                     target = (0.14f + (relative * 0.68f + absolute * 0.32f).pow(1.18f) * 0.86f).coerceIn(0.14f, 1f)
                 } else {
-                    val w1 = sin(elapsed * 5.2 + i * 1.45)
-                    val w2 = sin(elapsed * 8.4 + i * 2.6)
-                    target = (0.46 + 0.30 * w1 + 0.18 * w2).toFloat().coerceIn(0.16f, 0.96f)
+                    target = restLevels[i]
                 }
                 val rate = if (target > levels[i]) (dt * 28f).coerceIn(0f, 1f) else (dt * 10f).coerceIn(0f, 1f)
                 levels[i] += (target - levels[i]) * rate
@@ -493,7 +487,7 @@ class AudioTrackProcessor(
                 ((raw[2] - average[2] * 0.55f) /
                     max(peaks[2] - average[2] * 0.45f, 0.15f)).coerceIn(0f, 1f)
             } else {
-                (0.4 + 0.4 * sin(elapsed * 4.5)).toFloat()
+                0f
             }
             bass += (bassTarget - bass) * (dt * 11f).coerceIn(0f, 1f)
             frameAudioActive = false

@@ -226,6 +226,37 @@ class NativeEngineTest {
     }
 
     @Test
+    fun hdrDecoderNegotiationPrefersSdrAndFallsBackToGlesToneMapping() {
+        assertTrue(HdrToneMapping.isHdrTransfer(HdrToneMapping.TRANSFER_PQ))
+        assertTrue(HdrToneMapping.isHdrTransfer(HdrToneMapping.TRANSFER_HLG))
+        assertTrue(!HdrToneMapping.isHdrTransfer(HdrToneMapping.TRANSFER_SDR))
+        assertTrue(HdrToneMapping.shouldRequestSdr(31, HdrToneMapping.TRANSFER_PQ))
+        assertTrue(!HdrToneMapping.shouldRequestSdr(30, HdrToneMapping.TRANSFER_HLG))
+        assertTrue(!HdrToneMapping.shouldToneMap(6, 3, false))
+        assertTrue(!HdrToneMapping.shouldToneMap(7, null, true))
+        assertTrue(HdrToneMapping.shouldToneMap(6, null, false))
+        assertTrue(HdrToneMapping.shouldToneMap(7, 7, true))
+    }
+
+    @Test
+    fun hdrTransferFunctionsAreFiniteMonotonicAndToneMappedToSdrRange() {
+        val values = listOf(0.0, 0.1, 0.25, 0.5, 0.75, 1.0)
+        val pq = values.map(HdrToneMapping::pqEotfNits)
+        val hlg = values.map(HdrToneMapping::hlgEotfNits)
+        assertTrue(pq.zipWithNext().all { (a, b) -> b >= a })
+        assertTrue(hlg.zipWithNext().all { (a, b) -> b >= a })
+        assertEquals(0.0, pq.first(), 1e-9)
+        assertEquals(10_000.0, pq.last(), 0.1)
+        assertEquals(0.0, hlg.first(), 1e-9)
+        assertTrue(hlg.last() in 990.0..1_010.0)
+        val mapped = listOf(0.0, 25.0, 100.0, 400.0, 1_000.0, 10_000.0)
+            .map(HdrToneMapping::mapNitsToSdrLinear)
+        assertTrue(mapped.zipWithNext().all { (a, b) -> b >= a })
+        assertTrue(mapped.all { it in 0.0..1.0 })
+        assertEquals(0.0, mapped.first(), 1e-9)
+    }
+
+    @Test
     fun mediaUriSchemeAllowListRejectsNetworkAndUnknownSchemes() {
         assertTrue(isAllowedMediaUriScheme("content"))
         assertTrue(isAllowedMediaUriScheme("file"))
