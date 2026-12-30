@@ -27,6 +27,26 @@ private fun fxFrac(value: Double): Double = value - floor(value)
 internal fun fxCodePointStrings(value: String): List<String> =
     value.codePoints().toArray().map { codePoint -> String(Character.toChars(codePoint)) }
 
+internal fun fxTypingTimes(text: String): List<Double> {
+    val chars = fxCodePointStrings(text)
+    val weights = chars.mapIndexed { i, value ->
+        val jitter = 0.78 + (((i * 37 + 13) % 11) / 11.0) * 0.44
+        val charWeight = when (value) {
+            " ", ".", "_", "-" -> 1.36
+            "@" -> 1.15
+            else -> 1.0
+        }
+        charWeight * jitter
+    }
+    val total = max(1e-4, weights.sum())
+    var sum = 0.0
+    val span = (chars.size * 0.066).coerceIn(0.50, 0.98)
+    return weights.map { weight ->
+        sum += weight
+        0.80 + (sum / total) * span
+    }
+}
+
 data class StageTransform(
     val scale: Float = 1f,
     val offsetYCss: Float = 0f,
@@ -379,7 +399,7 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
         val btnMorph = smooth(clickT, clickT + 0.22, t)
 
         val handleCodePoints = fxCodePointStrings(handle)
-        val keyTimes = typingTimes(handle)
+        val keyTimes = fxTypingTimes(handle)
         val typedCount = keyTimes.count { t >= it }
         val done = typedCount >= handleCodePoints.size
         val lastKeyT = if (typedCount > 0) keyTimes[typedCount - 1] else 0.0
@@ -998,23 +1018,6 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
         line.color = color
         line.strokeWidth = 2.1f
         canvas.drawPath(path, line)
-    }
-
-    private fun typingTimes(text: String): List<Double> {
-        val chars = fxCodePointStrings(text)
-        val weights = chars.mapIndexed { i, value ->
-            val jitter = 0.78 + (((i * 37 + 13) % 11) / 11.0) * 0.44
-            val charWeight = when (value) {
-                " ", ".", "_", "-" -> 1.36
-                "@" -> 1.15
-                else -> 1.0
-            }
-            charWeight * jitter
-        }
-        val total = max(1e-4, weights.sum())
-        var sum = 0.0
-        val span = (chars.size * 0.066).coerceIn(0.50, 0.98)
-        return weights.map { w -> sum += w; 0.80 + (sum / total) * span }
     }
 
     private fun stageBounds(fxW: Float, fxH: Float, mode: VideoFormatMode): StageBounds {

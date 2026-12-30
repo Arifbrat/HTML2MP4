@@ -11,6 +11,14 @@ enum class ExportResolution { HD_720, FHD_1080 }
 
 internal fun isAllowedMediaUriScheme(scheme: String?): Boolean = scheme == "content" || scheme == "file"
 
+internal fun isCanonicalFileWithinRoot(candidate: File, root: File): Boolean = runCatching {
+    val canonicalRoot = root.canonicalFile.toPath()
+    val canonicalCandidate = candidate.canonicalFile.toPath()
+    canonicalCandidate != canonicalRoot &&
+        canonicalCandidate.startsWith(canonicalRoot) &&
+        canonicalCandidate.toFile().isFile
+}.getOrDefault(false)
+
 data class ExportConfig(
     val audioUri: Uri? = null,
     val title: String = "Midnight Echoes",
@@ -116,12 +124,11 @@ data class ExportConfig(
                     "Yalnız content:// və tətbiqin selected-media file:// URI-ləri qəbul edilir."
                 }
                 if (uri.scheme == "file") {
-                    val selectedRoot = File(filesDir, "selected-media").canonicalFile
-                    val selectedFile = File(uri.path ?: throw IllegalArgumentException("Media faylının yolu boşdur.")).canonicalFile
-                    require(selectedFile.path.startsWith(selectedRoot.path + File.separator)) {
-                        "file:// media URI-si yalnız tətbiqin selected-media qovluğundan qəbul edilir."
+                    val selectedRoot = File(filesDir, "selected-media")
+                    val selectedFile = File(uri.path ?: throw IllegalArgumentException("Media faylının yolu boşdur."))
+                    require(isCanonicalFileWithinRoot(selectedFile, selectedRoot)) {
+                        "file:// media URI-si yalnız tətbiqin selected-media qovluğundakı mövcud fayla aid ola bilər."
                     }
-                    require(selectedFile.isFile) { "Seçilmiş media faylı mövcud deyil." }
                 }
                 return uri
             }

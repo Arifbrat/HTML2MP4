@@ -41,11 +41,11 @@ fun openMediaInputStream(
 ): InputStream? {
     return when (uri.scheme) {
         "file" -> {
-            val root = selectedMediaRoot?.canonicalFile
+            val root = selectedMediaRoot
                 ?: throw IllegalArgumentException("file:// media URI üçün selected-media kökü tələb olunur.")
-            val file = File(uri.path ?: throw IllegalArgumentException("Media faylının yolu boşdur.")).canonicalFile
-            require(file.path.startsWith(root.path + File.separator) && file.isFile) {
-                "file:// media URI-si yalnız tətbiqin selected-media qovluğundan qəbul edilir."
+            val file = File(uri.path ?: throw IllegalArgumentException("Media faylının yolu boşdur."))
+            require(isCanonicalFileWithinRoot(file, root)) {
+                "file:// media URI-si yalnız tətbiqin selected-media qovluğundakı mövcud fayla aid ola bilər."
             }
             FileInputStream(file)
         }

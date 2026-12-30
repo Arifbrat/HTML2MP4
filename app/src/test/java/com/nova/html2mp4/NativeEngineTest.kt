@@ -1,7 +1,9 @@
 package com.nova.html2mp4
 
+import java.io.File
 import java.nio.charset.Charset
 import java.nio.charset.StandardCharsets
+import java.nio.file.Files
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -119,6 +121,101 @@ class NativeEngineTest {
         tag[9] = (body.size and 0x7F).toByte()
         body.copyInto(tag, 10)
         assertEquals("Correct title", MediaParsers.parseId3(tag).title)
+    }
+
+    @Test
+    fun selectedMediaPathCheckRejectsTraversalSiblingAndSymlinkEscape() {
+        val tempRoot = Files.createTempDirectory("html2mp4-selected-media").toFile()
+        try {
+            val selectedRoot = File(tempRoot, "selected-media").apply { mkdirs() }
+            val valid = File(selectedRoot, "inside.mp3").apply { writeText("audio") }
+            val outside = File(tempRoot, "outside.mp3").apply { writeText("outside") }
+            val sibling = File(tempRoot, "selected-media-evil.mp3").apply { writeText("sibling") }
+
+            assertTrue(isCanonicalFileWithinRoot(valid, selectedRoot))
+            assertTrue(!isCanonicalFileWithinRoot(outside, selectedRoot))
+            assertTrue(!isCanonicalFileWithinRoot(sibling, selectedRoot))
+            assertTrue(!isCanonicalFileWithinRoot(selectedRoot, selectedRoot))
+
+            val escapedLink = File(selectedRoot, "escape.mp3")
+            runCatching { Files.createSymbolicLink(escapedLink.toPath(), outside.toPath()) }
+                .onSuccess { assertTrue(!isCanonicalFileWithinRoot(escapedLink, selectedRoot)) }
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun fxTypingScheduleIsMonotonicAndUsesUnicodeCodePoints() {
+        val times = fxTypingTimes("@zo🔥n")
+        assertEquals(5, times.size)
+        assertTrue(times.zipWithNext().all { (a, b) -> b > a })
+        assertEquals(1.30, times.last(), 0.000001)
+        assertTrue(fxTypingTimes("").isEmpty())
+    }
+
+    @Test
+    fun shortClipKeepsIntroAndOutroFromOverlapping() {
+        val short = ExactTimeline(
+            ExportConfig(clipDurationSec = 1.8, fxIntroEnabled = true, fxOutroEnabled = true),
+            1.8
+        )
+        assertEquals(ExactTimeline.INTRO_DUR, short.outroStartAt, 0.000001)
+        assertEquals(0.0, short.outroActiveDurationSec, 0.000001)
+        assertTrue(!short.isOutroFrame(1.79))
+
+        val medium = ExactTimeline(
+            ExportConfig(clipDurationSec = 2.5, fxIntroEnabled = true, fxOutroEnabled = true),
+            2.5
+        )
+        assertEquals(2.15, medium.outroStartAt, 0.000001)
+        assertEquals(0.35, medium.outroActiveDurationSec, 0.000001)
+    }
+
+    @Test
+    fun introDissolveOpacityIsMonotonicAndEndsAtZero() {
+        val timeline = ExactTimeline(ExportConfig(clipDurationSec = 5.0), 5.0)
+        val values = (0..26).map { index ->
+            timeline.introOpacity(ExactTimeline.INTRO_DUR + index * ExactTimeline.INTRO_DISSOLVE_DUR / 26.0)
+        }
+        assertTrue(values.zipWithNext().all { (a, b) -> b <= a + 0.000001f })
+        assertEquals(1f, values.first(), 0.000001f)
+        assertEquals(0f, values.last(), 0.000001f)
+    }
+
+    @Test
+    fun id3v24AppliesUnsyncAndDataLengthIndicatorAndSkipsUnsupportedFrames() {
+        fun synchsafe(value: Int): ByteArray = byteArrayOf(
+            ((value ushr 21) and 0x7F).toByte(),
+            ((value ushr 14) and 0x7F).toByte(),
+            ((value ushr 7) and 0x7F).toByte(),
+            (value and 0x7F).toByte()
+        )
+        fun frame(id: String, flags: Int, payload: ByteArray): ByteArray {
+            val result = ByteArray(10 + payload.size)
+            id.toByteArray(StandardCharsets.ISO_8859_1).copyInto(result, 0)
+            synchsafe(payload.size).copyInto(result, 4)
+            result[8] = (flags ushr 8).toByte()
+            result[9] = flags.toByte()
+            payload.copyInto(result, 10)
+            return result
+        }
+        val invalidText = byteArrayOf(0) + "Wrong".toByteArray(StandardCharsets.ISO_8859_1)
+        val compressed = frame("TIT2", 0x0008, invalidText)
+        val encrypted = frame("TIT2", 0x0004, invalidText)
+        val textAfterUnsync = byteArrayOf(0, 0xFF.toByte(), 0, 0xE0.toByte(), 0x42)
+        val dliPayload = synchsafe(4) + textAfterUnsync
+        val valid = frame("TIT2", 0x0003, dliPayload)
+        val body = compressed + encrypted + valid
+        val tag = ByteArray(10 + body.size)
+        tag[0] = 'I'.code.toByte()
+        tag[1] = 'D'.code.toByte()
+        tag[2] = '3'.code.toByte()
+        tag[3] = 4
+        synchsafe(body.size).copyInto(tag, 6)
+        body.copyInto(tag, 10)
+
+        assertEquals("ÿàB", MediaParsers.parseId3(tag).title)
     }
 
     @Test
