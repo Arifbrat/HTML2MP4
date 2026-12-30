@@ -4,7 +4,10 @@ import java.io.File
 import java.nio.charset.Charset
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
+import java.util.concurrent.ConcurrentHashMap
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -19,6 +22,49 @@ class NativeEngineTest {
     fun parserAcceptsHoursMinutesSecondsAndCentiseconds() {
         assertEquals(3723.45, TimeFormat.parse("1:02:03.45"), 0.000001)
         assertEquals(62.03, TimeFormat.parse("1:02.03"), 0.000001)
+    }
+
+    @Test
+    fun hourFormattingUsesHmsAndInvalidMultiColonInputIsRejected() {
+        assertEquals("1:00:00.00", TimeFormat.formatCentiseconds(3600.0))
+        assertEquals("2:03:04.56", TimeFormat.formatCentiseconds(7384.56))
+        assertTrue(TimeFormat.parse("1:2:3:4").isNaN())
+        assertTrue(TimeFormat.parse("1:60:00").isNaN())
+        assertTrue(TimeFormat.parse("0:00:60").isNaN())
+    }
+
+    @Test
+    fun lrcBlurUsesSharpFastPathBelowThresholdAndGaussianFboAtThreshold() {
+        assertFalse(lrcBlurUsesGaussianFbo(0f))
+        assertFalse(lrcBlurUsesGaussianFbo(0.049f))
+        assertTrue(lrcBlurUsesGaussianFbo(0.05f))
+        assertTrue(lrcBlurUsesGaussianFbo(10f))
+    }
+
+    @Test
+    fun interFontsCacheReusesRoundedOpticalSizeEntry() {
+        val cache = ConcurrentHashMap<Int, Any>()
+        var created = 0
+        val first = cachedInterFontSet(cache, InterFonts.cacheKey(22.31f)) {
+            created++
+            Any()
+        }
+        val second = cachedInterFontSet(cache, InterFonts.cacheKey(22.34f)) {
+            created++
+            Any()
+        }
+        assertSame(first, second)
+        assertEquals(1, created)
+        assertEquals(1, cache.size)
+    }
+
+    @Test
+    fun transportColourTransitionStartsAndEndsAtExactEndpoints() {
+        val start = 0xFF101820.toInt()
+        val end = 0xFFE0F0FF.toInt()
+        assertEquals(start, interpolateArgb(start, end, 0f))
+        assertEquals(end, interpolateArgb(start, end, 1f))
+        assertTrue(interpolateArgb(start, end, 0.5f) != start)
     }
 
     @Test

@@ -19,6 +19,12 @@ data class InterTypefaceSet(
     val light: Typeface
 )
 
+internal fun <T : Any> cachedInterFontSet(
+    cache: ConcurrentHashMap<Int, T>,
+    key: Int,
+    create: (Int) -> T
+): T = cache.computeIfAbsent(key) { roundedKey -> create(roundedKey) }
+
 object InterFonts {
     private const val FONT_ASSET = "fonts/Inter[opsz,wght].ttf"
 
@@ -29,8 +35,8 @@ object InterFonts {
 
     fun load(context: Context, opticalSize: Float = 14f): InterTypefaceSet {
         val key = cacheKey(opticalSize)
-        return cache.computeIfAbsent(key) {
-            val opsz = key / 10f
+        return cachedInterFontSet(cache, key) { roundedKey ->
+            val opsz = roundedKey / 10f
             val inter = runCatching {
                 Typeface.createFromAsset(context.applicationContext.assets, FONT_ASSET)
             }.getOrElse { Typeface.create("sans-serif", Typeface.NORMAL) }

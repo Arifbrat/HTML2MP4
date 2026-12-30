@@ -77,6 +77,7 @@ class BgVideoFrameReader(
     private var basePtsUs: Long? = null
     private var cachedSlot = Long.MIN_VALUE
     private var consecutiveFrameFailures = 0
+    private var fallbackWarningLogged = false
     private var cachedFallbackFrame: Bitmap? = null
     private var cachedFallbackSlot = Long.MIN_VALUE
     private var lastFallbackQueryElapsed = 0L
@@ -301,6 +302,10 @@ class BgVideoFrameReader(
     @Synchronized
     fun frameAt(sequenceTimeSec: Double): Bitmap? {
         if (durationSec <= 0.0) return null
+        if (!fallbackWarningLogged) {
+            Log.w("HTML2MP4", "Using MediaMetadataRetriever compatibility fallback for background video frames.")
+            fallbackWarningLogged = true
+        }
         val loopTime = ((sequenceTimeSec % durationSec) + durationSec) % durationSec
         val slot = (floor(loopTime * 30.0) / 30.0 * 1_000_000.0).toLong()
         if (cachedFallbackSlot == slot) return cachedFallbackFrame
@@ -412,7 +417,11 @@ class BgVideoFrameReader(
             }
             if (pendingOutputIndex >= 0) {
                 if (worked) idle = 0 else idle++
-                if (idle > 180) break
+                if (idle > 900) {
+                    Log.w("HTML2MP4", "Background video decoder remained idle for 1.8s while waiting for a queued output frame.")
+                    break
+                }
+                if (!worked) Thread.sleep(2L)
                 continue
             }
             val out = codec.dequeueOutputBuffer(info, 0)
@@ -442,7 +451,10 @@ class BgVideoFrameReader(
                 else -> {}
             }
             if (!worked) {
-                if (++idle > 180) break
+                if (++idle > 900) {
+                    Log.w("HTML2MP4", "Background video decoder made no progress for 1.8s; retaining the last decoded frame.")
+                    break
+                }
                 Thread.sleep(2L)
             } else idle = 0
         }

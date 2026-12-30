@@ -24,6 +24,17 @@ internal object TransportGlyphScale {
     fun pause(morph: Float): Float = 0.65f + 0.35f * morph.coerceIn(0f, 1f)
 }
 
+internal fun interpolateArgb(from: Int, to: Int, fraction: Float): Int {
+    val t = fraction.coerceIn(0f, 1f)
+    fun channel(a: Int, b: Int): Int = (a + (b - a) * t).toInt().coerceIn(0, 255)
+    return Color.argb(
+        channel(Color.alpha(from), Color.alpha(to)),
+        channel(Color.red(from), Color.red(to)),
+        channel(Color.green(from), Color.green(to)),
+        channel(Color.blue(from), Color.blue(to))
+    )
+}
+
 /**
  * Single source of truth for HTML CSS geometry scaled from logical CSS pixels
  * (min(w, h) / 360f) into export/preview pixel coordinates.
@@ -552,7 +563,8 @@ class OverlayRenderer(context: Context) {
         eq: EqFrame,
         lyricRowCount: Int = 1,
         showLiveIdle: Boolean = false,
-        suppressFx: Boolean = false
+        suppressFx: Boolean = false,
+        playingSmooth: Float? = null
     ): Bitmap {
         val bitmap = obtainOverlayBitmap(width, height)
         val canvas = overlayCanvas ?: Canvas(bitmap).also { overlayCanvas = it }
@@ -572,17 +584,28 @@ class OverlayRenderer(context: Context) {
         val accentBright = Color.rgb(palette.br[0], palette.br[1], palette.br[2])
         val accentCream = Color.rgb(palette.cr[0], palette.cr[1], palette.cr[2])
         val lrc = lyrics.isNotEmpty()
-        val isPlaying = if (showLiveIdle) false else !timeline.isSilentTail(timeSec)
-        val playMorphOpacity = if (isPlaying) {
-            ExactTimeline.cubicBezier((timeSec / 0.24).coerceIn(0.0, 1.0), 0.25, 0.1, 0.25, 1.0).toFloat()
-        } else 0f
-        val playMorphScale = if (isPlaying) {
-            ExactTimeline.cubicBezier(
+        val playbackProgress = if (showLiveIdle) 0f else (
+            playingSmooth ?: timeline.playingSmoothAt(timeSec).toFloat()
+        ).coerceIn(0f, 1f)
+        val isPlaying = playbackProgress > 0.001f
+        val playMorphOpacity = if (playingSmooth == null) {
+            if (isPlaying) ExactTimeline.cubicBezier(
+                (timeSec / 0.24).coerceIn(0.0, 1.0), 0.25, 0.1, 0.25, 1.0
+            ).toFloat() else 0f
+        } else {
+            ExactTimeline.cubicBezier(playbackProgress.toDouble(), 0.25, 0.1, 0.25, 1.0).toFloat()
+        }
+        val playMorphScale = if (playingSmooth == null) {
+            if (isPlaying) ExactTimeline.cubicBezier(
                 (timeSec / 0.26).coerceIn(0.0, 1.0),
                 0.22, 1.35, 0.36, 1.0,
                 coerceY = false
+            ).toFloat() else 0f
+        } else {
+            ExactTimeline.cubicBezier(
+                playbackProgress.toDouble(), 0.22, 1.35, 0.36, 1.0, coerceY = false
             ).toFloat()
-        } else 0f
+        }
 
         val transform = if (showLiveIdle || suppressFx) {
             StageTransform()
@@ -950,14 +973,14 @@ class OverlayRenderer(context: Context) {
         val rightStop = if (isLrc) 0.91f else 0.93f
         marqueeMask.shader = if (scrolling) {
             LinearGradient(
-                x, 0f, x + maxWidth, 0f,
+                clipLeft, 0f, clipRight, 0f,
                 intArrayOf(Color.TRANSPARENT, Color.BLACK, Color.BLACK, Color.TRANSPARENT),
                 floatArrayOf(0f, leftStop, rightStop, 1f),
                 Shader.TileMode.CLAMP
             )
         } else {
             LinearGradient(
-                x, 0f, x + maxWidth, 0f,
+                clipLeft, 0f, clipRight, 0f,
                 intArrayOf(Color.BLACK, Color.BLACK, Color.TRANSPARENT),
                 floatArrayOf(0f, rightStop, 1f),
                 Shader.TileMode.CLAMP
@@ -1200,6 +1223,7 @@ class OverlayRenderer(context: Context) {
         val leftX = cx - centerOffset
         val rightX = cx + centerOffset
         val beat = bassEnergy.coerceIn(0f, 1f)
+        val playingMix = playMorphOpacity.coerceIn(0f, 1f)
 
         fun drawSkip(center: Float, next: Boolean) {
             p.reset()
@@ -1210,7 +1234,11 @@ class OverlayRenderer(context: Context) {
 
             p.style = Paint.Style.STROKE
             p.strokeWidth = max(0.8f, s)
-            p.color = if (playing) withAlpha(accentBright, 0.38) else Color.argb(66, 255, 255, 255)
+            p.color = interpolateArgb(
+                Color.argb(66, 255, 255, 255),
+                withAlpha(accentBright, 0.38f),
+                playingMix
+            )
             c.drawCircle(center, cy, max(0f, skipRadius - p.strokeWidth * 0.5f), p)
 
             // inset 0 1px 0 rgba(255,255,255,.26)
@@ -1265,30 +1293,38 @@ class OverlayRenderer(context: Context) {
         p.reset()
         p.isAntiAlias = true
         p.style = Paint.Style.FILL
-        p.color = if (playing) withAlpha(accent, 0.07) else Color.argb(12, 255, 255, 255)
-        if (playing) {
+        p.color = interpolateArgb(
+            Color.argb(12, 255, 255, 255),
+            withAlpha(accent, 0.07f),
+            playingMix
+        )
+        if (playingMix > 0.001f) {
             val glowRad = cssBlurToSkiaRadius(20f + beat * 20f, s)
-            p.setShadowLayer(glowRad, 0f, 0f, withAlpha(accent, 0.22 + beat * 0.28))
+            p.setShadowLayer(glowRad, 0f, 0f, withAlpha(accent, (0.22f + beat * 0.28f) * playingMix))
         }
         c.drawCircle(cx, cy, primaryRadius, p)
         p.clearShadowLayer()
 
         p.style = Paint.Style.STROKE
         p.strokeWidth = max(0.8f, s)
-        p.color = if (playing) withAlpha(accentBright, 0.64) else Color.argb(74, 255, 255, 255)
+        p.color = interpolateArgb(
+            Color.argb(74, 255, 255, 255),
+            withAlpha(accentBright, 0.64f),
+            playingMix
+        )
         c.drawCircle(cx, cy, max(0f, primaryRadius - p.strokeWidth * 0.5f), p)
 
         // inset 0 1px 0 rgba(255,255,255,.30/.34)
         p.shader = LinearGradient(
             0f, cy - primaryRadius, 0f, cy - primaryRadius * 0.35f,
-            intArrayOf(Color.argb(if (playing) 87 else 77, 255, 255, 255), Color.TRANSPARENT),
+            intArrayOf(Color.argb((77f + 10f * playingMix).toInt(), 255, 255, 255), Color.TRANSPARENT),
             null, Shader.TileMode.CLAMP
         )
         c.drawCircle(cx, cy, max(1f, primaryRadius - s), p)
         p.shader = null
 
         // Staggered 2.1s ease-out rippleOut rings
-        if (playing) {
+        if (playingMix > 0.001f) {
             val rippleTime = time
             for (delay in doubleArrayOf(0.0, 1.05)) {
                 if (rippleTime < delay) continue
@@ -1296,7 +1332,7 @@ class OverlayRenderer(context: Context) {
                 val progress = local / 2.1
                 val eased = ExactTimeline.cubicBezier(progress, 0.0, 0.0, 0.58, 1.0)
                 val alphaFactor = (1.0 - eased).coerceIn(0.0, 1.0) * 0.66
-                val finalAlpha = alphaFactor * 0.64
+                val finalAlpha = alphaFactor * 0.64 * playingMix
                 if (finalAlpha > 0.004) {
                     p.style = Paint.Style.STROKE
                     p.strokeWidth = max(0.8f, 1.2f * s)

@@ -40,6 +40,7 @@ android {
 
     buildTypes {
         getByName("release") {
+            // Keep R8 disabled until framework callbacks, reflection, and JNI have explicit keep rules.
             isMinifyEnabled = false
             if (!releaseKeyStorePath.isNullOrBlank()) {
                 signingConfig = signingConfigs.getByName("release")

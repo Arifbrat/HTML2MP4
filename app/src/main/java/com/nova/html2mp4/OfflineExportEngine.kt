@@ -289,7 +289,7 @@ class OfflineExportEngine(
             val bitmap = runCatching { MediaParsers.readId3(context, it).cover }.getOrNull()
             if (bitmap != null) return bitmap
         }
-        val fonts = InterFonts.load(context)
+        val fonts = InterFonts.load(context, 44f)
         return MediaParsers.createDefaultCover(1024, fonts.light, fonts.regular)
     }
 
@@ -575,13 +575,29 @@ class OfflineExportEngine(
 
     private fun validateFrameTimestamps(pts: LongArray, timeline: ExactTimeline): Boolean {
         if (pts.size != timeline.totalFrames || pts.isEmpty()) return false
+        var jitterWarned = false
         for (i in pts.indices) {
             val expected = timeline.framePresentationTimeNs(i) / 1000L
-            if (abs(pts[i] - expected) > 1_500L) return false
+            val frameJitter = abs(pts[i] - expected)
+            if (frameJitter > 1_500L) return false
+            if (frameJitter > 0L && !jitterWarned) {
+                Log.w(
+                    "HTML2MP4",
+                    "Encoder PTS has minor vendor jitter (" + frameJitter + "us); CFR timestamps remain within tolerance."
+                )
+                jitterWarned = true
+            }
             if (i > 0) {
                 val step = pts[i] - pts[i - 1]
-                if (step <= 0L || abs(step.toDouble() - 1_000_000.0 / ExactTimeline.FPS) > 1_500.0) {
-                    return false
+                if (step <= 0L) return false
+                val stepJitter = abs(step.toDouble() - 1_000_000.0 / ExactTimeline.FPS)
+                if (stepJitter > 1_500.0) return false
+                if (stepJitter > 0.0 && !jitterWarned) {
+                    Log.w(
+                        "HTML2MP4",
+                        "Encoder CFR frame step has minor vendor jitter (" + stepJitter.toLong() + "us); timestamps remain strictly increasing."
+                    )
+                    jitterWarned = true
                 }
             }
         }

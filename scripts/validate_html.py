@@ -104,7 +104,6 @@ REQUIRED_MARKERS = {
         "Musiqi seç",
         "LRC söz faylı",
         "MP4 İxrac et",
-        'type = "*/*"',
         "installRepeatStep",
         "updateLiveSummary",
     ),
@@ -160,6 +159,12 @@ def main() -> int:
         missing = [marker for marker in markers if marker not in source]
         if missing:
             fail(name + " daxilində tələblər çatışmır: " + ", ".join(missing))
+
+    picker_source = (JAVA / "MainActivity.kt").read_text(encoding="utf-8")
+    if 'audioPickerLauncher?.launch(arrayOf("audio/*"))' not in picker_source:
+        fail("MainActivity.kt audio picker üçün audio/* MIME wildcard istifadə etmir.")
+    if 'lrcPickerLauncher?.launch(arrayOf("*/*"))' not in picker_source:
+        fail("MainActivity.kt LRC picker üçün */* MIME wildcard istifadə etmir.")
 
     fragment = (ASSETS / "shaders" / "liquid_glass.frag").read_text(encoding="utf-8")
     # The original page draws these CSS backdrop-filter islands as DOM.

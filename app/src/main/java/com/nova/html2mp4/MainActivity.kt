@@ -1072,6 +1072,18 @@ class MainActivity : androidx.activity.ComponentActivity() {
                     overlays.stageTransformAt(t, cfg, timeline)
                 }
 
+                val smoothNow = SystemClock.elapsedRealtime()
+                val smoothDt = if (lastSmoothFrameMs == 0L) 1.0 / 60.0
+                    else (smoothNow - lastSmoothFrameMs).coerceIn(0L, 100L) / 1000.0
+                lastSmoothFrameMs = smoothNow
+                // Seeking while playing must not restart the play morph from zero.
+                val smoothTarget = if (activePlaying) {
+                    max(playingSmoothValue, timeline.playingSmoothAt(t).toFloat())
+                } else 0f
+                val smoothRate = if (smoothTarget > playingSmoothValue) 1.0 / 0.24 else 1.0 / 0.26
+                val smoothFactor = (1.0 - exp(-smoothRate * smoothDt)).toFloat()
+                playingSmoothValue += (smoothTarget - playingSmoothValue) * smoothFactor
+
                 val overlay = overlays.renderFrame(
                     width = w,
                     height = h,
@@ -1083,16 +1095,9 @@ class MainActivity : androidx.activity.ComponentActivity() {
                     eq = eq,
                     lyricRowCount = lyricRowCount,
                     showLiveIdle = showLiveIdle,
-                    suppressFx = suppressFx
+                    suppressFx = suppressFx,
+                    playingSmooth = if (showLiveIdle) 0f else playingSmoothValue
                 )
-                val smoothNow = SystemClock.elapsedRealtime()
-                val smoothDt = if (lastSmoothFrameMs == 0L) 1.0 / 60.0
-                    else (smoothNow - lastSmoothFrameMs).coerceIn(0L, 100L) / 1000.0
-                lastSmoothFrameMs = smoothNow
-                val smoothTarget = if (activePlaying) timeline.playingSmoothAt(t).toFloat() else 0f
-                val smoothRate = if (smoothTarget > playingSmoothValue) 12.0 else 5.0
-                val smoothFactor = (1.0 - exp(-smoothRate * smoothDt)).toFloat()
-                playingSmoothValue += (smoothTarget - playingSmoothValue) * smoothFactor
 
                 try {
                     s.drawFrame(
@@ -1241,7 +1246,6 @@ class MainActivity : androidx.activity.ComponentActivity() {
         if (tab == TAB_HOME) renderHome() else renderFiles()
     }
 
-    // Preserve the MIME wildcard marker for structural validation: type = "*/*".
     private fun launchPicker(request: Int) {
         if (request == PICK_AUDIO) {
             audioPickerLauncher?.launch(arrayOf("audio/*"))
@@ -1565,11 +1569,18 @@ class MainActivity : androidx.activity.ComponentActivity() {
         // MediaPlayer.create() may perform provider and codec I/O; keep it off the UI thread.
         mediaIoExecutor.execute {
             val created = runCatching {
-                MediaPlayer.create(applicationContext, uri)
+                val player = MediaPlayer.create(applicationContext, uri)
                     ?: throw IOException("Musiqi faylı açıla bilmədi və ya format dəstəklənmir.")
+                try {
+                    player to player.duration.coerceAtLeast(0)
+                } catch (error: Throwable) {
+                    runCatching { player.release() }
+                    throw error
+                }
             }
             runOnUiThread {
-                val player = created.getOrNull()
+                val preparedPlayer = created.getOrNull()
+                val player = preparedPlayer?.first
                 if (generation != previewPrepareGeneration || audioUri != uri || isFinishing || isDestroyed) {
                     runCatching { player?.release() }
                     return@runOnUiThread
@@ -1584,7 +1595,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 }
 
                 mediaPlayer = player
-                previewTrackDurationSec = player.duration.coerceAtLeast(0) / 1000.0
+                previewTrackDurationSec = (preparedPlayer?.second ?: 0) / 1000.0
                 previewAudioPrepared = true
                 previewRenderer?.updateTime(0.0, false)
                 player.setVolume(readVolume(), readVolume())
