@@ -38,24 +38,22 @@ def _global_ssim(channel_a: Image.Image, channel_b: Image.Image) -> float:
     return numerator / denominator if denominator else 1.0
 
 
-def compare_images(
-    reference: Image.Image,
-    rendered: Image.Image,
+def _compare_converted(
+    a: Image.Image,
+    b: Image.Image,
     *,
-    ignore_alpha: bool = False,
     changed_threshold: int = 0,
 ) -> dict[str, Any]:
-    """Return image-difference metrics. Inputs are never resized."""
-    if reference.size != rendered.size:
+    """Compare images already converted to the same RGB/RGBA mode."""
+    if a.size != b.size:
         raise ValueError(
-            f"Image sizes differ: reference={reference.size}, rendered={rendered.size}; resizing is disabled."
+            f"Image sizes differ: reference={a.size}, rendered={b.size}; resizing is disabled."
         )
+    if a.mode != b.mode or a.mode not in ("RGB", "RGBA"):
+        raise ValueError("Preconverted images must use the same RGB or RGBA mode.")
     if not 0 <= changed_threshold <= 255:
         raise ValueError("changed_threshold must be between 0 and 255")
 
-    mode = "RGB" if ignore_alpha else "RGBA"
-    a = reference.convert(mode)
-    b = rendered.convert(mode)
     diff = ImageChops.difference(a, b)
     channels_a = a.split()
     channels_b = b.split()
@@ -83,16 +81,34 @@ def compare_images(
         "height": a.height,
         "pixels": total_pixels,
         "exact_match": exact_changed_pixels == 0,
+        "exact_changed_pixels": exact_changed_pixels,
         "changed_pixels": changed_pixels,
-        "changed_percent": changed_pixels * 100.0 / total_pixels if total_pixels else 0.0,
-        "changed_threshold": changed_threshold,
+        "changed_percent": (changed_pixels / total_pixels) * 100.0,
         "mae": mae,
         "rmse": math.sqrt(mse),
-        "max_channel_error": max(index for index, count in enumerate(histogram) if count),
+        "max_channel_error": max(histogram and [
+            max_channel.getpixel((x, y))
+            for y in range(a.height)
+            for x in range(a.width)
+        ] or [0]),
         "psnr_db": psnr,
         "ssim_global": global_ssim,
-        "ssim_note": "Global image-level SSIM; not a local/windowed SSIM measurement.",
+        "ssim_note": "Global image-level SSIM; not a local/windowed SSIM score.",
     }
+
+
+def compare_images(
+    reference: Image.Image,
+    rendered: Image.Image,
+    *,
+    ignore_alpha: bool = False,
+    changed_threshold: int = 0,
+) -> dict[str, Any]:
+    """Return image-difference metrics. Inputs are never resized."""
+    mode = "RGB" if ignore_alpha else "RGBA"
+    a = reference.convert(mode)
+    b = rendered.convert(mode)
+    return _compare_converted(a, b, changed_threshold=changed_threshold)
 
 
 def compare_files(
@@ -114,11 +130,8 @@ def compare_files(
         mode = "RGB" if ignore_alpha else "RGBA"
         reference = reference_image.convert(mode)
         rendered = rendered_image.convert(mode)
-        metrics = compare_images(
-            reference,
-            rendered,
-            ignore_alpha=False,
-            changed_threshold=changed_threshold,
+        metrics = _compare_converted(
+            reference, rendered, changed_threshold=changed_threshold
         )
         diff = ImageChops.difference(reference, rendered).copy()
         return metrics, diff
