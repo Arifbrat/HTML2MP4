@@ -61,9 +61,10 @@ internal fun resolveOutroStartAt(sequenceDurationSec: Double, timelineOutroStart
     } ?: max(0.0, sequenceDurationSec - ExactTimeline.OUTRO_DUR)
 
 /**
- * Deterministic Android Canvas port of the supplied HTML I-04 and O-06 effects.
- * Renders in logical CSS coordinates scaled by min(width, height) / 360f so every
- * pixel dimension, font size, stroke, blur, and particle matches the HTML 1:1.
+ * Deterministic Android Canvas approximation of the supplied HTML I-04 and O-06 effects.
+ * Uses the same logical CSS coordinate scale and reference timing/geometry. Android
+ * Canvas rasterization, GPU blending, and blur kernels can still differ from Chromium,
+ * so this renderer does not claim byte-for-byte or pixel-identical output.
  */
 class FxOverlayRenderer(private val context: Context, private val fonts: InterTypefaceSet) {
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
