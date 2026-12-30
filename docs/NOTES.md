@@ -36,6 +36,10 @@ gradle --no-daemon assembleDebug
 
 For visual acceptance, render reference and native frames at the same resolution and timeline positions, then compare image diffs. Record remaining GPU, font-rasterization, codec and color-pipeline differences rather than claiming universal pixel identity.
 
+## Fallback intro compositing note
+
+- When `fxIntroEnabled` is false (the 0–0.85 s fallback intro), the card, edge, shadow and overlay are not yet rendered and blurred together in one shared offscreen FBO. The native path still composes the GLES base scene and Canvas/LRC overlay passes separately. Blurring those layers together changes z-order and edge/shadow sampling, so this remains a separately calibrated visual task rather than an unverified refactor. A 1:1 claim is deferred until paired Chromium/native frame captures are compared.
+
 ## Intentional HTML/native differences and platform limits
 
 - The HTML preview caps the WebGL canvas backing store at `MAX_DPR = 1.5` and the FX canvas at `fxDpr <= 2`. Native export renders GLES/Canvas layers at the selected output resolution; this is intentionally sharper at FHD, not a defect to emulate by downscaling the whole frame.

@@ -3,19 +3,25 @@ package com.nova.html2mp4
 import android.content.Intent
 import android.net.Uri
 import java.io.File
-import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 enum class ThemeMode(val label: String) { ARCTIC("Arktik Mavi"), ADAPTIVE("Albom Rəngi") }
 enum class VideoFormatMode { PORTRAIT_916, LANDSCAPE_169 }
 enum class ExportResolution { HD_720, FHD_1080 }
 
 internal fun trimAndValidateText(value: String, maxLength: Int, label: String): String {
-    val trimmed = value.trim()
+    val trimmed = value.replace(Regex("[\\u0000-\\u001F\\u007F]"), " ").trim()
     require(trimmed.length <= maxLength) { "$label $maxLength simvoldan uzun ola bilməz." }
     return trimmed
 }
 
 internal fun isAllowedMediaUriScheme(scheme: String?): Boolean = scheme == "content" || scheme == "file"
+
+internal fun isValidExportClipStartSec(value: Double): Boolean =
+    value.isFinite() && value in 0.0..36_000.0
+
+internal fun defaultExportTitle(value: String): String =
+    value.ifEmpty { "Midnight Echoes" }
 
 internal fun isCanonicalFileWithinRoot(candidate: File, root: File): Boolean = runCatching {
     val canonicalRoot = root.canonicalFile.toPath()
@@ -66,13 +72,15 @@ data class ExportConfig(
         val cleanDoneButton = trimAndValidateText(outroDoneBtn, 18, "Düymə mətni")
         val cleanCta = trimAndValidateText(outroCta, 80, "Alt yazı")
         require(audioUri != null) { "Tam ixrac üçün musiqi faylı seçilməlidir." }
-        require(clipStartSec.isFinite() && clipStartSec >= 0.0) { "Başlanğıc vaxtı düzgün deyil." }
+        require(isValidExportClipStartSec(clipStartSec)) {
+            "Başlanğıc vaxtı 0–36000 saniyə aralığında olmalıdır."
+        }
         require(clipDurationSec.isFinite() && clipDurationSec in 0.0..3600.0) { "Video müddəti 0–3600 saniyə aralığında olmalıdır." }
         require(volume.isFinite() && volume in 0f..1f) { "Səs səviyyəsi 0–100% aralığında olmalıdır." }
         return copy(
-            title = cleanTitle.ifEmpty { "Midnight Echoes" },
+            title = defaultExportTitle(cleanTitle),
             artist = cleanArtist.ifEmpty { "Luna Ray" },
-            clipStartSec = (clipStartSec * 100.0).roundToInt().coerceAtLeast(0) / 100.0,
+            clipStartSec = (clipStartSec * 100.0).roundToLong().coerceAtLeast(0L) / 100.0,
             outroHandle = cleanHandle.ifEmpty { "@midnight.vibes" },
             outroBtn = cleanButton.ifEmpty { "İzlə" },
             outroDoneBtn = cleanDoneButton.ifEmpty { "İzlənildi" },
