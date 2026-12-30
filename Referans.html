@@ -623,7 +623,7 @@
       -webkit-backface-visibility:hidden;
     }
     body.frame-916 .lrc-wrap{font-size:clamp(23px,6.1vw,34px);max-width:16ch}
-    body.frame-169 .lrc-wrap{font-size:clamp(18px,4.1vw,58px)}
+    body.frame-169 .lrc-wrap{font-size:clamp(18px,4.1cqw,58px)}
 
     .lrc-wrap.tx-exit-flipx{animation:lrcExitFlipX .21s ease-in forwards !important}
     @keyframes lrcExitFlipX{to{opacity:0;transform:rotateX(72deg) translateY(-16px)}}
@@ -1375,6 +1375,7 @@
     const INTRO_OPEN_T = 1.24;
     const OUTRO_DUR = 3.75;
     const OUTRO_CLOSE_DUR = 0.56;
+    const AUDIO_FADE_IN = 0.08;
     const AUDIO_FADE_OUT = 3;
     const MAX_LRC_BYTES = 2 * 1024 * 1024;
     const MAX_COVER_BYTES = 25 * 1024 * 1024;
@@ -1520,6 +1521,7 @@
     let demoClipClock = 0;
     let fxPhase = 'idle'; /* idle | intro | fallback-intro | main | outro | ended */
     let fxClock = 0;
+    let fxAudioStarted = false;
     let fxEndHoldTimer = 0;
     let fxW = 360, fxH = 640, fxDpr = 1;
     let fxCanvasClearTimer = 0;
@@ -1535,6 +1537,7 @@
     const bgVideoCanvas = document.createElement('canvas');
     const bgVideoCtx = bgVideoCanvas.getContext('2d');
     let lastBgVidUpload = 0;
+    let introSyncUntil = 0;
     let adaptiveAccent = null;
     let lastArtTap = 0;
     let lastScreenTap = 0;
@@ -3502,6 +3505,7 @@
     function stopFxSequence(restoreScale = true) {
       fxPhase = 'idle';
       fxClock = 0;
+      fxAudioStarted = false;
       clipActiveRun = false;
       demoClipClock = 0;
       silentTailActive = false;
@@ -3662,6 +3666,7 @@
         const outroStartAt = Math.max(0, sequenceDuration - outroDuration);
         /* Keep the ending animation on the exact same clock as the audio fade. */
         fxClock = clamp(getSequenceElapsed() - outroStartAt, 0, OUTRO_DUR);
+        const remaining = sequenceDuration - getSequenceElapsed();
         const audioRemaining = getAudioRemaining();
         const fadeWin = Math.min(AUDIO_FADE_OUT, sequenceDuration * 0.45);
         if (audio.src && !audio.paused && audioRemaining <= fadeWin) {
@@ -3727,7 +3732,7 @@
       pointerActive = lerp(pointerActive, pointerActiveTarget, clamp(dt * 4, 0, 1));
 
       if (!webglReady || !gl || !program) return;
-      if (!hasLrcMode && dirtyRects) syncRects();
+      if (!hasLrcMode) syncRects(); /* hər kadrda: şəkil pleyerdən sürüşməsin */
       if (hasCustomBg && bgIsVideo) updateBgVideoTexture(now);
 
       const useBgUnit = hasCustomBg && bgReady;
@@ -3899,13 +3904,7 @@
           if (!size || pos + size > bodyBytes.length) break;
           let frame = bodyBytes.subarray(pos, pos + size);
           pos += size;
-          if (ver === 3 && (frameFlags & 0xC0)) continue;
-          if (ver === 4 && (frameFlags & 0x0C)) continue;
           if (ver === 4 && (frameFlags & 0x02)) frame = removeUnsync(frame);
-          if (ver === 4 && (frameFlags & 0x01)) {
-            if (frame.length < 4) continue;
-            frame = frame.subarray(4);
-          }
 
           if (id === 'TIT2' && frame.length > 1 && !out.title) out.title = decodeId3Text(frame.subarray(1), frame[0]);
           else if (id === 'TPE1' && frame.length > 1 && !out.artist) out.artist = decodeId3Text(frame.subarray(1), frame[0]);
@@ -4228,6 +4227,7 @@
       el.classList.remove('intro-anim');
       void el.offsetWidth;
       el.classList.add('intro-anim');
+      introSyncUntil = performance.now() + 1100;
       dirtyRects = true;
       setTimeout(() => startMarquee(true), 250);
     }
@@ -4269,6 +4269,7 @@
         if (hasLrcMode) syncLrcAtTime(getSafeClipStart(), true, true);
 
         fxClock = 0;
+        fxAudioStarted = true;
         beginSequenceAudio(false);
         resizeFxCanvas();
         fxCanvas.classList.add('is-active');
@@ -4280,6 +4281,7 @@
         updateTimes(getSafeClipStart());
         if (hasLrcMode) syncLrcAtTime(getSafeClipStart(), true, true);
         fxClock = 0;
+        fxAudioStarted = true;
         beginSequenceAudio(false);
         fadeMultiplier = 1;
         applyGain(true);
@@ -4716,7 +4718,6 @@
       clearTimeout(pointerResetTimer);
       clearTimeout(toastTimer);
       clearTimeout(fxEndHoldTimer);
-      clearTimeout(fxCanvasClearTimer);
       releaseWakeLock();
       audioUrls.forEach(u => URL.revokeObjectURL(u));
       if (coverObjectUrl) URL.revokeObjectURL(coverObjectUrl);
@@ -4731,7 +4732,7 @@
     setFormatMode(formatMode, false);
     setThemeMode(themeMode, false);
     setFill(seek, 0, 0, 1000);
-    setFill(volume, audio.volume * 100, 0, 100);
+    setFill(volume, 72, 0, 100);
     updateMuteUI();
     updateTimes(0);
     setPlaying(false);
