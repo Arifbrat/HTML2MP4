@@ -12,6 +12,9 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
+internal fun overlayBlurDownsampleFactor(blurPixels: Float): Int =
+    if (blurPixels >= 12f) 2 else 1
+
 /**
  * Offline & preview GLES3 compositor matching the supplied HTML WebGL2 shader.
  * Shares PlayerLayout coordinates with OverlayRenderer and LrcPerspectiveRenderer,
@@ -24,10 +27,15 @@ class LiquidGlassShader {
     private var uOverlayLoc = -1
     private var uOverlayBlurLoc = -1
     private var uOverlayBlurDirectionLoc = -1
+    private var uOverlayBlurScaleLoc = -1
+    private var uOverlayOutputSizeLoc = -1
     private val blurTextures = IntArray(2)
     private val blurFramebuffers = IntArray(2)
     private var blurTargetWidth = 0
     private var blurTargetHeight = 0
+    private var blurDownsampleFactor = 0
+    private var blurSmallWidth = 0
+    private var blurSmallHeight = 0
     private var vao = 0
     private val textures = IntArray(3) // cover=0, background=1, overlay=2
     private val sceneLocations = HashMap<String, Int>()
@@ -66,6 +74,8 @@ class LiquidGlassShader {
         uOverlayLoc = GLES30.glGetUniformLocation(overlayProgram, "uOverlay")
         uOverlayBlurLoc = GLES30.glGetUniformLocation(overlayProgram, "uBlurPixels")
         uOverlayBlurDirectionLoc = GLES30.glGetUniformLocation(overlayProgram, "uBlurDirection")
+        uOverlayBlurScaleLoc = GLES30.glGetUniformLocation(overlayProgram, "uBlurScale")
+        uOverlayOutputSizeLoc = GLES30.glGetUniformLocation(overlayProgram, "uOutputSize")
 
         val vaoIds = IntArray(1)
         GLES30.glGenVertexArrays(1, vaoIds, 0)
@@ -176,7 +186,7 @@ class LiquidGlassShader {
         val stageCenterX = classic?.stageCenterX ?: lrcLayout!!.stageCenterX
         val stageCenterY = classic?.stageCenterY ?: lrcLayout!!.stageCenterY
         val animationClockReversed = lrcZoomInitialized && animationClockSec < lastAnimationClockSec
-        val smoothPlay = if (animationClockReversed) 0f else playingSmooth.coerceIn(0f, 1f)
+        val smoothPlay = if (animationClockReversed && !playing) 0f else playingSmooth.coerceIn(0f, 1f)
         if (!lrcZoomInitialized || animationClockReversed) {
             lrcZoomInitialized = true
             lrcZoomLastPlaying = playing
@@ -305,27 +315,36 @@ class LiquidGlassShader {
         val blurPixels = (cardBlur * cssScale).coerceIn(0f, 48f)
         var compositeTexture = textures[2]
         if (blurPixels >= 0.05f) {
-            ensureOverlayBlurTargets(overlayTextureWidth, overlayTextureHeight)
+            val downsampleFactor = overlayBlurDownsampleFactor(blurPixels)
+            ensureOverlayBlurTargets(overlayTextureWidth, overlayTextureHeight, downsampleFactor)
             GLES30.glDisable(GLES30.GL_BLEND)
-            GLES30.glViewport(0, 0, overlayTextureWidth, overlayTextureHeight)
-            drawOverlayPass(textures[2], blurPixels, 1f, 0f, blurFramebuffers[0])
-            drawOverlayPass(blurTextures[0], blurPixels, 0f, 1f, blurFramebuffers[1])
+            drawOverlayPass(
+                textures[2], blurPixels, 1f, 0f, blurFramebuffers[0],
+                blurSmallWidth, blurSmallHeight, 1f
+            )
+            drawOverlayPass(
+                blurTextures[0], blurPixels, 0f, 1f, blurFramebuffers[1],
+                blurSmallWidth, blurSmallHeight, 1f / downsampleFactor
+            )
             compositeTexture = blurTextures[1]
         }
-        GLES30.glViewport(0, 0, width, height)
         GLES30.glEnable(GLES30.GL_BLEND)
         GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA)
-        drawOverlayPass(compositeTexture, 0f, 0f, 0f, 0)
+        drawOverlayPass(compositeTexture, 0f, 0f, 0f, 0, width, height, 1f)
         GLES30.glDisable(GLES30.GL_BLEND)
         GLES30.glBindVertexArray(0)
         if (debugBuild) check(GLES30.glGetError() == GLES30.GL_NO_ERROR) { "OpenGL frame render xətası." }
     }
 
-    private fun ensureOverlayBlurTargets(width: Int, height: Int) {
+    private fun ensureOverlayBlurTargets(width: Int, height: Int, downsampleFactor: Int) {
         if (width <= 0 || height <= 0) return
         if (blurTextures[0] == 0) GLES30.glGenTextures(2, blurTextures, 0)
         if (blurFramebuffers[0] == 0) GLES30.glGenFramebuffers(2, blurFramebuffers, 0)
-        if (blurTargetWidth == width && blurTargetHeight == height) return
+        if (blurTargetWidth == width && blurTargetHeight == height &&
+            blurDownsampleFactor == downsampleFactor
+        ) return
+        val targetWidth = max(1, (width + downsampleFactor - 1) / downsampleFactor)
+        val targetHeight = max(1, (height + downsampleFactor - 1) / downsampleFactor)
 
         for (index in 0..1) {
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, blurTextures[index])
@@ -334,7 +353,7 @@ class LiquidGlassShader {
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
             GLES30.glTexImage2D(
-                GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, width, height, 0,
+                GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, targetWidth, targetHeight, 0,
                 GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, null
             )
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, blurFramebuffers[index])
@@ -350,6 +369,9 @@ class LiquidGlassShader {
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
         blurTargetWidth = width
         blurTargetHeight = height
+        blurDownsampleFactor = downsampleFactor
+        blurSmallWidth = targetWidth
+        blurSmallHeight = targetHeight
     }
 
     private fun drawOverlayPass(
@@ -357,16 +379,22 @@ class LiquidGlassShader {
         blurPixels: Float,
         directionX: Float,
         directionY: Float,
-        framebufferId: Int
+        framebufferId: Int,
+        outputWidth: Int,
+        outputHeight: Int,
+        blurScale: Float
     ) {
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, framebufferId)
+        GLES30.glViewport(0, 0, outputWidth, outputHeight)
         GLES30.glUseProgram(overlayProgram)
         GLES30.glBindVertexArray(vao)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textureId)
         GLES30.glUniform1i(uOverlayLoc, 0)
         GLES30.glUniform1f(uOverlayBlurLoc, blurPixels)
+        GLES30.glUniform1f(uOverlayBlurScaleLoc, blurScale)
         GLES30.glUniform2f(uOverlayBlurDirectionLoc, directionX, directionY)
+        GLES30.glUniform2f(uOverlayOutputSizeLoc, outputWidth.toFloat(), outputHeight.toFloat())
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
     }
 
@@ -464,6 +492,9 @@ class LiquidGlassShader {
         blurTextures.fill(0)
         blurTargetWidth = 0
         blurTargetHeight = 0
+        blurDownsampleFactor = 0
+        blurSmallWidth = 0
+        blurSmallHeight = 0
         sceneLocations.clear()
         lastCover = null
         lastCoverGen = -1
@@ -497,23 +528,25 @@ class LiquidGlassShader {
             precision highp float;
             uniform sampler2D uOverlay;
             uniform float uBlurPixels;
+            uniform float uBlurScale;
             uniform vec2 uBlurDirection;
+            uniform vec2 uOutputSize;
             out vec4 outColor;
             void main() {
                 vec2 size = vec2(textureSize(uOverlay, 0));
-                vec2 uv = gl_FragCoord.xy / size;
+                vec2 uv = gl_FragCoord.xy / max(uOutputSize, vec2(1.0));
                 uv.y = 1.0 - uv.y;
                 if (uBlurPixels < 0.05) {
                     outColor = texture(uOverlay, uv);
                     return;
                 }
-                // Separable 13-tap Gaussian. Offsets scale with sigma, not fixed rings,
-                // so broad intro blur cannot create the old five-tap ghost copies.
-                float sigma = max(clamp(uBlurPixels, 0.0, 48.0) * 0.5, 0.5);
-                float sampleStep = sigma * 0.5;
+                // Broad blur is half-resolution; adjacent taps stay within 2.5 source pixels.
+                float sigma = max(clamp(uBlurPixels, 0.0, 48.0) * 0.5 * uBlurScale, 0.5);
+                float sampleStep = uBlurPixels >= 12.0 ? min(sigma * 0.5, 2.5) : sigma * 0.5;
                 vec4 color = vec4(0.0);
                 float totalWeight = 0.0;
-                for (int i = -6; i <= 6; i++) {
+                for (int i = -12; i <= 12; i++) {
+                    if (uBlurPixels < 12.0 && abs(i) > 6) continue;
                     float offsetPx = float(i) * sampleStep;
                     float weight = exp(-0.5 * offsetPx * offsetPx / (sigma * sigma));
                     vec2 sampleUv = uv + uBlurDirection * offsetPx / size;

@@ -593,7 +593,7 @@ class OverlayRenderer(context: Context) {
         val isPlaying = playbackProgress > 0.001f
         val playMorphOpacity = if (playingSmooth == null) {
             if (isPlaying) ExactTimeline.cubicBezier(
-                (timeSec / 0.24).coerceIn(0.0, 1.0), 0.25, 0.1, 0.25, 1.0
+                (timeSec / 0.20).coerceIn(0.0, 1.0), 0.25, 0.1, 0.25, 1.0
             ).toFloat() else 0f
         } else {
             ExactTimeline.cubicBezier(playbackProgress.toDouble(), 0.25, 0.1, 0.25, 1.0).toFloat()

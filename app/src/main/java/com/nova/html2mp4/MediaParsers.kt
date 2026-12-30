@@ -63,7 +63,12 @@ internal fun isVideoMagicBytes(header: ByteArray): Boolean {
         (header[1].toInt() and 0xFF) == 0x45 &&
         (header[2].toInt() and 0xFF) == 0xDF &&
         (header[3].toInt() and 0xFF) == 0xA3
-    return mp4 || ebml
+    val avi = header.size >= 12 &&
+        header[0] == 'R'.code.toByte() && header[1] == 'I'.code.toByte() &&
+        header[2] == 'F'.code.toByte() && header[3] == 'F'.code.toByte() &&
+        header[8] == 'A'.code.toByte() && header[9] == 'V'.code.toByte() &&
+        header[10] == 'I'.code.toByte() && header[11] == ' '.code.toByte()
+    return mp4 || ebml || avi
 }
 
 data class LyricLine(val timeSec: Double, val text: String)

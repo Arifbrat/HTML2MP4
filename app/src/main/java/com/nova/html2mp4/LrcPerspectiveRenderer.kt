@@ -59,17 +59,55 @@ internal fun shouldUsePreviousLrcLine(
     introDurationSec: Double,
     exitDurationSec: Double
 ): Boolean {
-    if (activeIndex <= 0 || activeLineTimeSec <= clipStartSec) return false
+    if (activeIndex <= 0 || previousLineTimeSec >= activeLineTimeSec) return false
     val introEnd = clipStartSec + introDurationSec.coerceAtLeast(0.0)
     val previousWasHiddenByIntro = previousLineTimeSec > clipStartSec &&
         previousLineTimeSec < introEnd && activeLineTimeSec < introEnd
-    return !previousWasHiddenByIntro && lyricTimeSec - activeLineTimeSec < exitDurationSec
+    val transitionStart = lrcTransitionStartAt(activeLineTimeSec, clipStartSec, introDurationSec)
+    return !previousWasHiddenByIntro && lyricTimeSec - transitionStart < exitDurationSec
+}
+
+internal data class LrcPerspectiveCamera(
+    val x0: Float, val y0: Float, val outerCameraZ: Float,
+    val near: Float, val far: Float,
+    val left: Float, val right: Float, val bottom: Float, val top: Float
+) {
+    fun projectToPixel(worldX: Float, worldY: Float, worldZ: Float, width: Int, height: Int): Pair<Float, Float> {
+        val viewX = worldX - x0
+        val viewY = worldY - y0
+        val viewZ = worldZ - outerCameraZ
+        val clipW = -viewZ
+        val clipX = (2f * near / (right - left)) * viewX +
+            ((right + left) / (right - left)) * viewZ
+        val clipY = (2f * near / (top - bottom)) * viewY +
+            ((top + bottom) / (top - bottom)) * viewZ
+        val ndcX = clipX / clipW
+        val ndcY = clipY / clipW
+        return Pair((ndcX + 1f) * width * 0.5f, height - (ndcY + 1f) * height * 0.5f)
+    }
+}
+
+internal fun createLrcPerspectiveCamera(
+    width: Int, height: Int, blockCenterX: Float, blockCenterY: Float,
+    outerCameraZ: Float, scale: Float
+): LrcPerspectiveCamera {
+    val x0 = blockCenterX - width * 0.5f
+    val y0 = height * 0.5f - blockCenterY
+    val near = 1f
+    val far = 10000f * scale
+    return LrcPerspectiveCamera(
+        x0, y0, outerCameraZ, near, far,
+        (-width * 0.5f - x0) * near / outerCameraZ,
+        (width * 0.5f - x0) * near / outerCameraZ,
+        (-height * 0.5f - y0) * near / outerCameraZ,
+        (height * 0.5f - y0) * near / outerCameraZ
+    )
 }
 
 internal fun lrcGlyphTexturePaddingPx(scale: Float): Int {
     val safeScale = scale.coerceAtLeast(0.01f)
-    val sigma = cssBlurToSkiaRadius(LrcTextShadowStyle.DEPTH_BLUR_CSS_PX, safeScale)
-    return max(8, ceil(3f * sigma + LrcTextShadowStyle.DEPTH_OFFSET_Y_CSS_PX * safeScale).toInt())
+    val trueSigma = 0.5f * LrcTextShadowStyle.DEPTH_BLUR_CSS_PX * safeScale
+    return max(8, ceil(3f * trueSigma + LrcTextShadowStyle.DEPTH_OFFSET_Y_CSS_PX * safeScale).toInt())
 }
 
 internal class ByteBoundedLruCache<K, V>(
@@ -141,6 +179,7 @@ class LrcPerspectiveRenderer(private val context: Context) {
     private val blurFramebuffers = IntArray(3)
     private var blurTargetWidth = 0
     private var blurTargetHeight = 0
+    private var blurDownsampleFactor = 0
     private var blurSmallWidth = 0
     private var blurSmallHeight = 0
     private var initialized = false
@@ -398,14 +437,14 @@ class LrcPerspectiveRenderer(private val context: Context) {
             .coerceIn(24, 85)
 
         val outerCameraZ = 920f * scale
-        val outerFovy = Math.toDegrees(2.0 * atan(height / (2.0 * outerCameraZ))).toFloat()
-        Matrix.perspectiveM(projection, 0, outerFovy, width.toFloat() / height.toFloat(), 1f, 10000f * scale)
-        if (!layout.portrait) {
-            // Align the asymmetric projection principal point with the LRC clip-box centre.
-            projection[8] = 1f - 2f * blockCenterX / width.coerceAtLeast(1)
-            projection[9] = 2f * blockCenterY / height.coerceAtLeast(1) - 1f
-        }
-        Matrix.setLookAtM(view, 0, 0f, 0f, outerCameraZ, 0f, 0f, 0f, 0f, 1f, 0f)
+        val camera = createLrcPerspectiveCamera(width, height, blockCenterX, blockCenterY, outerCameraZ, scale)
+        Matrix.frustumM(
+            projection, 0, camera.left, camera.right, camera.bottom, camera.top, camera.near, camera.far
+        )
+        Matrix.setLookAtM(
+            view, 0, camera.x0, camera.y0, camera.outerCameraZ,
+            camera.x0, camera.y0, 0f, 0f, 1f, 0f
+        )
         Matrix.multiplyMM(viewProjection, 0, projection, 0, view, 0)
 
         GLES30.glUseProgram(program)
@@ -500,7 +539,10 @@ class LrcPerspectiveRenderer(private val context: Context) {
         if (width <= 0 || height <= 0) return
         if (blurTextures[0] == 0) GLES30.glGenTextures(3, blurTextures, 0)
         if (blurFramebuffers[0] == 0) GLES30.glGenFramebuffers(3, blurFramebuffers, 0)
-        if (blurTargetWidth == width && blurTargetHeight == height) return
+        val downsampleFactor = if (currentBlurPx >= 8f) 4 else 2
+        if (blurTargetWidth == width && blurTargetHeight == height &&
+            blurDownsampleFactor == downsampleFactor
+        ) return
 
         for (index in 0..2) {
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, blurTextures[index])
@@ -508,8 +550,8 @@ class LrcPerspectiveRenderer(private val context: Context) {
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
-            val targetWidth = if (index == 0) width else max(1, (width + 3) / 4)
-            val targetHeight = if (index == 0) height else max(1, (height + 3) / 4)
+            val targetWidth = if (index == 0) width else max(1, (width + downsampleFactor - 1) / downsampleFactor)
+            val targetHeight = if (index == 0) height else max(1, (height + downsampleFactor - 1) / downsampleFactor)
             GLES30.glTexImage2D(
                 GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, targetWidth, targetHeight, 0,
                 GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, null
@@ -527,8 +569,9 @@ class LrcPerspectiveRenderer(private val context: Context) {
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
         blurTargetWidth = width
         blurTargetHeight = height
-        blurSmallWidth = max(1, (width + 3) / 4)
-        blurSmallHeight = max(1, (height + 3) / 4)
+        blurDownsampleFactor = downsampleFactor
+        blurSmallWidth = max(1, (width + downsampleFactor - 1) / downsampleFactor)
+        blurSmallHeight = max(1, (height + downsampleFactor - 1) / downsampleFactor)
     }
 
     private fun drawBlurPass(
@@ -565,15 +608,16 @@ class LrcPerspectiveRenderer(private val context: Context) {
     }
 
     private fun finishBlurLayer(width: Int, height: Int) {
-        // First pass downsamples to 1/4 resolution while applying the horizontal Gaussian.
+        // Modest intro blur uses half resolution; only broad blur uses quarter resolution.
+        val downsampleFactor = blurDownsampleFactor.coerceAtLeast(2)
         drawBlurPass(
             blurTextures[0], blurFramebuffers[1], blurSmallWidth, blurSmallHeight,
             1f, 0f, currentBlurPx * 0.5f, 1.5f, false
         )
-        // The second pass works in quarter-resolution texels, preserving the same output sigma.
         drawBlurPass(
             blurTextures[1], blurFramebuffers[2], blurSmallWidth, blurSmallHeight,
-            0f, 1f, currentBlurPx * 0.125f, 0.375f, false
+            0f, 1f, currentBlurPx * (0.5f / downsampleFactor),
+            1.5f / downsampleFactor, false
         )
         drawBlurPass(
             blurTextures[2], 0, width, height,
@@ -703,6 +747,7 @@ class LrcPerspectiveRenderer(private val context: Context) {
         blurTextures.fill(0)
         blurTargetWidth = 0
         blurTargetHeight = 0
+        blurDownsampleFactor = 0
         blurSmallWidth = 0
         blurSmallHeight = 0
         blurProgram = 0
@@ -739,9 +784,6 @@ class LrcPerspectiveRenderer(private val context: Context) {
             val lyricTime = clipStartSec + if (freezeTransitions) 0.0 else sequenceTimeSec
             val active = lines.indexOfLast { it.timeSec <= lyricTime }
             if (active < 0) return 1
-            val transitionStart = lrcTransitionStartAt(
-                lines[active].timeSec, clipStartSec, introDurationSec
-            )
             val previousLine = lines.getOrNull(active - 1)
             val selectedLine = if (previousLine != null && shouldUsePreviousLrcLine(
                     active, previousLine.timeSec, lines[active].timeSec, lyricTime, clipStartSec,

@@ -66,8 +66,11 @@ data class ExactTimeline(
     val outroStartAt: Double =
         if (config.fxOutroEnabled) max(0.0, sequenceDurationSec - OUTRO_DUR) else sequenceDurationSec
 
+    val introVisualEndSec: Double =
+        if (config.fxIntroEnabled) INTRO_DUR + INTRO_DISSOLVE_DUR else FALLBACK_INTRO_DUR
+
     val outroVisibleStartAt: Double =
-        max(introActiveDur, outroStartAt)
+        max(introVisualEndSec, outroStartAt)
 
     val outroActiveDurationSec: Double =
         if (config.fxOutroEnabled) max(0.0, sequenceDurationSec - outroVisibleStartAt) else 0.0

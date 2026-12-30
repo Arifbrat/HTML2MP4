@@ -44,6 +44,22 @@ class NativeEngineTest {
     }
 
     @Test
+    fun lrcProjectionKeepsBlockCenterForLandscapeAndPortraitAtBothDepths() {
+        val cases = listOf(
+            intArrayOf(1920, 1080) to Pair(936f, 562f),
+            intArrayOf(1080, 1920) to Pair(548f, 1236f)
+        )
+        for ((size, center) in cases) {
+            val camera = createLrcPerspectiveCamera(size[0], size[1], center.first, center.second, 1840f, 2f)
+            for (z in listOf(0f, -260f)) {
+                val projected = camera.projectToPixel(camera.x0, camera.y0, z, size[0], size[1])
+                assertEquals(center.first, projected.first, 0.0001f)
+                assertEquals(center.second, projected.second, 0.0001f)
+            }
+        }
+    }
+
+    @Test
     fun lrcWordShadowGeometryMatchesReferenceCssValues() {
         assertEquals(26f, LrcTextShadowStyle.ACCENT_GLOW_BLUR_CSS_PX, 0.0001f)
         assertEquals(0.20f, LrcTextShadowStyle.ACCENT_GLOW_ALPHA, 0.0001f)
@@ -52,6 +68,8 @@ class NativeEngineTest {
         assertEquals(6f, LrcTextShadowStyle.DEPTH_OFFSET_Y_CSS_PX, 0.0001f)
         assertFalse(lrcBlurUsesGaussianFbo(0.049f))
         assertTrue(lrcBlurUsesGaussianFbo(0.05f))
+        assertEquals(171, lrcGlyphTexturePaddingPx(3f))
+        assertTrue(lrcGlyphTexturePaddingPx(3f) <= 180)
     }
 
     @Test
@@ -228,7 +246,7 @@ class NativeEngineTest {
             1.8
         )
         assertEquals(0.0, short.outroStartAt, 0.000001)
-        assertEquals(ExactTimeline.INTRO_DUR, short.outroVisibleStartAt, 0.000001)
+        assertEquals(ExactTimeline.INTRO_DUR + ExactTimeline.INTRO_DISSOLVE_DUR, short.outroVisibleStartAt, 0.000001)
         assertEquals(0.0, short.outroActiveDurationSec, 0.000001)
         assertTrue(!short.isOutroFrame(1.79))
 
@@ -237,11 +255,11 @@ class NativeEngineTest {
             2.5
         )
         assertEquals(0.0, medium.outroStartAt, 0.000001)
-        assertEquals(ExactTimeline.INTRO_DUR, medium.outroVisibleStartAt, 0.000001)
-        assertEquals(0.35, medium.outroActiveDurationSec, 0.000001)
-        assertTrue(!medium.isOutroFrame(2.14))
-        assertTrue(medium.isOutroFrame(2.15))
-        assertEquals(2.15, medium.outroLocalTime(2.15), 0.000001)
+        assertEquals(ExactTimeline.INTRO_DUR + ExactTimeline.INTRO_DISSOLVE_DUR, medium.outroVisibleStartAt, 0.000001)
+        assertEquals(0.09, medium.outroActiveDurationSec, 0.000001)
+        assertTrue(!medium.isOutroFrame(2.40))
+        assertTrue(medium.isOutroFrame(2.41))
+        assertEquals(2.41, medium.outroLocalTime(2.41), 0.000001)
 
         val long = ExactTimeline(
             ExportConfig(clipDurationSec = 10.0, fxIntroEnabled = true, fxOutroEnabled = true),
@@ -260,6 +278,29 @@ class NativeEngineTest {
         assertEquals(ExactTimeline.FALLBACK_INTRO_DUR, fallbackIntro.outroVisibleStartAt, 0.000001)
         assertEquals(0.95, fallbackIntro.outroActiveDurationSec, 0.000001)
         assertEquals(0.85, fallbackIntro.outroLocalTime(0.85), 0.000001)
+    }
+
+    @Test
+    fun shortClipOutroVisibilityIsStableAtThe616SecondCrossover() {
+        val before = ExactTimeline(
+            ExportConfig(clipDurationSec = 6.15, fxIntroEnabled = true, fxOutroEnabled = true),
+            6.15
+        )
+        val crossover = ExactTimeline(
+            ExportConfig(clipDurationSec = 6.16, fxIntroEnabled = true, fxOutroEnabled = true),
+            6.16
+        )
+        assertEquals(2.41, before.outroVisibleStartAt, 0.000001)
+        assertEquals(3.74, before.outroActiveDurationSec, 0.000001)
+        assertEquals(2.41, crossover.outroVisibleStartAt, 0.000001)
+        assertEquals(3.75, crossover.outroActiveDurationSec, 0.000001)
+    }
+
+    @Test
+    fun overlayBlurUsesHalfResolutionOnlyAtTwelvePixelsAndAbove() {
+        assertEquals(1, overlayBlurDownsampleFactor(11.99f))
+        assertEquals(2, overlayBlurDownsampleFactor(12f))
+        assertEquals(2, overlayBlurDownsampleFactor(48f))
     }
 
     @Test
@@ -322,6 +363,7 @@ class NativeEngineTest {
     fun lrcPreviousLineIsNotSelectedAtClipStart() {
         assertTrue(!shouldUsePreviousLrcLine(1, 0.0, 0.0, 0.05, 0.0, 2.15, 0.21))
         assertTrue(shouldUsePreviousLrcLine(1, 3.8, 4.0, 4.05, 0.0, 2.15, 0.21))
+        assertTrue(shouldUsePreviousLrcLine(1, 9.8, 10.2, 10.5, 10.0, 2.15, 0.21))
         assertTrue(!shouldUsePreviousLrcLine(0, 0.0, 0.0, 0.05, 0.0, 2.15, 0.21))
     }
 
@@ -438,9 +480,13 @@ class NativeEngineTest {
     }
 
     @Test
-    fun backgroundVideoMagicBytesRecognizeMp4AndEbmlContainers() {
+    fun backgroundVideoMagicBytesRecognizeMp4EbmlAndAviContainers() {
         assertTrue(isVideoMagicBytes(byteArrayOf(0, 0, 0, 24, 102, 116, 121, 112)))
         assertTrue(isVideoMagicBytes(byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte())))
+        assertTrue(isVideoMagicBytes(byteArrayOf(
+            'R'.code.toByte(), 'I'.code.toByte(), 'F'.code.toByte(), 'F'.code.toByte(),
+            0, 0, 0, 0, 'A'.code.toByte(), 'V'.code.toByte(), 'I'.code.toByte(), ' '.code.toByte()
+        )))
         assertFalse(isVideoMagicBytes(byteArrayOf(0, 0, 0, 0, 1, 2, 3, 4)))
     }
 
@@ -503,6 +549,17 @@ class NativeEngineTest {
                 AudioPcmMath.foldDownDivisor(8, true),
             folded(eight, true), 0.00001f
         )
+    }
+
+    @Test
+    fun pcmHistoryRetainsEightSamplesAndShiftsShortBuffersWithoutLosingOldFrames() {
+        val history = PcmSampleHistory()
+        history.capture(10) { frame, channel -> (frame + channel * 100).toFloat() }
+        assertEquals((2..9).map { it.toFloat() }, history.samplesForChannel(0).toList())
+        assertEquals((102..109).map { it.toFloat() }, history.samplesForChannel(1).toList())
+        history.capture(3) { frame, channel -> (200 + frame + channel * 100).toFloat() }
+        assertEquals(listOf(5f, 6f, 7f, 8f, 9f, 200f, 201f, 202f), history.samplesForChannel(0).toList())
+        assertEquals(listOf(105f, 106f, 107f, 108f, 109f, 300f, 301f, 302f), history.samplesForChannel(1).toList())
     }
 
     @Test

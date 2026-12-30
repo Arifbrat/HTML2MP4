@@ -39,15 +39,22 @@ data class AudioEncodeResult(
 )
 
 internal class PcmSampleHistory {
-    private val samples = Array(2) { FloatArray(4) }
+    private val samples = Array(2) { FloatArray(8) }
 
     fun samplesForChannel(channel: Int): FloatArray = samples[channel.coerceIn(0, 1)]
 
     fun capture(frameCount: Int, sample: (Int, Int) -> Float) {
         if (frameCount <= 0) return
         for (channel in 0..1) {
-            for (index in 0 until 4) {
-                samples[channel][index] = sample((frameCount - 4 + index).coerceAtLeast(0), channel)
+            if (frameCount >= 8) {
+                val first = frameCount - 8
+                for (index in 0 until 8) samples[channel][index] = sample(first + index, channel)
+            } else {
+                val retained = 8 - frameCount
+                System.arraycopy(samples[channel], frameCount, samples[channel], 0, retained)
+                for (index in 0 until frameCount) {
+                    samples[channel][retained + index] = sample(index, channel)
+                }
             }
         }
     }
@@ -118,7 +125,7 @@ internal object AudioPcmMath {
         fun read(index: Int): Float {
             if (index < 0) {
                 val previous = historySamples ?: return sampleAt(0)
-                return previous[(4 + index).coerceIn(0, 3)]
+                return previous[(8 + index).coerceIn(0, 7)]
             }
             return sampleAt(index.coerceAtMost(frameCount - 1))
         }

@@ -42,7 +42,7 @@ jobs:
       - name: Test PNG pixel comparison utility
         run: |
           python3 -m pip install --disable-pip-version-check "Pillow>=10,<13"
-          python3 -m unittest discover -s scripts/tests -p "test_*.py" -v
+          python3 -m unittest discover -s scripts/tests
 
       - name: Decode release signing key
         if: env.HAS_RELEASE_SIGNING == 'true' && github.ref == 'refs/heads/main'
@@ -61,9 +61,17 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: gradle --no-daemon lintRelease assembleRelease
 
-      - name: Build debug APK for native branch or unsigned main configuration
+      - name: Gradle lintDebug
         if: (github.ref == 'refs/heads/native-offline-export-engine') || (github.ref == 'refs/heads/main' && env.HAS_RELEASE_SIGNING != 'true')
-        run: gradle --no-daemon lintDebug testDebugUnitTest assembleDebug
+        run: gradle --no-daemon lintDebug
+
+      - name: Gradle testDebugUnitTest
+        if: (github.ref == 'refs/heads/native-offline-export-engine') || (github.ref == 'refs/heads/main' && env.HAS_RELEASE_SIGNING != 'true')
+        run: gradle --no-daemon testDebugUnitTest
+
+      - name: Gradle assembleDebug
+        if: (github.ref == 'refs/heads/native-offline-export-engine') || (github.ref == 'refs/heads/main' && env.HAS_RELEASE_SIGNING != 'true')
+        run: gradle --no-daemon assembleDebug
 
       - name: Select APK for GitHub Release
         if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/native-offline-export-engine'
