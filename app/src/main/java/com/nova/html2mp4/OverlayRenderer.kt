@@ -678,9 +678,6 @@ class OverlayRenderer(context: Context) {
     fun stageTransformAt(timeSec: Double, config: ExportConfig, timeline: ExactTimeline): StageTransform =
         fxRenderer.stageTransformAt(timeSec, config, timeline.sequenceDurationSec, timeline.outroStartAt)
 
-    fun stageScaleAt(timeSec: Double, config: ExportConfig, timeline: ExactTimeline): Float =
-        fxRenderer.stageTransformAt(timeSec, config, timeline.sequenceDurationSec, timeline.outroStartAt).scale
-
     fun release() {
         fxBitmap?.recycle()
         fxBitmap = null

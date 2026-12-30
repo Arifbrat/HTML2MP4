@@ -9,7 +9,6 @@ internal object HdrToneMapping {
     const val TRANSFER_PQ = 6
     const val TRANSFER_HLG = 7
     const val TRANSFER_SDR = 3
-    const val STANDARD_BT2020 = 6
 
     fun isHdrTransfer(transfer: Int?): Boolean =
         transfer == TRANSFER_PQ || transfer == TRANSFER_HLG
