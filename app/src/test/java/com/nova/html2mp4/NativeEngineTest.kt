@@ -659,6 +659,16 @@ class NativeEngineTest {
     }
 
     @Test
+    fun glyphTransitionsStayHiddenOnPausedSeekFrames() {
+        val pausedTimeSec = 5.0
+        val playingSmooth = 0f
+        assertEquals(0f, TransportGlyphTransition.playOpacity(pausedTimeSec, playingSmooth, false), 0f)
+        assertEquals(0f, TransportGlyphTransition.playScale(pausedTimeSec, playingSmooth, false), 0f)
+        assertEquals(0f, TransportGlyphTransition.primaryFillGlow(pausedTimeSec, playingSmooth, false), 0f)
+        assertEquals(0f, TransportGlyphTransition.primaryBorder(pausedTimeSec, playingSmooth, false), 0f)
+    }
+
+    @Test
     fun lrcBlurFastPathThresholdAndInterOpticalSizeCacheKeysAreStable() {
         assertTrue(0.049f < LrcPerspectiveRenderer.BLUR_FAST_PATH_THRESHOLD)
         assertTrue(0.05f >= LrcPerspectiveRenderer.BLUR_FAST_PATH_THRESHOLD)
