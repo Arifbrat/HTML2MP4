@@ -1927,8 +1927,8 @@ class MainActivity : androidx.activity.ComponentActivity() {
         ) return true
         return runCatching {
             val header = ByteArray(16)
+            var offset = 0
             contentResolver.openInputStream(uri)?.use { stream ->
-                var offset = 0
                 while (offset < header.size) {
                     val count = stream.read(header, offset, header.size - offset)
                     if (count <= 0) break
@@ -2128,7 +2128,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
                         true
                     } else false
                 }
-                else -> false                else -> false
+                else -> false
             }
         }
     }

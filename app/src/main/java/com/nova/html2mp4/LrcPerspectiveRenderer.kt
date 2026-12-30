@@ -612,11 +612,11 @@ class LrcPerspectiveRenderer(private val context: Context) {
         val downsampleFactor = blurDownsampleFactor.coerceAtLeast(2)
         drawBlurPass(
             blurTextures[0], blurFramebuffers[1], blurSmallWidth, blurSmallHeight,
-            1f, 0f, currentBlurPx * 0.5f, 1.5f, false
+            1f, 0f, max(0.05f, currentBlurPx * 0.5f), 1.5f, false
         )
         drawBlurPass(
             blurTextures[1], blurFramebuffers[2], blurSmallWidth, blurSmallHeight,
-            0f, 1f, currentBlurPx * (0.5f / downsampleFactor),
+            0f, 1f, max(0.05f, currentBlurPx * (0.5f / downsampleFactor)),
             1.5f / downsampleFactor, false
         )
         drawBlurPass(
