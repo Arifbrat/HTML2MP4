@@ -32,7 +32,7 @@ internal fun backgroundVideoFrameSlotUs(
     if (!sequenceTimeSec.isFinite() || !durationSec.isFinite() || durationSec <= 0.0) return 0L
     val safeFps = fps.coerceAtLeast(1)
     val loopTime = ((sequenceTimeSec % durationSec) + durationSec) % durationSec
-    return (floor(loopTime * safeFps) / safeFps * 1_000_000.0).toLong()
+    return (floor(loopTime * safeFps + 1e-7) / safeFps * 1_000_000.0).toLong()
 }
 
 /**
@@ -322,7 +322,7 @@ class BgVideoFrameReader(
         val slot = backgroundVideoFrameSlotUs(sequenceTimeSec, durationSec, fps = 30)
         if (cachedFallbackSlot == slot) return cachedFallbackFrame
         val now = SystemClock.elapsedRealtime()
-        if (cachedFallbackFrame != null && now - lastFallbackQueryElapsed < 100L) {
+        if (cachedFallbackFrame != null && now - lastFallbackQueryElapsed < 25L) {
             return cachedFallbackFrame
         }
         lastFallbackQueryElapsed = now

@@ -265,6 +265,7 @@ class NativeEngineTest {
         assertEquals(0L, backgroundVideoFrameSlotUs(0.0, 12.0))
         assertEquals(16_666L, backgroundVideoFrameSlotUs(1.0 / 60.0, 12.0))
         assertEquals(33_333L, backgroundVideoFrameSlotUs(1.0 / 30.0, 12.0))
+        assertEquals(33_333L, backgroundVideoFrameSlotUs(2.0 / 60.0, 12.0))
         assertEquals(0L, backgroundVideoFrameSlotUs(12.0, 12.0))
         assertEquals(16_666L, backgroundVideoFrameSlotUs(12.0 + 1.0 / 60.0, 12.0))
     }

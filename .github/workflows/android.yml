@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: html2mp4-build
+  group: html2mp4-build-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:

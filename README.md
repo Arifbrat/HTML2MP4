@@ -19,9 +19,9 @@ Requirements: JDK 17, Android SDK for compile SDK 35, and Gradle 8.9.
 
 ```bash
 python3 scripts/validate_html.py
-./gradlew lintDebug
-./gradlew testDebugUnitTest
-./gradlew assembleDebug
+gradle --no-daemon lintDebug
+gradle --no-daemon testDebugUnitTest
+gradle --no-daemon assembleDebug
 ```
 
 The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`.

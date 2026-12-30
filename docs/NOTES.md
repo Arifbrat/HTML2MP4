@@ -29,9 +29,9 @@ Run all required validation gates before considering a change complete:
 ```bash
 python3 scripts/validate_html.py
 python3 -m unittest discover -s scripts/tests
-./gradlew lintDebug
-./gradlew testDebugUnitTest
-./gradlew assembleDebug
+gradle --no-daemon lintDebug
+gradle --no-daemon testDebugUnitTest
+gradle --no-daemon assembleDebug
 ```
 
 For visual acceptance, render reference and native frames at the same resolution and timeline positions, then compare image diffs. Record remaining GPU, font-rasterization, codec and color-pipeline differences rather than claiming universal pixel identity.
