@@ -38,7 +38,7 @@ For visual acceptance, render reference and native frames at the same resolution
 
 ## Fallback intro compositing note
 
-- When I-04 is disabled, the fallback intro is not yet rendered as one shared offscreen FBO containing the card, edge, shadow and overlay. The native path still composes the GLES base scene and Canvas/LRC overlay passes separately. Blurring those layers together changes z-order and edge/shadow sampling, so this remains a separately calibrated visual task rather than an unverified refactor. A 1:1 claim is deferred until paired Chromium/native frame captures are compared.
+- When `fxIntroEnabled` is false (the 0–0.85 s fallback intro), the card, edge, shadow and overlay are not yet rendered and blurred together in one shared offscreen FBO. The native path still composes the GLES base scene and Canvas/LRC overlay passes separately. Blurring those layers together changes z-order and edge/shadow sampling, so this remains a separately calibrated visual task rather than an unverified refactor. A 1:1 claim is deferred until paired Chromium/native frame captures are compared.
 
 ## Intentional HTML/native differences and platform limits
 
