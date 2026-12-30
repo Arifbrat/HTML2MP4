@@ -34,6 +34,25 @@ class NativeEngineTest {
     }
 
     @Test
+    fun lrcLinesInsideIntroWaitUntilTheConfiguredIntroEnds() {
+        assertEquals(2.15, lrcTransitionStartAt(1.25, 0.0, 2.15), 0.000001)
+        assertEquals(0.85, lrcTransitionStartAt(0.40, 0.0, 0.85), 0.000001)
+        assertEquals(2.15, lrcTransitionStartAt(2.15, 0.0, 2.15), 0.000001)
+        assertEquals(3.40, lrcTransitionStartAt(3.40, 0.0, 2.15), 0.000001)
+    }
+
+    @Test
+    fun lrcWordShadowGeometryMatchesReferenceCssValues() {
+        assertEquals(26f, LrcTextShadowStyle.ACCENT_GLOW_BLUR_CSS_PX, 0.0001f)
+        assertEquals(0.20f, LrcTextShadowStyle.ACCENT_GLOW_ALPHA, 0.0001f)
+        assertEquals(34f, LrcTextShadowStyle.DEPTH_BLUR_CSS_PX, 0.0001f)
+        assertEquals(0.48f, LrcTextShadowStyle.DEPTH_ALPHA, 0.0001f)
+        assertEquals(6f, LrcTextShadowStyle.DEPTH_OFFSET_Y_CSS_PX, 0.0001f)
+        assertFalse(lrcBlurUsesGaussianFbo(0.049f))
+        assertTrue(lrcBlurUsesGaussianFbo(0.05f))
+    }
+
+    @Test
     fun lrcBlurUsesSharpFastPathBelowThresholdAndGaussianFboAtThreshold() {
         assertFalse(lrcBlurUsesGaussianFbo(0f))
         assertFalse(lrcBlurUsesGaussianFbo(0.049f))

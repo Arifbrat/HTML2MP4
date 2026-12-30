@@ -405,7 +405,8 @@ class OfflineExportEngine(
                         timeline.safeClipStartSec,
                         lyrics,
                         config.formatMode,
-                        timeline.isIntroFrame(time)
+                        timeline.isIntroFrame(time),
+                        timeline.introActiveDur
                     )
                 } else 1
                 val transform = overlays.stageTransformAt(time, config, timeline)

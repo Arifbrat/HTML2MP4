@@ -4,7 +4,7 @@
 
 1. `MainActivity` imports user-selected media into app-private storage and prepares the preview.
 2. `ExactTimeline` defines the frame, audio-sample, intro, outro, fade and silent-tail timing.
-3. `AudioTrackProcessor` decodes the selected track, converts it to 48 kHz stereo PCM, computes EQ features and encodes AAC-LC.
+3. `AudioTrackProcessor` decodes the selected track, converts it to 48 kHz stereo PCM, computes EQ features and encodes AAC-LC. The codec output format is passed to `MediaMuxer` unchanged; on API 30+ optional `encoder-delay` and `encoder-padding` frame counts are logged when reported. The engine does not hard-code a universal priming trim because AAC delay is encoder-specific; negative encoder PTS values alone are rebased to zero.
 4. `BgVideoFrameReader` supplies background frames when a video background is selected.
 5. `OverlayRenderer`, `LrcPerspectiveRenderer` and `FxOverlayRenderer` render the UI layers.
 6. `LiquidGlassShader` composites the scene with OpenGL ES 3.0.
@@ -24,11 +24,13 @@
 
 ## Validation
 
-Run all three gates before considering a change complete:
+Run all required validation gates before considering a change complete:
 
 ```bash
 python3 scripts/validate_html.py
+python3 -m unittest discover -s scripts/tests
 ./gradlew lintDebug
+./gradlew testDebugUnitTest
 ./gradlew assembleDebug
 ```
 

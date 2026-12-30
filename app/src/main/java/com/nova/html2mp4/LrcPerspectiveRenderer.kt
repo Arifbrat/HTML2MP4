@@ -18,6 +18,28 @@ import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
+
+internal object LrcTextShadowStyle {
+    const val ACCENT_GLOW_BLUR_CSS_PX = 26f
+    const val ACCENT_GLOW_ALPHA = 0.20f
+    const val DEPTH_BLUR_CSS_PX = 34f
+    const val DEPTH_ALPHA = 0.48f
+    const val DEPTH_OFFSET_Y_CSS_PX = 6f
+}
+
+internal fun lrcTransitionStartAt(
+    activeLineTimeSec: Double,
+    clipStartSec: Double,
+    introDurationSec: Double
+): Double {
+    val introEnd = clipStartSec + introDurationSec.coerceAtLeast(0.0)
+    return if (activeLineTimeSec > clipStartSec && activeLineTimeSec < introEnd) {
+        introEnd
+    } else {
+        activeLineTimeSec
+    }
+}
 
 /**
  * T07 (3D rotateX flip) + W18 (3D depth Z=-260px gather) LRC renderer.
@@ -140,7 +162,8 @@ class LrcPerspectiveRenderer(private val context: Context) {
         cardAlpha: Float = 1f,
         instantMode: Boolean = false,
         freezeTransitions: Boolean = false,
-        cardBlurPx: Float = 0f
+        cardBlurPx: Float = 0f,
+        introDurationSec: Double = ExactTimeline.INTRO_DUR
     ) {
         if (!initialized || !visible || lines.isEmpty() || cardAlpha <= 0.001f) return
         currentBlurPx = cardBlurPx.coerceIn(0f, 48f)
@@ -153,10 +176,9 @@ class LrcPerspectiveRenderer(private val context: Context) {
         val activeLine = lines[active]
         val nextLine = lines.getOrNull(active + 1)
         val lineDuration = nextLine?.let { max(1.0, it.timeSec - activeLine.timeSec) } ?: 3.6
-        val transitionStart = if (
-            activeLine.timeSec > clipStartSec &&
-            activeLine.timeSec - clipStartSec < INTRO_TRANSITION_GATE_SEC
-        ) clipStartSec + INTRO_TRANSITION_GATE_SEC else activeLine.timeSec
+        val transitionStart = lrcTransitionStartAt(
+            activeLine.timeSec, clipStartSec, introDurationSec
+        )
         val currentElapsed = (lyricTime - transitionStart).coerceAtLeast(0.0)
         val isInitialAtStart = activeLine.timeSec <= clipStartSec
         val previous = if (!instantMode && active > 0 && shouldUsePreviousLrcLine(
@@ -523,12 +545,27 @@ class LrcPerspectiveRenderer(private val context: Context) {
         val drawBaseline = bitmapH * 0.5f - (metrics.ascent + metrics.descent) * 0.5f
 
         // Draw the blurred glyph masks at visible alpha, then one sharp white glyph pass.
-        paint.color = Color.argb(51, Color.red(accent), Color.green(accent), Color.blue(accent))
-        paint.maskFilter = BlurMaskFilter(cssBlurToSkiaRadius(26f, scale), BlurMaskFilter.Blur.NORMAL)
+        paint.color = Color.argb(
+            (LrcTextShadowStyle.ACCENT_GLOW_ALPHA * 255f).roundToInt(),
+            Color.red(accent), Color.green(accent), Color.blue(accent)
+        )
+        paint.maskFilter = BlurMaskFilter(
+            cssBlurToSkiaRadius(LrcTextShadowStyle.ACCENT_GLOW_BLUR_CSS_PX, scale),
+            BlurMaskFilter.Blur.NORMAL
+        )
         canvas.drawText(word, drawX, drawBaseline, paint)
-        paint.color = Color.argb(122, 0, 0, 0)
-        paint.maskFilter = BlurMaskFilter(cssBlurToSkiaRadius(34f, scale), BlurMaskFilter.Blur.NORMAL)
-        canvas.drawText(word, drawX, drawBaseline + 6f * scale, paint)
+        paint.color = Color.argb(
+            (LrcTextShadowStyle.DEPTH_ALPHA * 255f).roundToInt(), 0, 0, 0
+        )
+        paint.maskFilter = BlurMaskFilter(
+            cssBlurToSkiaRadius(LrcTextShadowStyle.DEPTH_BLUR_CSS_PX, scale),
+            BlurMaskFilter.Blur.NORMAL
+        )
+        canvas.drawText(
+            word, drawX,
+            drawBaseline + LrcTextShadowStyle.DEPTH_OFFSET_Y_CSS_PX * scale,
+            paint
+        )
         paint.maskFilter = null
         paint.color = Color.WHITE
         canvas.drawText(word, drawX, drawBaseline, paint)
@@ -611,7 +648,6 @@ class LrcPerspectiveRenderer(private val context: Context) {
     companion object {
         private const val EXIT_DUR_SEC = 0.21
         private const val ENTER_DUR_SEC = 0.62
-        private const val INTRO_TRANSITION_GATE_SEC = 2.15
         private const val WORD_DUR_SEC = 0.58
         internal const val BLUR_FAST_PATH_THRESHOLD = 0.05f
         private const val LETTER_SPACING_EM = -0.032f
@@ -627,14 +663,18 @@ class LrcPerspectiveRenderer(private val context: Context) {
             clipStartSec: Double,
             lines: List<LyricLine>,
             formatMode: VideoFormatMode,
-            freezeTransitions: Boolean = false
+            freezeTransitions: Boolean = false,
+            introDurationSec: Double = ExactTimeline.INTRO_DUR
         ): Int {
             if (lines.isEmpty()) return 1
             val lyricTime = clipStartSec + if (freezeTransitions) 0.0 else sequenceTimeSec
             val active = lines.indexOfLast { it.timeSec <= lyricTime }
             if (active < 0) return 1
+            val transitionStart = lrcTransitionStartAt(
+                lines[active].timeSec, clipStartSec, introDurationSec
+            )
             val selectedLine = if (shouldUsePreviousLrcLine(
-                    active, lines[active].timeSec, lyricTime, clipStartSec, EXIT_DUR_SEC
+                    active, transitionStart, lyricTime, clipStartSec, EXIT_DUR_SEC
                 )
             ) lines[active - 1] else lines[active]
             val words = selectedLine.text.trim().split(WHITESPACE).filter { it.isNotEmpty() }

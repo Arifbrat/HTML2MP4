@@ -189,7 +189,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 seek.progress = (previewTimeSec * 100.0).toInt().coerceIn(0, seek.max)
             }
             val trackEndReached = previewTrackDurationSec > 0.0 &&
-                readClipStart() + previewTimeSec >= previewTrackDurationSec
+                readClipStart() + previewTimeSec >= previewTrackDurationSec - 0.001
             if (trackEndReached) {
                 runCatching { mediaPlayer?.setVolume(0f, 0f) }
                 runCatching { mediaPlayer?.pause() }
@@ -375,8 +375,6 @@ class MainActivity : androidx.activity.ComponentActivity() {
         // Drop Java references and let the native bitmap storage be reclaimed by GC.
         coverBitmap = null
         bgBitmap = null
-        previewRenderer?.clearExternalBitmaps()
-        previewRenderer?.cancelAudioAnalysis()
         cleanupExecutor.shutdown()
         mediaIoExecutor.shutdownNow()
         mediaImportExecutor.shutdownNow()
@@ -405,6 +403,8 @@ class MainActivity : androidx.activity.ComponentActivity() {
     private fun disposePreviewSurface() {
         val surface = previewSurface
         val renderer = previewRenderer
+        renderer?.cancelAudioAnalysis()
+        renderer?.clearExternalBitmaps()
         if (surface != null) {
             if (renderer != null && previewSurfaceActive) {
                 runCatching {
@@ -1062,7 +1062,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 val lyricRowCount = if (hasLrc) {
                     LrcPerspectiveRenderer.estimateRowCount(
                         this@MainActivity, w, h, t, timeline.safeClipStartSec,
-                        activeLyrics, cfg.formatMode, timeline.isIntroFrame(t)
+                        activeLyrics, cfg.formatMode, timeline.isIntroFrame(t), timeline.introActiveDur
                     )
                 } else 1
 
@@ -1707,10 +1707,10 @@ class MainActivity : androidx.activity.ComponentActivity() {
 
         try {
             if (!player.isPlaying) {
-                val requestedTrackMs = ((readClipStart() + previewTimeSec) * 1000.0)
-                    .toLong().coerceAtLeast(0L)
+                val requestedTrackSec = readClipStart() + previewTimeSec
+                val requestedTrackMs = (requestedTrackSec * 1000.0).toLong().coerceAtLeast(0L)
                 val knownDurationMs = (previewTrackDurationSec * 1000.0).toLong()
-                if (knownDurationMs > 0L && requestedTrackMs >= knownDurationMs) {
+                if (knownDurationMs > 0L && requestedTrackSec >= previewTrackDurationSec - 0.001) {
                     player.setVolume(0f, 0f)
                     runCatching { player.pause() }
                     previewStartPending = false

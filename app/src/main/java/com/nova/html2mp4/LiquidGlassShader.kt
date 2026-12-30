@@ -295,7 +295,8 @@ class LiquidGlassShader {
                 cardAlpha = cardAlpha,
                 instantMode = instantLrc,
                 freezeTransitions = timeSec < (if (config.fxIntroEnabled) ExactTimeline.INTRO_DUR else ExactTimeline.FALLBACK_INTRO_DUR),
-                cardBlurPx = cardBlur * cssScale
+                cardBlurPx = cardBlur * cssScale,
+                introDurationSec = if (config.fxIntroEnabled) ExactTimeline.INTRO_DUR else ExactTimeline.FALLBACK_INTRO_DUR
             )
         }
 

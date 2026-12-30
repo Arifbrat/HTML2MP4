@@ -8,6 +8,7 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.net.Uri
+import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import java.io.File
@@ -184,7 +185,23 @@ class AudioTrackProcessor(
                         }
                         index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                             check(!muxerStarted) { "AAC encoder format changed more than once." }
-                            audioTrackIndex = muxer!!.addTrack(codec.outputFormat)
+                            val outputFormat = codec.outputFormat
+                            val encoderDelayFrames = if (
+                                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                                outputFormat.containsKey(MediaFormat.KEY_ENCODER_DELAY)
+                            ) outputFormat.getInteger(MediaFormat.KEY_ENCODER_DELAY) else null
+                            val encoderPaddingFrames = if (
+                                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                                outputFormat.containsKey(MediaFormat.KEY_ENCODER_PADDING)
+                            ) outputFormat.getInteger(MediaFormat.KEY_ENCODER_PADDING) else null
+                            Log.i(
+                                "HTML2MP4",
+                                "AAC encoder priming metadata: delay=" + (encoderDelayFrames ?: "not reported") +
+                                    " frames, padding=" + (encoderPaddingFrames ?: "not reported") +
+                                    " frames; muxer receives the original output format."
+                            )
+                            // Preserve codec-specific delay/padding metadata; do not assume a fixed 1024-frame priming value.
+                            audioTrackIndex = muxer!!.addTrack(outputFormat)
                             muxer.start()
                             muxerStarted = true
                         }
