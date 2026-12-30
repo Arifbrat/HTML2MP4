@@ -479,6 +479,7 @@ class LrcPerspectiveRenderer(private val context: Context) {
         private const val EXIT_DUR_SEC = 0.21
         private const val ENTER_DUR_SEC = 0.62
         private const val WORD_DUR_SEC = 0.58
+        internal const val BLUR_FAST_PATH_THRESHOLD = 0.05f
         private const val LETTER_SPACING_EM = -0.032f
         internal const val INNER_PERSPECTIVE_DEPTH_RATIO = 920.0 / 720.0
         private val WHITESPACE = Regex("\\s+")
@@ -552,6 +553,11 @@ class LrcPerspectiveRenderer(private val context: Context) {
             uniform float uBlurPixels;
             out vec4 outColor;
             void main() {
+                if (uBlurPixels < 0.05) {
+                    vec4 sharp = texture(uTexture, vTexCoord);
+                    outColor = vec4(sharp.rgb * uOpacity, sharp.a * uOpacity);
+                    return;
+                }
                 vec2 texel = 1.0 / vec2(textureSize(uTexture, 0));
                 vec2 d = texel * clamp(uBlurPixels, 0.0, 48.0) * 0.65;
                 vec4 c = texture(uTexture, vTexCoord) * 0.25;

@@ -9,6 +9,12 @@ enum class ThemeMode(val label: String) { ARCTIC("Arktik Mavi"), ADAPTIVE("Albom
 enum class VideoFormatMode { PORTRAIT_916, LANDSCAPE_169 }
 enum class ExportResolution { HD_720, FHD_1080 }
 
+internal fun trimAndValidateText(value: String, maxLength: Int, label: String): String {
+    val trimmed = value.trim()
+    require(trimmed.length <= maxLength) { "$label $maxLength simvoldan uzun ola bilməz." }
+    return trimmed
+}
+
 internal fun isAllowedMediaUriScheme(scheme: String?): Boolean = scheme == "content" || scheme == "file"
 
 internal fun isCanonicalFileWithinRoot(candidate: File, root: File): Boolean = runCatching {
@@ -53,12 +59,12 @@ data class ExportConfig(
         }
 
     fun validated(): ExportConfig {
-        val cleanTitle = title.trim()
-        val cleanArtist = artist.trim()
-        val cleanHandle = outroHandle.trim()
-        val cleanButton = outroBtn.trim()
-        val cleanDoneButton = outroDoneBtn.trim()
-        val cleanCta = outroCta.trim()
+        val cleanTitle = trimAndValidateText(title, 100, "Musiqi adı")
+        val cleanArtist = trimAndValidateText(artist, 80, "Sənətçi adı")
+        val cleanHandle = trimAndValidateText(outroHandle, 30, "Səhifə adı")
+        val cleanButton = trimAndValidateText(outroBtn, 16, "Düymə mətni")
+        val cleanDoneButton = trimAndValidateText(outroDoneBtn, 18, "Düymə mətni")
+        val cleanCta = trimAndValidateText(outroCta, 80, "Alt yazı")
         require(audioUri != null) { "Tam ixrac üçün musiqi faylı seçilməlidir." }
         require(cleanTitle.length <= 100) { "Musiqi adı 100 simvoldan uzun ola bilməz." }
         require(cleanArtist.length <= 80) { "Sənətçi adı 80 simvoldan uzun ola bilməz." }

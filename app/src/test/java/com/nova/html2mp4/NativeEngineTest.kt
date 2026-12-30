@@ -266,6 +266,82 @@ class NativeEngineTest {
     }
 
     @Test
+    fun decoderCursorDoesNotAccumulateTruncated44100HzAacPtsDrift() {
+        val rate = 44_100
+        val framesPerBuffer = 1_024
+        var decodedFrames = 0L
+        var cursorUs = Double.NaN
+        repeat(240) {
+            val ptsUs = (decodedFrames.toDouble() * 1_000_000.0 / rate).toLong()
+            val startUs = AudioPcmMath.adjustBufferStartUs(ptsUs, cursorUs, rate)
+            val endUs = startUs + framesPerBuffer.toDouble() * 1_000_000.0 / rate
+            cursorUs = AudioPcmMath.advanceCursorUs(cursorUs, endUs)
+            decodedFrames += framesPerBuffer
+        }
+        val expectedUs = decodedFrames.toDouble() * 1_000_000.0 / rate
+        assertEquals(expectedUs, cursorUs, 2.0)
+    }
+
+    @Test
+    fun sevenPointOneFoldDownHasHeadroomForAllActiveChannelWeights() {
+        val leftDivisor = AudioPcmMath.foldDownDivisor(8, right = false)
+        val rightDivisor = AudioPcmMath.foldDownDivisor(8, right = true)
+        val activePeak = 1f + 0.70710678f + 2f * 0.70710678f
+        assertEquals(activePeak, leftDivisor, 0.0001f)
+        assertEquals(activePeak, rightDivisor, 0.0001f)
+        assertTrue(activePeak / leftDivisor <= 1f)
+        assertTrue(activePeak / rightDivisor <= 1f)
+    }
+
+    @Test
+    fun hoursFormattingAndMalformedTimeStringsAreHandled() {
+        assertEquals("1:00:00.00", TimeFormat.formatCentiseconds(3600.0))
+        assertEquals("2:03:04.56", TimeFormat.formatCentiseconds(7384.56))
+        assertTrue(TimeFormat.parse("1:2:3:4").isNaN())
+        assertTrue(TimeFormat.parse("1:61:03").isNaN())
+        assertTrue(TimeFormat.parse("1:60.00").isNaN())
+        assertTrue(TimeFormat.parse("-1:00").isNaN())
+    }
+
+    @Test
+    fun exportMetadataTrimsBeforeApplyingMaximumLength() {
+        assertEquals("Title", trimAndValidateText("   Title   ", 5, "Musiqi adı"))
+        assertTrue(runCatching {
+            trimAndValidateText(" 123456 ", 5, "Musiqi adı")
+        }.isFailure)
+    }
+
+    @Test
+    fun transportGlyphPlayShrinksAndPauseGrows() {
+        assertEquals(1f, TransportGlyphScale.play(0f), 0.0001f)
+        assertEquals(0.65f, TransportGlyphScale.play(1f), 0.0001f)
+        assertEquals(0.65f, TransportGlyphScale.pause(0f), 0.0001f)
+        assertEquals(1f, TransportGlyphScale.pause(1f), 0.0001f)
+    }
+
+    @Test
+    fun lrcBlurFastPathThresholdAndInterOpticalSizeCacheKeysAreStable() {
+        assertTrue(0.049f < LrcPerspectiveRenderer.BLUR_FAST_PATH_THRESHOLD)
+        assertTrue(0.05f >= LrcPerspectiveRenderer.BLUR_FAST_PATH_THRESHOLD)
+        assertEquals(140, InterFonts.cacheKey(14.01f))
+        assertEquals(140, InterFonts.cacheKey(14.04f))
+        assertEquals(141, InterFonts.cacheKey(14.06f))
+    }
+
+    @Test
+    fun fxShortThreeSecondClipUsesTimelineOutroStartRatherThanRecomputing() {
+        val timeline = ExactTimeline(
+            ExportConfig(clipDurationSec = 3.0, fxIntroEnabled = true, fxOutroEnabled = true),
+            3.0
+        )
+        assertEquals(
+            timeline.outroStartAt,
+            resolveOutroStartAt(3.0, timeline.outroStartAt),
+            0.000001
+        )
+    }
+
+    @Test
     fun layoutScaleMatchesReferenceDimensions() {
         assertEquals(2f, PlayerLayout.cssScale(720, 1280), 0.0001f)
         assertEquals(2f, PlayerLayout.cssScale(1280, 720), 0.0001f)

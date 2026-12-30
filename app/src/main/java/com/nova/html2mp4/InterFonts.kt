@@ -24,8 +24,11 @@ object InterFonts {
 
     private val cache = ConcurrentHashMap<Int, InterTypefaceSet>()
 
+    internal fun cacheKey(opticalSize: Float): Int =
+        (opticalSize.coerceIn(6f, 72f) * 10f).roundToInt()
+
     fun load(context: Context, opticalSize: Float = 14f): InterTypefaceSet {
-        val key = (opticalSize.coerceIn(6f, 72f) * 10f).roundToInt()
+        val key = cacheKey(opticalSize)
         return cache.computeIfAbsent(key) {
             val opsz = key / 10f
             val inter = runCatching {

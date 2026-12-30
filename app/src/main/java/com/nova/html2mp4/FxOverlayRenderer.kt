@@ -54,6 +54,11 @@ data class StageTransform(
     val blurPx: Float = 0f
 )
 
+internal fun resolveOutroStartAt(sequenceDurationSec: Double, timelineOutroStartAt: Double): Double =
+    timelineOutroStartAt.takeIf {
+        it.isFinite() && it >= 0.0 && it <= sequenceDurationSec
+    } ?: max(0.0, sequenceDurationSec - ExactTimeline.OUTRO_DUR)
+
 /**
  * Deterministic Android Canvas port of the supplied HTML I-04 and O-06 effects.
  * Renders in logical CSS coordinates scaled by min(width, height) / 360f so every
@@ -138,8 +143,9 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
                 blurPx = (10.0 * (1.0 - p)).toFloat()
             )
         }
-        if (config.fxOutroEnabled && timeSec >= outroStartAt) {
-            return StageTransform(scale = outroStageScale(timeSec - outroStartAt))
+        val resolvedOutroStart = resolveOutroStartAt(sequenceDurationSec, outroStartAt)
+        if (config.fxOutroEnabled && timeSec >= resolvedOutroStart) {
+            return StageTransform(scale = outroStageScale(timeSec - resolvedOutroStart))
         }
         return StageTransform()
     }

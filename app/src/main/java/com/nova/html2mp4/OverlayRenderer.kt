@@ -19,6 +19,11 @@ import kotlin.math.min
 internal fun cssBlurToSkiaRadius(cssBlur: Float, scale: Float = 1f): Float =
     max(0.1f, (0.5f * cssBlur * scale - 0.5f) / 0.57735f)
 
+internal object TransportGlyphScale {
+    fun play(morph: Float): Float = 1f - 0.35f * morph.coerceIn(0f, 1f)
+    fun pause(morph: Float): Float = 0.65f + 0.35f * morph.coerceIn(0f, 1f)
+}
+
 /**
  * Single source of truth for HTML CSS geometry scaled from logical CSS pixels
  * (min(w, h) / 360f) into export/preview pixel coordinates.
@@ -1310,7 +1315,7 @@ class OverlayRenderer(context: Context) {
         val morph = playMorphScale.coerceIn(0f, 1f)
         fun drawPlayGlyph(alpha: Float) {
             if (alpha <= 0.001f) return
-            val scale = 1f - 0.35f * morph
+            val scale = TransportGlyphScale.play(morph)
             val u = iconSize * scale / 24f
             p.style = Paint.Style.FILL
             p.color = Color.argb((alpha * 255f).toInt(), 246, 251, 255)
@@ -1331,7 +1336,7 @@ class OverlayRenderer(context: Context) {
         }
         fun drawPauseGlyph(alpha: Float) {
             if (alpha <= 0.001f) return
-            val scale = 0.65f + 0.35f * morph
+            val scale = TransportGlyphScale.pause(morph)
             val u = iconSize * scale / 24f
             p.style = Paint.Style.FILL
             p.color = Color.argb((alpha * 255f).toInt(), 242, 251, 255)
