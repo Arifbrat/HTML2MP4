@@ -440,6 +440,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
         if (surface != null && !previewSurfaceActive) {
             runCatching { surface.onResume() }
             previewSurfaceActive = true
+            runCatching { surface.requestRender() }
         }
     }
 
@@ -2092,6 +2093,13 @@ class MainActivity : androidx.activity.ComponentActivity() {
                         view.isPressed = false
                     }
                     false
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    handler.removeCallbacks(repeat)
+                    activeRepeatCallbacks.remove(repeat)
+                    if (repeated) updatePreviewConfig()
+                    view.isPressed = false
+                    true
                 }
                 MotionEvent.ACTION_UP -> {
                     handler.removeCallbacks(repeat)

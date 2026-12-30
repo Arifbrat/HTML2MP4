@@ -1161,7 +1161,6 @@ class OverlayRenderer(context: Context) {
 
         // Clipped rounded inset stroke keeps the shadow wrapped around groove ends.
         p.style = Paint.Style.STROKE
-        p.strokeWidth = max(1.5f * s, 1f)
         p.color = Color.BLACK
         p.strokeWidth = max(4f * s, 3f)
         p.setShadowLayer(
