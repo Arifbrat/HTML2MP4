@@ -42,6 +42,7 @@ class LrcPerspectiveRenderer(private val context: Context) {
     )
 
     private val cache = LinkedHashMap<String, WordTexture>(96, 0.75f, true)
+    private var currentBlurPx = 0f
     private var program = 0
     private var vao = 0
     private var vbo = 0
@@ -124,6 +125,7 @@ class LrcPerspectiveRenderer(private val context: Context) {
         cardBlurPx: Float = 0f
     ) {
         if (!initialized || !visible || lines.isEmpty() || cardAlpha <= 0.001f) return
+        currentBlurPx = cardBlurPx.coerceIn(0f, 48f)
         val lyricTime = clipStartSec + if (freezeTransitions) 0.0 else sequenceTimeSec
         val active = lines.indexOfLast { it.timeSec <= lyricTime }
         if (active < 0) return
@@ -298,7 +300,7 @@ class LrcPerspectiveRenderer(private val context: Context) {
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
         GLES30.glDisable(GLES30.GL_CULL_FACE)
         GLES30.glUniform1i(uTextureLoc, 0)
-        GLES30.glUniform1f(uBlurPxLoc, cardBlurPx.coerceIn(0f, 48f))
+        GLES30.glUniform1f(uBlurPxLoc, currentBlurPx)
 
         val stageOffsetYGl = -stageOffsetYCss * scale
         rows.forEachIndexed { rowIndex, row ->
