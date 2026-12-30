@@ -712,6 +712,12 @@ class OverlayRenderer(context: Context) {
     fun stageTransformAt(timeSec: Double, config: ExportConfig, timeline: ExactTimeline): StageTransform =
         fxRenderer.stageTransformAt(timeSec, config, timeline.sequenceDurationSec, timeline.outroStartAt)
 
+    fun clearAccentCache() {
+        accentCacheCover = null
+        accentCacheGeneration = 0
+        accentCachePalette = null
+    }
+
     fun release() {
         fxBitmap?.recycle()
         fxBitmap = null
@@ -722,8 +728,7 @@ class OverlayRenderer(context: Context) {
         overlayBitmap?.recycle()
         overlayBitmap = null
         overlayCanvas = null
-        accentCacheCover = null
-        accentCachePalette = null
+        clearAccentCache()
     }
 
     private fun obtainOverlayBitmap(width: Int, height: Int): Bitmap {
