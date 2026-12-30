@@ -902,6 +902,9 @@ class MainActivity : androidx.activity.ComponentActivity() {
             synchronized(mediaLock) {
                 externalCover = null
                 externalBg = null
+                pendingRecycle.forEach { bitmap ->
+                    if (!bitmap.isRecycled) bitmap.recycle()
+                }
                 pendingRecycle.clear()
             }
         }
