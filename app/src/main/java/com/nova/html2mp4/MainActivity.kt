@@ -714,11 +714,8 @@ class MainActivity : androidx.activity.ComponentActivity() {
             renderer.updateTime(previewTimeSec, previewPlaying)
         }
         if (audioUri != null && mediaPlayer == null) runCatching { resetPreviewPlayer() }
-        if (audioUri != null && (
-                previewRenderer?.audioFeaturesUri != audioUri ||
-                    previewRenderer?.audioFeatures.isNullOrEmpty() ||
-                    kotlin.math.abs((previewRenderer?.audioFeaturesClipStartSec ?: Double.NaN) - readClipStart()) > 0.005
-            )
+        if (audioUri != null &&
+            previewRenderer?.needsAudioFeatures(audioUri!!, readClipStart()) == true
         ) previewRenderer?.loadAudioFeatures(audioUri!!, readClipStart(), readDurationSec())
         if (isResumedState) resumePreviewSurface()
     }
@@ -822,6 +819,12 @@ class MainActivity : androidx.activity.ComponentActivity() {
         @Volatile private var suppressFx = false
 
         fun setSuppressFx(value: Boolean) { suppressFx = value }
+
+        fun needsAudioFeatures(uri: Uri, clipStartSec: Double): Boolean {
+            val start = clipStartSec.takeIf { it.isFinite() } ?: 0.0
+            return audioFeaturesUri != uri || audioFeatures.isEmpty() ||
+                kotlin.math.abs(audioFeaturesClipStartSec - start) > 0.005
+        }
 
         fun loadAudioFeatures(
             uri: Uri,
@@ -1856,10 +1859,9 @@ class MainActivity : androidx.activity.ComponentActivity() {
         previewRenderer?.updateConfig(buildConfig(false), lyrics)
         audioUri?.let { uri ->
             val clipStart = readClipStart()
-            val featuresStart = previewRenderer?.audioFeaturesClipStartSec ?: Double.NaN
-            if (previewRenderer?.audioFeaturesUri != uri ||
-                kotlin.math.abs(featuresStart - clipStart) > 0.005
-            ) previewRenderer?.loadAudioFeatures(uri, clipStart, readDurationSec())
+            if (previewRenderer?.needsAudioFeatures(uri, clipStart) == true) {
+                previewRenderer?.loadAudioFeatures(uri, clipStart, readDurationSec())
+            }
         }
         updateSeekBounds(computePreviewDurationSec())
         saveState()
