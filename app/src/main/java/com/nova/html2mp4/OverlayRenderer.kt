@@ -725,7 +725,7 @@ class OverlayRenderer(context: Context) {
         val eqTop = titleCenterY - layout.eqPillH * 0.5f
         drawEqPill(
             c, eqLeft, eqTop,
-            layout.eqPillW, layout.eqPillH, layout.eqBarW, layout.eqBarGap,
+            layout.eqPillW, layout.eqPillH, layout.eqPillPadX, layout.eqBarW, layout.eqBarGap,
             s, eq, playing, accent, accentBright
         )
 
@@ -849,7 +849,7 @@ class OverlayRenderer(context: Context) {
 
         drawEqPill(
             c, eqLeft, metaCenterY - layout.eqPillH * 0.5f,
-            layout.eqPillW, layout.eqPillH, layout.eqBarW, layout.eqBarGap,
+            layout.eqPillW, layout.eqPillH, layout.eqPillPadX, layout.eqBarW, layout.eqBarGap,
             s, eq, playing, accent, accentBright
         )
     }
@@ -933,7 +933,7 @@ class OverlayRenderer(context: Context) {
                 Shader.TileMode.CLAMP
             )
         }
-        c.drawRect(x - 2f * cssScale, layerTop, x + maxWidth, layerBottom, marqueeMask)
+        c.drawRect(x, layerTop, x + maxWidth, layerBottom, marqueeMask)
         marqueeMask.shader = null
         c.restoreToCount(layer)
     }
@@ -944,6 +944,7 @@ class OverlayRenderer(context: Context) {
         y: Float,
         w: Float,
         h: Float,
+        padX: Float,
         barW: Float,
         barGap: Float,
         s: Float,
@@ -981,7 +982,7 @@ class OverlayRenderer(context: Context) {
             null,
             Shader.TileMode.CLAMP
         )
-        c.drawRoundRect(insetRect, max(0f, radius - s), max(0f, radius - s), p)
+        c.drawRoundRect(insetRect, radius, radius, p)
         p.shader = null
         p.style = Paint.Style.FILL
 
@@ -1273,10 +1274,9 @@ class OverlayRenderer(context: Context) {
         val iconSize = primaryRadius * 2f * 0.42f
         val playAlpha = (1f - playMorphOpacity).coerceIn(0f, 1f)
         val pauseAlpha = playMorphOpacity.coerceIn(0f, 1f)
-        val morph = playMorphScale.coerceIn(0f, 1f)
         fun drawPlayGlyph(alpha: Float) {
             if (alpha <= 0.001f) return
-            val scale = 1f - 0.35f * morph
+            val scale = 0.65f + 0.35f * playMorphScale
             val u = iconSize * scale / 24f
             p.style = Paint.Style.FILL
             p.color = Color.argb((alpha * 255f).toInt(), 246, 251, 255)
@@ -1297,7 +1297,7 @@ class OverlayRenderer(context: Context) {
         }
         fun drawPauseGlyph(alpha: Float) {
             if (alpha <= 0.001f) return
-            val scale = 0.65f + 0.35f * morph
+            val scale = 0.65f + 0.35f * playMorphScale
             val u = iconSize * scale / 24f
             p.style = Paint.Style.FILL
             p.color = Color.argb((alpha * 255f).toInt(), 242, 251, 255)

@@ -111,17 +111,18 @@ def compare_files(
                 f"Expected {expected_size[0]}x{expected_size[1]}, "
                 f"got {reference_image.width}x{reference_image.height}."
             )
-        mode = "RGB" if ignore_alpha else "RGBA"
-        reference = reference_image.convert(mode)
-        rendered = rendered_image.convert(mode)
         metrics = compare_images(
-            reference,
-            rendered,
-            ignore_alpha=False,
+            reference_image,
+            rendered_image,
+            ignore_alpha=ignore_alpha,
             changed_threshold=changed_threshold,
         )
-        diff = ImageChops.difference(reference, rendered).copy()
+        diff = ImageChops.difference(
+            reference_image.convert("RGB" if ignore_alpha else "RGBA"),
+            rendered_image.convert("RGB" if ignore_alpha else "RGBA"),
+        )
         return metrics, diff
+
 
 def parse_size(value: str) -> tuple[int, int]:
     try:

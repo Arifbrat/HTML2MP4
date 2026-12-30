@@ -83,6 +83,9 @@ data class ExactTimeline(
     fun framePresentationTimeNs(frameIndex: Int): Long =
         presentationTimeNs(frameIndex.toLong())
 
+    fun audioPresentationTimeUs(samplesWritten: Long): Long =
+        samplesWritten * 1_000_000L / AUDIO_SAMPLE_RATE
+
     fun audioGainAt(sequenceTimeSec: Double): Float {
         if (sequenceTimeSec >= sequenceDurationSec) return 0f
         val remaining = if (trackDurationSec > 0.0) {
@@ -136,4 +139,6 @@ data class ExactTimeline(
         return max(0.0, playable - sequenceTimeSec)
     }
 
+    fun audioGainAtSample(sampleIndex: Long): Float =
+        audioGainAt(sampleIndex.toDouble() / AUDIO_SAMPLE_RATE)
 }

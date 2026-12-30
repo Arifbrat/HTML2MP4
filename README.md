@@ -40,7 +40,7 @@ The release build uses a persistent keystore when `ANDROID_KEYSTORE_PATH`, `ANDR
 
 ## Rendering fidelity
 
-The native renderer is being calibrated against the supplied HTML reference. The original `Referans.html` is present at the repository root and is read-only for native-engine work. Matching Chromium screenshots are not committed by default, so pixel-identical output cannot be independently verified until both renderers are captured with identical dimensions, DPR, assets and frozen timestamps. Even with those references, Android GPU, codec, font-rasterizer and color-pipeline differences may remain. A true pixel-diff acceptance run requires the original HTML and screenshots plus exported frames generated with matching dimensions, timestamps, assets and runtime conditions.
+The native renderer is being calibrated against the supplied HTML reference. The reference HTML itself and matching Chromium screenshots are not present in this branch, so pixel-identical output cannot yet be independently verified. Even with those references, Android GPU, codec, font-rasterizer and color-pipeline differences may remain. A true pixel-diff acceptance run requires the original HTML and screenshots plus exported frames generated with matching dimensions, timestamps, assets and runtime conditions.
 
 ## Releases
 
