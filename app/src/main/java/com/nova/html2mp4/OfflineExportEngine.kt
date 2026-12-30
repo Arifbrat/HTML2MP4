@@ -398,13 +398,13 @@ class OfflineExportEngine(
                 val eq = eqFrames.getOrElse(frame) { eqFrames.lastOrNull() ?: EqFrame(FloatArray(5) { 0.24f }, 0f) }
                 val lyricRowCount = if (hasLrc) {
                     LrcPerspectiveRenderer.estimateRowCount(
+                        context,
                         config.outputWidth,
                         config.outputHeight,
                         time,
                         timeline.safeClipStartSec,
                         lyrics,
                         config.formatMode,
-                        overlays.fonts.bold,
                         timeline.isIntroFrame(time)
                     )
                 } else 1

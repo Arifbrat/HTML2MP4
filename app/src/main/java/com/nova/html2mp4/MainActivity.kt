@@ -1061,8 +1061,8 @@ class MainActivity : androidx.activity.ComponentActivity() {
 
                 val lyricRowCount = if (hasLrc) {
                     LrcPerspectiveRenderer.estimateRowCount(
-                        w, h, t, timeline.safeClipStartSec, activeLyrics, cfg.formatMode, fonts.bold,
-                        timeline.isIntroFrame(t)
+                        this@MainActivity, w, h, t, timeline.safeClipStartSec,
+                        activeLyrics, cfg.formatMode, timeline.isIntroFrame(t)
                     )
                 } else 1
 

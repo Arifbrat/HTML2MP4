@@ -136,10 +136,14 @@ class LrcPerspectiveRenderer(private val context: Context) {
         val activeLine = lines[active]
         val nextLine = lines.getOrNull(active + 1)
         val lineDuration = nextLine?.let { max(1.0, it.timeSec - activeLine.timeSec) } ?: 3.6
-        val currentElapsed = (lyricTime - activeLine.timeSec).coerceAtLeast(0.0)
+        val transitionStart = if (
+            activeLine.timeSec > clipStartSec &&
+            activeLine.timeSec - clipStartSec < INTRO_TRANSITION_GATE_SEC
+        ) clipStartSec + INTRO_TRANSITION_GATE_SEC else activeLine.timeSec
+        val currentElapsed = (lyricTime - transitionStart).coerceAtLeast(0.0)
         val isInitialAtStart = activeLine.timeSec <= clipStartSec
-        val previous = if (!instantMode && shouldUsePreviousLrcLine(
-                active, activeLine.timeSec, lyricTime, clipStartSec, EXIT_DUR_SEC
+        val previous = if (!instantMode && active > 0 && shouldUsePreviousLrcLine(
+                active, transitionStart, lyricTime, clipStartSec, EXIT_DUR_SEC
             )
         ) lines[active - 1] else null
 
@@ -237,6 +241,7 @@ class LrcPerspectiveRenderer(private val context: Context) {
         if (words.isEmpty()) return
 
         val fontPx = layout.lyricFontPx
+        font = InterFonts.load(context, fontPx).bold
         paint.typeface = font
         paint.textSize = fontPx
         paint.letterSpacing = LETTER_SPACING_EM
@@ -299,7 +304,9 @@ class LrcPerspectiveRenderer(private val context: Context) {
         GLES30.glEnable(GLES30.GL_BLEND)
         GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA)
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
-        GLES30.glDisable(GLES30.GL_CULL_FACE)
+        GLES30.glEnable(GLES30.GL_CULL_FACE)
+        GLES30.glCullFace(GLES30.GL_BACK)
+        GLES30.glFrontFace(GLES30.GL_CCW)
         GLES30.glUniform1i(uTextureLoc, 0)
         GLES30.glUniform1f(uBlurPxLoc, currentBlurPx)
 
@@ -323,7 +330,7 @@ class LrcPerspectiveRenderer(private val context: Context) {
                     )
                 }
                 val wordScale = (0.54 + 0.46 * wordProgress).toFloat()
-                val z = (-260.0 * scale * (920.0 / 720.0) * (1.0 - wordProgress)).toFloat()
+                val z = (-260.0 * scale * INNER_PERSPECTIVE_DEPTH_RATIO * (1.0 - wordProgress)).toFloat()
                 val wordAlpha = alpha * wordProgress.toFloat()
                 if (wordAlpha > 0.001f) {
                     val wordCenterX = cursorX + tex.rawWidth * 0.5f
@@ -366,6 +373,7 @@ class LrcPerspectiveRenderer(private val context: Context) {
             }
         }
         GLES30.glBindVertexArray(0)
+        GLES30.glDisable(GLES30.GL_CULL_FACE)
         GLES30.glDisable(GLES30.GL_BLEND)
     }
 
@@ -478,6 +486,7 @@ class LrcPerspectiveRenderer(private val context: Context) {
     companion object {
         private const val EXIT_DUR_SEC = 0.21
         private const val ENTER_DUR_SEC = 0.62
+        private const val INTRO_TRANSITION_GATE_SEC = 2.15
         private const val WORD_DUR_SEC = 0.58
         internal const val BLUR_FAST_PATH_THRESHOLD = 0.05f
         private const val LETTER_SPACING_EM = -0.032f
@@ -486,13 +495,13 @@ class LrcPerspectiveRenderer(private val context: Context) {
 
         /** Computes active line wrap count on CPU so PlayerLayout matches HTML flexbox height. */
         fun estimateRowCount(
+            context: Context,
             width: Int,
             height: Int,
             sequenceTimeSec: Double,
             clipStartSec: Double,
             lines: List<LyricLine>,
             formatMode: VideoFormatMode,
-            boldTypeface: Typeface,
             freezeTransitions: Boolean = false
         ): Int {
             if (lines.isEmpty()) return 1
@@ -508,7 +517,7 @@ class LrcPerspectiveRenderer(private val context: Context) {
 
             val baseLayout = PlayerLayout.computeLrc(width, height, formatMode, 1)
             val measurePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
-                typeface = boldTypeface
+                typeface = InterFonts.load(context, baseLayout.lyricFontPx).bold
                 textSize = baseLayout.lyricFontPx
                 letterSpacing = LETTER_SPACING_EM
             }
