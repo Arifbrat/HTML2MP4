@@ -177,8 +177,18 @@ vec4 sampleLrcArt(vec2 pxCard, float zoom, float lod) {
   return textureLod(uCoverTex, cuv, lod);
 }
 
+vec3 blurLrcBackdrop(vec2 px, float blurBoost) {
+  float strength = clamp(blurBoost, 0.0, 10.0);
+  // Three overlapping Poisson radii approximate Chromium's broad 28px backdrop blur
+  // without aliasing the island edge to one sharply-defined sampling ring.
+  vec3 nearField = ambientField(px, 0.15 + strength * 0.16, 0.50);
+  vec3 midField = ambientField(px, 0.62 + strength * 0.24, 0.50);
+  vec3 farField = ambientField(px, 1.25 + strength * 0.32, 0.50);
+  return nearField * 0.18 + midField * 0.57 + farField * 0.25;
+}
+
 vec3 shadeLrcGlassIsland(vec2 px, vec2 pxCard, vec4 rect, float rad, float d, float cs, float blurBoost) {
-  vec3 blurred = cssSaturate(ambientField(px, 0.55 + blurBoost * 0.25, 0.50), 1.60);
+  vec3 blurred = cssSaturate(blurLrcBackdrop(px, blurBoost), 1.60);
   vec3 glass = mix(blurred, vec3(12.0, 16.0, 26.0) / 255.0, 0.48);
 
   vec2 boxSize = max(rect.zw * 2.0, vec2(1.0));
