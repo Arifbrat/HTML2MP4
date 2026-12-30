@@ -1,0 +1,53 @@
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from PIL import Image
+
+from compare_render_frames import compare_images
+
+
+class CompareRenderFramesTests(unittest.TestCase):
+    def test_identical_images_are_exact(self) -> None:
+        image = Image.new("RGBA", (8, 6), (22, 80, 140, 255))
+        metrics = compare_images(image, image.copy())
+        self.assertTrue(metrics["exact_match"])
+        self.assertEqual(0, metrics["changed_pixels"])
+        self.assertTrue(metrics["psnr_db"] == float("inf"))
+        self.assertAlmostEqual(1.0, metrics["ssim_global"], places=8)
+
+    def test_single_changed_pixel_is_counted_without_resizing(self) -> None:
+        reference = Image.new("RGBA", (8, 6), (0, 0, 0, 255))
+        rendered = reference.copy()
+        rendered.putpixel((3, 2), (16, 0, 0, 255))
+        metrics = compare_images(reference, rendered)
+        self.assertFalse(metrics["exact_match"])
+        self.assertEqual(1, metrics["changed_pixels"])
+        self.assertEqual(16, metrics["max_channel_error"])
+        self.assertGreater(metrics["psnr_db"], 0.0)
+
+    def test_alpha_can_be_excluded_explicitly(self) -> None:
+        reference = Image.new("RGBA", (2, 2), (50, 60, 70, 255))
+        rendered = reference.copy()
+        rendered.putpixel((0, 0), (50, 60, 70, 0))
+        self.assertFalse(compare_images(reference, rendered)["exact_match"])
+        self.assertTrue(compare_images(reference, rendered, ignore_alpha=True)["exact_match"])
+
+    def test_dimension_mismatch_is_rejected(self) -> None:
+        with self.assertRaisesRegex(ValueError, "resizing is disabled"):
+            compare_images(Image.new("RGB", (2, 2)), Image.new("RGB", (3, 2)))
+
+    def test_threshold_does_not_hide_large_channel_error(self) -> None:
+        reference = Image.new("RGB", (4, 4), (0, 0, 0))
+        rendered = reference.copy()
+        rendered.putpixel((1, 1), (2, 0, 0))
+        self.assertEqual(0, compare_images(reference, rendered, changed_threshold=2)["changed_pixels"])
+        self.assertEqual(1, compare_images(reference, rendered, changed_threshold=1)["changed_pixels"])
+
+
+if __name__ == "__main__":
+    unittest.main()
