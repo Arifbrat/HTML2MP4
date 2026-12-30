@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
+import android.graphics.ColorSpace
 import android.graphics.ImageDecoder
 import android.graphics.Color
 import android.graphics.Typeface
@@ -113,6 +114,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
     private var previewTimeSec = 0.0
     private var previewPlaying = false
     private var previewAudioComplete = false
+    private var userSeekingPreview = false
     private var previewAudioPrepared = false
     private var previewRecoveryAttempts = 0
     private var previewPreparing = false
@@ -147,6 +149,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
     private val handler = Handler(Looper.getMainLooper())
     private val cleanupExecutor = Executors.newSingleThreadExecutor()
     private val mediaIoExecutor = Executors.newFixedThreadPool(2)
+    private val audioAnalysisExecutor = Executors.newSingleThreadExecutor()
     private val mediaImportExecutor = ThreadPoolExecutor(
         2, 2, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue(8)
     )
@@ -188,12 +191,14 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 runCatching { player.currentPosition / 1000.0 - readClipStart() }.getOrNull()
             } else null
             val validMediaPositionSec = mediaPositionSec?.takeIf { it.isFinite() }?.coerceAtLeast(0.0)
-            if (validMediaPositionSec != null) {
-                previewTimeSec = validMediaPositionSec
-                previewStartOffset = previewTimeSec
-                previewStartRealtime = now
-            } else {
-                previewTimeSec = previewStartOffset + (now - previewStartRealtime) / 1000.0
+            if (!userSeekingPreview) {
+                if (validMediaPositionSec != null) {
+                    previewTimeSec = validMediaPositionSec
+                    previewStartOffset = previewTimeSec
+                    previewStartRealtime = now
+                } else {
+                    previewTimeSec = previewStartOffset + (now - previewStartRealtime) / 1000.0
+                }
             }
             val previewDuration = computePreviewDurationSec()
             if (previewAudioPrepared && previewTrackDurationSec > 0.0) {
@@ -204,7 +209,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
             }
             updateSeekBounds(previewDuration)
             val seek = seekPreview
-            if (seek != null) {
+            if (seek != null && !userSeekingPreview) {
                 seek.progress = (previewTimeSec * 100.0).toInt().coerceIn(0, seek.max)
             }
             val trackEndReached = previewTrackDurationSec > 0.0 &&
@@ -259,7 +264,6 @@ class MainActivity : androidx.activity.ComponentActivity() {
                     latestExportUri = uri?.let { Uri.parse(it) }
                     if (uri != null) preferences.edit().putString("report:" + uri, latestReport).apply()
                     preferences.edit().putString("latestReport", latestReport)
-                        .putString("latestExportUri", uri)
                         .putString("export_state", ExportService.STATE_DONE)
                         .apply()
                     toast("MP4 hazırdır.")
@@ -306,6 +310,10 @@ class MainActivity : androidx.activity.ComponentActivity() {
         super.onCreate(savedInstanceState)
         try {
             WindowCompat.setDecorFitsSystemWindows(window, false)
+            WindowCompat.getInsetsController(window, window.decorView).apply {
+                isAppearanceLightStatusBars = false
+                isAppearanceLightNavigationBars = false
+            }
             visualPickerLauncher = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
                 uri?.let { importPickedUri(it, pendingVisualRequest) }
             }
@@ -364,7 +372,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
             )
             receiverRegistered = true
         }
-        restoreExportStatus()
+        if (restoreExportStatus() && activeTab == TAB_HOME) renderHome()
     }
 
     override fun onPause() {
@@ -400,6 +408,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
         bgBitmap = null
         cleanupExecutor.shutdown()
         mediaIoExecutor.shutdownNow()
+        audioAnalysisExecutor.shutdownNow()
         mediaImportExecutor.shutdownNow()
         super.onDestroy()
     }
@@ -658,12 +667,12 @@ class MainActivity : androidx.activity.ComponentActivity() {
         val plusStep = pillButton("+0.01s") { changeStart(0.01); updatePreviewConfig() }
         installRepeatStep(minusStep, -0.01)
         installRepeatStep(plusStep, 0.01)
-        stepRow.addView(minusStep, LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(6) })
-        stepRow.addView(plusStep, LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(6) })
+        stepRow.addView(minusStep, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(6) })
+        stepRow.addView(plusStep, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(6) })
         stepRow.addView(pillButton("Cari yeri götür") {
             val seconds = mediaPlayer?.currentPosition?.div(1000.0) ?: previewTimeSec
             startField.setText(formatTimeCentiseconds(seconds))
-        }, LinearLayout.LayoutParams(0, dp(42), 1.3f))
+        }, LinearLayout.LayoutParams(0, dp(48), 1.3f))
         content.addView(startField)
         content.addView(stepRow, margin(0, 8, 0, 8))
         content.addView(pillButton("Seçilən yerdən dinlə") { playSelectedPosition() }, margin(0, 0, 0, 12))
@@ -686,7 +695,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 durationField.setText(if (item.second == 0.0) "0" else item.second.toInt().toString())
                 updateLiveSummary()
                 updatePreviewConfig()
-            }, LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(5) })
+            }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(5) })
         }
         content.addView(presets, margin(0, 8, 0, 10))
 
@@ -797,15 +806,27 @@ class MainActivity : androidx.activity.ComponentActivity() {
                         previewSurface?.requestRender()
                     }
                 }
-                override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+                override fun onStartTrackingTouch(seekBar: SeekBar?) {
+                    userSeekingPreview = true
+                }
                 override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                    userSeekingPreview = false
                     if (previewPlaying) {
                         val now = SystemClock.elapsedRealtime()
                         previewStartOffset = previewTimeSec
                         previewStartRealtime = now
                         previewSeekOverrideUntilRealtime = now + 200L
                         runCatching {
-                            mediaPlayer?.seekTo(((readClipStart() + previewTimeSec) * 1000.0).toLong(), MediaPlayer.SEEK_CLOSEST)
+                            val player = mediaPlayer
+                            val requestedTrackSec = readClipStart() + previewTimeSec
+                            player?.seekTo((requestedTrackSec * 1000.0).toLong(), MediaPlayer.SEEK_CLOSEST)
+                            if (previewAudioComplete && requestedTrackSec < previewTrackDurationSec - 0.001) {
+                                previewAudioComplete = false
+                                player?.setVolume(readVolume(), readVolume())
+                                player?.start()
+                                previewStartPending = true
+                                previewPlaybackConfirmedAt = 0L
+                            }
                         }
                     }
                     previewSurface?.requestRender()
@@ -840,7 +861,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
         private var videoReader: BgVideoFrameReader? = null
         private var videoReaderUri: Uri? = null
         private var failedVideoReaderUri: Uri? = null
-        private var fallbackBitmapLoading = false
+        @Volatile private var fallbackBitmapLoading = false
         private var playingSmoothValue = 0f
         private var surfaceWidth = 1
         private var surfaceHeight = 1
@@ -877,7 +898,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
             audioFeaturesClipStartSec = safeStart
             audioFeaturesDurationSec = safeDuration
             audioFeatures = emptyList()
-            audioFeatureFuture = mediaIoExecutor.submit {
+            audioFeatureFuture = audioAnalysisExecutor.submit {
                 val result = runCatching {
                     PreviewAudioFeatureLoader(this@MainActivity).load(
                         uri,
@@ -997,8 +1018,13 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 val readyShader = LiquidGlassShader()
                 readyShader.initialize(this@MainActivity)
                 shader = readyShader
-                if (ownedFallback == null && !fallbackBitmapLoading) {
-                    fallbackBitmapLoading = true
+                val shouldLoadFallback = synchronized(mediaLock) {
+                    if (ownedFallback == null && !fallbackBitmapLoading) {
+                        fallbackBitmapLoading = true
+                        true
+                    } else false
+                }
+                if (shouldLoadFallback) {
                     mediaIoExecutor.execute {
                         val generated = runCatching {
                             MediaParsers.createDefaultCover(512, InterFonts.load(this@MainActivity, 44f).light, InterFonts.load(this@MainActivity, 24f).regular)
@@ -1320,13 +1346,15 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 val result = runCatching {
                     val sourceName = runCatching { displayName(sourceUri) }
                         .getOrDefault(sourceUri.lastPathSegment ?: "media")
-                    val sourceMime = runCatching { contentResolver.getType(sourceUri) }.getOrNull().orEmpty()
-                    val backgroundIsVideo = requestCode == PICK_BACKGROUND &&
-                        isBackgroundVideoSource(sourceUri, sourceMime, sourceName)
-                    val localUri = copyPickedUriToAppStorage(
-                        sourceUri, requestCode, sourceName, sourceMime, backgroundIsVideo
-                    )
+                    val localUri = copyPickedUriToAppStorage(sourceUri, requestCode, sourceName)
                     try {
+                        val backgroundIsVideo = requestCode == PICK_BACKGROUND && isBackgroundVideoSource(localUri)
+                        if (requestCode == PICK_BACKGROUND && !backgroundIsVideo) {
+                            val importedFile = File(localUri.path ?: "")
+                            if (importedFile.length() > 25L * 1024L * 1024L) {
+                                throw IOException("Arxa fon şəkli 25 MB-dan böyük ola bilməz.")
+                            }
+                        }
                         val prepared = when (requestCode) {
                             PICK_AUDIO -> PreparedSelection(id3 = MediaParsers.readId3(this@MainActivity, localUri))
                             PICK_COVER -> PreparedSelection(bitmap = decodePreviewBitmap(localUri, 1024))
@@ -1408,7 +1436,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
         }
     }
 
-    private fun copyPickedUriToAppStorage(sourceUri: Uri, requestCode: Int, originalName: String, sourceMime: String, backgroundVideoHint: Boolean = false): Uri {
+    private fun copyPickedUriToAppStorage(sourceUri: Uri, requestCode: Int, originalName: String): Uri {
         val directory = File(filesDir, "selected-media")
         if (!directory.exists() && !directory.mkdirs()) {
             throw IOException("Tətbiqin yaddaşında media qovluğu yaratmaq mümkün olmadı.")
@@ -1428,14 +1456,10 @@ class MainActivity : androidx.activity.ComponentActivity() {
         val unique = UUID.randomUUID().toString()
         val target = File(directory, "$kind-$unique$suffix")
         val temporary = File(directory, target.name + ".part")
-        val isBackgroundVideo = requestCode == PICK_BACKGROUND && (backgroundVideoHint ||
-            sourceMime.startsWith("video/", ignoreCase = true) ||
-                extension in setOf("mp4", "webm", "mov", "m4v", "3gp", "mkv", "avi")
-            )
         val maxBytes = when (requestCode) {
             PICK_LRC -> 2L * 1024L * 1024L
             PICK_COVER -> 25L * 1024L * 1024L
-            PICK_BACKGROUND -> if (isBackgroundVideo) 512L * 1024L * 1024L else 25L * 1024L * 1024L
+            PICK_BACKGROUND -> 512L * 1024L * 1024L
             PICK_AUDIO -> 512L * 1024L * 1024L
             else -> 1024L * 1024L * 1024L
         }
@@ -1499,10 +1523,14 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 previewPlaybackConfirmedAt = 0L
                 previewRenderer?.setSuppressFx(false)
                 val id3 = prepared.id3
+                val importedTitle = id3?.title?.takeIf { it.isNotBlank() }
+                    ?: originalName.substringBeforeLast('.', originalName).take(100)
+                val importedArtist = id3?.artist?.takeIf { it.isNotBlank() } ?: "Luna Ray"
                 applyingTrackMetadata = true
-                titleEdit?.setText(id3?.title?.takeIf { it.isNotBlank() }
-                    ?: originalName.substringBeforeLast('.', originalName).take(100))
-                artistEdit?.setText(id3?.artist?.takeIf { it.isNotBlank() } ?: "Luna Ray")
+                if (titleEdit != null) titleEdit?.setText(importedTitle)
+                else preferences.edit().putString("title", importedTitle).apply()
+                if (artistEdit != null) artistEdit?.setText(importedArtist)
+                else preferences.edit().putString("artist", importedArtist).apply()
                 applyingTrackMetadata = false
                 if (coverUri == null) {
                     coverBitmap = id3?.cover
@@ -1554,6 +1582,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
     private fun decodePreviewBitmap(uri: Uri, maxEdge: Int): Bitmap {
         val source = ImageDecoder.createSource(contentResolver, uri)
         return ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            decoder.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
             val ratio = min(1.0, maxEdge.toDouble() / max(info.size.width, info.size.height).coerceAtLeast(1))
             decoder.setTargetSize(
                 max(1, (info.size.width * ratio).roundToInt()),
@@ -1841,9 +1870,9 @@ class MainActivity : androidx.activity.ComponentActivity() {
     private fun buildConfig(validate: Boolean): ExportConfig {
         val config = ExportConfig(
             audioUri = audioUri,
-            title = titleEdit?.text?.toString()?.takeIf { it.isNotBlank() }
+            title = titleEdit?.text?.toString()
                 ?: preferences.getString("title", "Midnight Echoes") ?: "Midnight Echoes",
-            artist = artistEdit?.text?.toString()?.takeIf { it.isNotBlank() }
+            artist = artistEdit?.text?.toString()
                 ?: preferences.getString("artist", "Luna Ray") ?: "Luna Ray",
             coverUri = coverUri,
             bgUri = bgUri,
@@ -1860,11 +1889,11 @@ class MainActivity : androidx.activity.ComponentActivity() {
             } else selectedDuration,
             fxIntroEnabled = introSwitch?.isChecked ?: true,
             fxOutroEnabled = outroSwitch?.isChecked ?: true,
-            outroHandle = handleEdit?.text?.toString()?.takeIf { it.isNotBlank() }
+            outroHandle = handleEdit?.text?.toString()
                 ?: preferences.getString("handle", "@midnight.vibes") ?: "@midnight.vibes",
-            outroBtn = buttonEdit?.text?.toString()?.takeIf { it.isNotBlank() }
+            outroBtn = buttonEdit?.text?.toString()
                 ?: preferences.getString("outroButton", "İzlə") ?: "İzlə",
-            outroDoneBtn = doneButtonEdit?.text?.toString()?.takeIf { it.isNotBlank() }
+            outroDoneBtn = doneButtonEdit?.text?.toString()
                 ?: preferences.getString("doneButton", "İzlənildi") ?: "İzlənildi",
             outroCta = ctaEdit?.text?.toString()
                 ?: preferences.getString("cta", "Yeni musiqilər üçün izləmədə qal") ?: "Yeni musiqilər üçün izləmədə qal",
@@ -1920,24 +1949,19 @@ class MainActivity : androidx.activity.ComponentActivity() {
         return uri
     }
 
-    private fun isBackgroundVideoSource(uri: Uri, mime: String, name: String): Boolean {
-        val extension = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
-        if (mime.startsWith("video/", ignoreCase = true) ||
-            extension in setOf("mp4", "webm", "mov", "m4v", "3gp", "mkv", "avi")
-        ) return true
-        return runCatching {
+    private fun isBackgroundVideoSource(localUri: Uri): Boolean = runCatching {
+        val path = localUri.path ?: return@runCatching false
+        File(path).inputStream().buffered().use { stream ->
             val header = ByteArray(16)
             var offset = 0
-            contentResolver.openInputStream(uri)?.use { stream ->
-                while (offset < header.size) {
-                    val count = stream.read(header, offset, header.size - offset)
-                    if (count <= 0) break
-                    offset += count
-                }
-            } ?: return@runCatching false
+            while (offset < header.size) {
+                val count = stream.read(header, offset, header.size - offset)
+                if (count <= 0) break
+                offset += count
+            }
             isVideoMagicBytes(header.copyOf(offset))
-        }.getOrDefault(false)
-    }
+        }
+    }.getOrDefault(false)
 
     private fun updatePreviewConfig() {
         previewRenderer?.updateConfig(buildConfig(false), lyrics)
@@ -1964,7 +1988,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
         userEditedTitle = preferences.getBoolean("userEditedTitle", false)
         userEditedArtist = preferences.getBoolean("userEditedArtist", false)
         latestReport = preferences.getString("latestReport", "") ?: ""
-        latestExportUri = preferences.getString("latestExportUri", null)?.let { Uri.parse(it) }
+        latestExportUri = preferences.getString("export_uri", null)?.let { Uri.parse(it) }
 
         val savedAudio = audioUri
         val savedCover = coverUri
@@ -2037,9 +2061,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
         startEdit?.let { editor.putString("clipStart", it.text.toString()) }
         introSwitch?.let { editor.putBoolean("intro", it.isChecked) }
         outroSwitch?.let { editor.putBoolean("outro", it.isChecked) }
-        editor.putString("latestReport", latestReport)
-            .putString("latestExportUri", latestExportUri?.toString())
-            .apply()
+        editor.putString("latestReport", latestReport).apply()
     }
 
     private fun cleanupSelectedMedia() {
@@ -2173,9 +2195,11 @@ class MainActivity : androidx.activity.ComponentActivity() {
         }
     }
 
-    private fun restoreExportStatus() {
+    private fun restoreExportStatus(): Boolean {
+        val previousReport = latestReport
+        val previousUri = latestExportUri
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-        val state = prefs.getString("export_state", null) ?: return
+        val state = prefs.getString("export_state", null) ?: return false
         val done = prefs.getInt("export_completed", 0)
         val total = prefs.getInt("export_total", 0)
         val message = prefs.getString("export_message", "") ?: ""
@@ -2205,6 +2229,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 if (latestReport.isBlank()) latestReport = if (state == ExportService.STATE_CANCELLED) "İxrac ləğv edildi." else "İxrac tamamlanmadı."
             }
         }
+        return previousReport != latestReport || previousUri != latestExportUri
     }
 
     private fun formatDuration(milliseconds: Long): String {
