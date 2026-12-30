@@ -318,9 +318,9 @@ class NativeEngineTest {
 
     @Test
     fun lrcPreviousLineIsNotSelectedAtClipStart() {
-        assertTrue(!shouldUsePreviousLrcLine(1, 0.0, 0.05, 0.0, 0.21))
-        assertTrue(shouldUsePreviousLrcLine(1, 4.0, 4.05, 0.0, 0.21))
-        assertTrue(!shouldUsePreviousLrcLine(0, 0.0, 0.05, 0.0, 0.21))
+        assertTrue(!shouldUsePreviousLrcLine(1, 0.0, 0.0, 0.05, 0.0, 2.15, 0.21))
+        assertTrue(shouldUsePreviousLrcLine(1, 3.8, 4.0, 4.05, 0.0, 2.15, 0.21))
+        assertTrue(!shouldUsePreviousLrcLine(0, 0.0, 0.0, 0.05, 0.0, 2.15, 0.21))
     }
 
     @Test

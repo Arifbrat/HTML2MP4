@@ -65,7 +65,6 @@ import java.util.concurrent.TimeUnit
 import java.util.UUID
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
-import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -830,7 +829,6 @@ class MainActivity : androidx.activity.ComponentActivity() {
         private var failedVideoReaderUri: Uri? = null
         private var fallbackBitmapLoading = false
         private var playingSmoothValue = 0f
-        private var lastSmoothFrameMs = 0L
         private var surfaceWidth = 1
         private var surfaceHeight = 1
         @Volatile private var suppressFx = false
@@ -1091,17 +1089,8 @@ class MainActivity : androidx.activity.ComponentActivity() {
                     overlays.stageTransformAt(t, cfg, timeline)
                 }
 
-                val smoothNow = SystemClock.elapsedRealtime()
-                val smoothDt = if (lastSmoothFrameMs == 0L) 1.0 / 60.0
-                    else (smoothNow - lastSmoothFrameMs).coerceIn(0L, 100L) / 1000.0
-                lastSmoothFrameMs = smoothNow
-                // Seeking while playing must not restart the play morph from zero.
-                val smoothTarget = if (activePlaying) {
-                    max(playingSmoothValue, timeline.playingSmoothAt(t).toFloat())
-                } else 0f
-                val smoothRate = if (smoothTarget > playingSmoothValue) 1.0 / 0.24 else 1.0 / 0.26
-                val smoothFactor = (1.0 - exp(-smoothRate * smoothDt)).toFloat()
-                playingSmoothValue += (smoothTarget - playingSmoothValue) * smoothFactor
+                // Use the same media-timeline easing as offline export; do not smooth twice.
+                playingSmoothValue = if (isPlayingNow) timeline.playingSmoothAt(t).toFloat() else 0f
 
                 val overlay = overlays.renderFrame(
                     width = w,
@@ -1143,7 +1132,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
                         backgroundTextureId = bgTextureId,
                         backgroundTextureWidth = videoReader?.textureWidth ?: 0,
                         backgroundTextureHeight = videoReader?.textureHeight ?: 0,
-                        animationClockSec = SystemClock.elapsedRealtime() / 1000.0
+                        animationClockSec = t
                     )
                 } finally {
                     // A frame has stopped using its captured textures; only now may old
