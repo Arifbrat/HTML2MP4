@@ -1377,7 +1377,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
                             )
                             else -> PreparedSelection()
                         }
-                        Triple(localUri, sourceName, sourceMime) to prepared
+                        Pair(localUri, sourceName) to prepared
                     } catch (error: Throwable) {
                         localUri.path?.let { File(it).delete() }
                         throw error
@@ -1397,7 +1397,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
                             return@runOnUiThread
                         }
                         result.onSuccess { (source, prepared) ->
-                            val (localUri, sourceName, sourceMime) = source
+                            val (localUri, sourceName) = source
                             runCatching {
                                 applyPickedUri(requestCode, localUri, sourceName, prepared)
                             }.onFailure {
