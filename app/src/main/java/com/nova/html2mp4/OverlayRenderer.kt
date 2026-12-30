@@ -537,14 +537,13 @@ internal object PlayerLayout {
  */
 class OverlayRenderer(context: Context) {
     private val appContext = context.applicationContext
-    val fonts: InterTypefaceSet = InterFonts.load(appContext, 24f)
     private val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG)
     private val marqueeMask = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
     }
     private val fxBitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private val fxRenderer = FxOverlayRenderer(appContext, fonts)
+    private val fxRenderer = FxOverlayRenderer(appContext)
     private var fxBitmap: Bitmap? = null
     private var fxCanvas: Canvas? = null
     private var introDissolveBitmap: Bitmap? = null
@@ -749,7 +748,6 @@ class OverlayRenderer(context: Context) {
         t: Double,
         timeline: ExactTimeline,
         eq: EqFrame,
-        playing: Boolean,
         playMorphOpacity: Float,
         playMorphScale: Float,
         accent: Int,
@@ -832,7 +830,6 @@ class OverlayRenderer(context: Context) {
             accentBright = accentBright,
             bassEnergy = eq.bassEnergy,
             time = t,
-            playing = playing,
             playMorphOpacity = playMorphOpacity,
             playMorphScale = playMorphScale,
         )

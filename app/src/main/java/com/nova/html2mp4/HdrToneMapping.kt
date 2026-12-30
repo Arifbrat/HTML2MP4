@@ -16,6 +16,15 @@ internal object HdrToneMapping {
     fun shouldRequestSdr(apiLevel: Int, sourceTransfer: Int?): Boolean =
         apiLevel >= 31 && isHdrTransfer(sourceTransfer)
 
+    fun resolveOutputTransfer(
+        sourceTransfer: Int?,
+        reportedOutputTransfer: Int?,
+        inputTransferRequest: Int?
+    ): Int? {
+        if (reportedOutputTransfer != null) return reportedOutputTransfer
+        return if (inputTransferRequest == TRANSFER_SDR) TRANSFER_SDR else sourceTransfer
+    }
+
     fun shouldToneMap(
         sourceTransfer: Int?,
         outputTransfer: Int?,

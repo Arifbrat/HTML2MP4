@@ -532,6 +532,7 @@ object MediaParsers {
         }
 
         val rainPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            xfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
             maskFilter = BlurMaskFilter(max(0.1f, (0.5f * 2.2f * k - 0.5f) / 0.57735f), BlurMaskFilter.Blur.NORMAL)
             style = Paint.Style.STROKE
             strokeCap = Paint.Cap.BUTT
@@ -548,7 +549,9 @@ object MediaParsers {
         }
         rainPaint.maskFilter = null
 
-        val dropPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val dropPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            xfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
+        }
         repeat(170) {
             val x = rand() * edge
             val y = rand() * edge

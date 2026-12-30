@@ -21,6 +21,7 @@ import android.opengl.EGLSurface
 import android.os.Build
 import android.os.Environment
 import android.os.SystemClock
+import android.os.StatFs
 import android.util.Log
 import android.provider.MediaStore
 import android.view.Surface
@@ -161,6 +162,17 @@ class OfflineExportEngine(
         val minimumReserve = 128L * 1024L * 1024L
         val requiredSpace = (estimatedTempBytes + minimumReserve).coerceAtLeast(minimumReserve)
         val availableSpace = context.cacheDir.usableSpace
+        val mediaStoreAvailableSpace = runCatching {
+            StatFs(Environment.getExternalStorageDirectory().path).availableBytes
+        }.getOrDefault(0L)
+        if (mediaStoreAvailableSpace < requiredSpace) {
+            val needMb = requiredSpace / (1024L * 1024L)
+            val freeMb = mediaStoreAvailableSpace / (1024L * 1024L)
+            throw IOException(
+                "MediaStore hədəf yaddaşında ixrac üçün kifayət qədər boş yer yoxdur. " +
+                    "Təxminən $needMb MB tələb olunur, $freeMb MB boşdur."
+            )
+        }
         if (availableSpace < requiredSpace) {
             val needMb = requiredSpace / (1024L * 1024L)
             val freeMb = availableSpace / (1024L * 1024L)
@@ -195,7 +207,7 @@ class OfflineExportEngine(
             val joinedOutput = File.createTempFile("offline-joined-", ".mp4", context.cacheDir)
                 .also { joinedFile = it }
             if (config.bgIsVideo && config.bgUri != null) {
-                bgReader = BgVideoFrameReader(context, config.bgUri, max(config.outputWidth, config.outputHeight))
+                bgReader = BgVideoFrameReader(context, config.bgUri, max(config.outputWidth, config.outputHeight), isOfflineExport = true)
             }
 
             val audioUri = config.audioUri ?: throw IllegalArgumentException("Musiqi faylı seçilməyib.")
@@ -289,8 +301,9 @@ class OfflineExportEngine(
             val bitmap = runCatching { MediaParsers.readId3(context, it).cover }.getOrNull()
             if (bitmap != null) return bitmap
         }
-        val fonts = InterFonts.load(context, 44f)
-        return MediaParsers.createDefaultCover(1024, fonts.light, fonts.regular)
+        val titleFont = InterFonts.load(context, 44f).light
+        val subtitleFont = InterFonts.load(context, 24f).regular
+        return MediaParsers.createDefaultCover(1024, titleFont, subtitleFont)
     }
 
     private fun decodeImage(uri: Uri, maxEdge: Int): Bitmap {
@@ -422,37 +435,33 @@ class OfflineExportEngine(
                     lyricRowCount = lyricRowCount,
                     showLiveIdle = false
                 )
-                try {
-                    shader.drawFrame(
-                        width = config.outputWidth,
-                        height = config.outputHeight,
-                        timeSec = time,
-                        background = bg,
-                        cover = cover,
-                        overlay = overlay,
-                        config = config,
-                        features = eq,
-                        playing = !timeline.isSilentTail(time),
-                        hasLrc = hasLrc,
-                        lrcLines = lyrics,
-                        clipStartSec = timeline.safeClipStartSec,
-                        lyricsVisible = timeline.lyricsAllowed(time),
-                        stageScale = transform.scale,
-                        stageOffsetYCss = transform.offsetYCss,
-                        cardAlpha = transform.alpha,
-                        cardBlur = transform.blurPx,
-                        playingSmooth = timeline.playingSmoothAt(time),
-                        lyricRowCount = lyricRowCount,
-                        instantLrc = false,
-                        backgroundTextureId = bgTextureId,
-                        backgroundTextureWidth = bgReader?.textureWidth ?: 0,
-                        backgroundTextureHeight = bgReader?.textureHeight ?: 0
-                    )
-                    drain(false)
-                    outputEgl.present(timeline.framePresentationTimeNs(frame))
-                } finally {
-                    // OverlayRenderer owns and reuses this bitmap until release().
-                }
+                shader.drawFrame(
+                    width = config.outputWidth,
+                    height = config.outputHeight,
+                    timeSec = time,
+                    background = bg,
+                    cover = cover,
+                    overlay = overlay,
+                    config = config,
+                    features = eq,
+                    playing = !timeline.isSilentTail(time),
+                    hasLrc = hasLrc,
+                    lrcLines = lyrics,
+                    clipStartSec = timeline.safeClipStartSec,
+                    lyricsVisible = timeline.lyricsAllowed(time),
+                    stageScale = transform.scale,
+                    stageOffsetYCss = transform.offsetYCss,
+                    cardAlpha = transform.alpha,
+                    cardBlur = transform.blurPx,
+                    playingSmooth = timeline.playingSmoothAt(time),
+                    lyricRowCount = lyricRowCount,
+                    instantLrc = false,
+                    backgroundTextureId = bgTextureId,
+                    backgroundTextureWidth = bgReader?.textureWidth ?: 0,
+                    backgroundTextureHeight = bgReader?.textureHeight ?: 0
+                )
+                drain(false)
+                outputEgl.present(timeline.framePresentationTimeNs(frame))
                 drain(false)
                 val now = SystemClock.elapsedRealtime()
                 val percent = (frame + 1) * 100 / timeline.totalFrames
@@ -536,8 +545,8 @@ class OfflineExportEngine(
                         setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
                         setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
                         setInteger(MediaFormat.KEY_FRAME_RATE, ExactTimeline.FPS)
+                        setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
                         if (profile.first != "minimal") {
-                            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
                             if (Build.VERSION.SDK_INT >= 29) setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
                             setFloat(MediaFormat.KEY_OPERATING_RATE, ExactTimeline.FPS.toFloat())
                         }

@@ -24,6 +24,11 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
+internal fun resolveManualVideoRotation(rotationDegrees: Int, surfaceTransformRotates: Boolean): Float {
+    if (surfaceTransformRotates) return 0f
+    return (((rotationDegrees % 360) + 360) % 360).toFloat()
+}
+
 internal fun backgroundVideoFrameSlotUs(
     sequenceTimeSec: Double,
     durationSec: Double,
@@ -46,7 +51,8 @@ internal fun backgroundVideoFrameSlotUs(
 class BgVideoFrameReader(
     context: Context,
     private val uri: Uri,
-    private val maxEdge: Int = 384
+    private val maxEdge: Int = 384,
+    private val isOfflineExport: Boolean = false
 ) : AutoCloseable {
     private val appContext = context.applicationContext
     private val retriever = MediaMetadataRetriever()
@@ -322,7 +328,7 @@ class BgVideoFrameReader(
         val slot = backgroundVideoFrameSlotUs(sequenceTimeSec, durationSec, fps = 30)
         if (cachedFallbackSlot == slot) return cachedFallbackFrame
         val now = SystemClock.elapsedRealtime()
-        if (cachedFallbackFrame != null && now - lastFallbackQueryElapsed < 25L) {
+        if (!isOfflineExport && cachedFallbackFrame != null && now - lastFallbackQueryElapsed < 25L) {
             return cachedFallbackFrame
         }
         lastFallbackQueryElapsed = now
@@ -362,7 +368,7 @@ class BgVideoFrameReader(
         texture.getTransformMatrix(transform)
         val transformAlreadyRotates = kotlin.math.abs(transform[1]) > 0.001f ||
             kotlin.math.abs(transform[4]) > 0.001f
-        val manualRotation = if (transformAlreadyRotates) 0f else rotation.toFloat()
+        val manualRotation = resolveManualVideoRotation(rotation, transformAlreadyRotates)
 
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, framebuffer)
         GLES30.glViewport(0, 0, fboWidth, fboHeight)
@@ -493,9 +499,22 @@ class BgVideoFrameReader(
                 runCatching { it.getInteger(MediaFormat.KEY_COLOR_TRANSFER) }.getOrNull()
             } else null
         }
-        val outputStandard = format?.getIntegerOrNull(MediaFormat.KEY_COLOR_STANDARD)
+        val inputTransferRequest = decoder?.let { codec ->
+            runCatching {
+                if (codec.inputFormat.containsKey(MediaFormat.KEY_COLOR_TRANSFER_REQUEST)) {
+                    codec.inputFormat.getInteger(MediaFormat.KEY_COLOR_TRANSFER_REQUEST)
+                } else null
+            }.getOrNull()
+        }
+        val resolvedOutputTransfer = HdrToneMapping.resolveOutputTransfer(
+            sourceColorTransfer, outputTransfer, inputTransferRequest
+        )
+        if (outputTransfer == null && HdrToneMapping.isHdrTransfer(sourceColorTransfer)) {
+            Log.w("HTML2MP4", "Decoder output format omitted COLOR_TRANSFER; using source metadata and accepted SDR request as fallback.")
+        }
+        val toneMapRequestApplied = inputTransferRequest == MediaFormat.COLOR_TRANSFER_SDR_VIDEO
         toneMapTransfer = if (
-            HdrToneMapping.shouldToneMap(sourceColorTransfer, outputTransfer, sdrToneMapRequested)
+            HdrToneMapping.shouldToneMap(sourceColorTransfer, resolvedOutputTransfer, toneMapRequestApplied)
         ) {
             sourceColorTransfer ?: 0
         } else 0

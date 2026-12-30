@@ -52,35 +52,91 @@ internal fun lrcBlurUsesGaussianFbo(blurPixels: Float): Boolean =
 
 internal fun shouldUsePreviousLrcLine(
     activeIndex: Int,
+    previousLineTimeSec: Double,
     activeLineTimeSec: Double,
     lyricTimeSec: Double,
     clipStartSec: Double,
+    introDurationSec: Double,
     exitDurationSec: Double
-): Boolean = activeIndex > 0 && activeLineTimeSec > clipStartSec &&
-    lyricTimeSec - activeLineTimeSec < exitDurationSec
+): Boolean {
+    if (activeIndex <= 0 || activeLineTimeSec <= clipStartSec) return false
+    val introEnd = clipStartSec + introDurationSec.coerceAtLeast(0.0)
+    val previousWasHiddenByIntro = previousLineTimeSec > clipStartSec &&
+        previousLineTimeSec < introEnd && activeLineTimeSec < introEnd
+    return !previousWasHiddenByIntro && lyricTimeSec - activeLineTimeSec < exitDurationSec
+}
+
+internal fun lrcGlyphTexturePaddingPx(scale: Float): Int {
+    val safeScale = scale.coerceAtLeast(0.01f)
+    val sigma = cssBlurToSkiaRadius(LrcTextShadowStyle.DEPTH_BLUR_CSS_PX, safeScale)
+    return max(8, ceil(3f * sigma + LrcTextShadowStyle.DEPTH_OFFSET_Y_CSS_PX * safeScale).toInt())
+}
+
+internal class ByteBoundedLruCache<K, V>(
+    val maxBytes: Long,
+    private val sizeOf: (V) -> Long
+) {
+    private val entries = LinkedHashMap<K, V>(96, 0.75f, true)
+    var currentBytes: Long = 0L
+        private set
+
+    fun get(key: K): V? = entries[key]
+
+    fun put(key: K, value: V): List<V> {
+        val evicted = ArrayList<V>()
+        entries.remove(key)?.let {
+            currentBytes -= sizeOf(it).coerceAtLeast(0L)
+            evicted += it
+        }
+        val weight = sizeOf(value).coerceAtLeast(0L)
+        if (weight > 0L && weight <= maxBytes) {
+            entries[key] = value
+            currentBytes += weight
+        } else {
+            evicted += value
+        }
+        val iterator = entries.entries.iterator()
+        while (currentBytes > maxBytes && iterator.hasNext()) {
+            val item = iterator.next()
+            currentBytes -= sizeOf(item.value).coerceAtLeast(0L)
+            evicted += item.value
+            iterator.remove()
+        }
+        return evicted
+    }
+
+    fun clear(): List<V> {
+        val values = entries.values.toList()
+        entries.clear()
+        currentBytes = 0L
+        return values
+    }
+
+    val size: Int get() = entries.size
+}
 
 class LrcPerspectiveRenderer(private val context: Context) {
     private data class WordTexture(
         val texture: Int,
         val rawWidth: Float,
         val bitmapWidth: Float,
-        val bitmapHeight: Float
+        val bitmapHeight: Float,
+        val byteSize: Long
     )
 
-    private val cache = LinkedHashMap<String, WordTexture>(96, 0.75f, true)
+    private val cache = ByteBoundedLruCache<String, WordTexture>(56L * 1024L * 1024L) { it.byteSize }
     private var currentBlurPx = 0f
     private var program = 0
     private var vao = 0
     private var vbo = 0
     private var uTextureLoc = -1
     private var uOpacityLoc = -1
-    private var uBlurPxLoc = -1
     private var uMvpLoc = -1
     private var blurProgram = 0
     private var blurTextureLoc = -1
     private var blurPixelsLoc = -1
     private var blurDirectionLoc = -1
-    private var blurMvpLoc = -1
+    private var blurStepLoc = -1
     private val blurTextures = IntArray(3)
     private val blurFramebuffers = IntArray(3)
     private var blurTargetWidth = 0
@@ -107,13 +163,12 @@ class LrcPerspectiveRenderer(private val context: Context) {
         program = link(VERTEX_SHADER, FRAGMENT_SHADER)
         uTextureLoc = GLES30.glGetUniformLocation(program, "uTexture")
         uOpacityLoc = GLES30.glGetUniformLocation(program, "uOpacity")
-        uBlurPxLoc = GLES30.glGetUniformLocation(program, "uBlurPixels")
         uMvpLoc = GLES30.glGetUniformLocation(program, "uMvp")
-        blurProgram = link(VERTEX_SHADER, BLUR_FRAGMENT_SHADER)
+        blurProgram = link(BLUR_VERTEX_SHADER, BLUR_FRAGMENT_SHADER)
         blurTextureLoc = GLES30.glGetUniformLocation(blurProgram, "uTexture")
         blurPixelsLoc = GLES30.glGetUniformLocation(blurProgram, "uBlurPixels")
         blurDirectionLoc = GLES30.glGetUniformLocation(blurProgram, "uBlurDirection")
-        blurMvpLoc = GLES30.glGetUniformLocation(blurProgram, "uMvp")
+        blurStepLoc = GLES30.glGetUniformLocation(blurProgram, "uSampleStepPixels")
 
         val arrays = IntArray(1)
         GLES30.glGenVertexArrays(1, arrays, 0)
@@ -181,10 +236,12 @@ class LrcPerspectiveRenderer(private val context: Context) {
         )
         val currentElapsed = (lyricTime - transitionStart).coerceAtLeast(0.0)
         val isInitialAtStart = activeLine.timeSec <= clipStartSec
-        val previous = if (!instantMode && active > 0 && shouldUsePreviousLrcLine(
-                active, transitionStart, lyricTime, clipStartSec, EXIT_DUR_SEC
+        val previousLine = lines.getOrNull(active - 1)
+        val previous = if (!instantMode && previousLine != null && shouldUsePreviousLrcLine(
+                active, previousLine.timeSec, activeLine.timeSec, lyricTime, clipStartSec,
+                introDurationSec, EXIT_DUR_SEC
             )
-        ) lines[active - 1] else null
+        ) previousLine else null
         val enterDelay = if (previous != null) EXIT_DUR_SEC else 0.0
         val enterElapsed = currentElapsed - enterDelay
         if (previous == null && enterElapsed < 0.0) return
@@ -292,7 +349,7 @@ class LrcPerspectiveRenderer(private val context: Context) {
         paint.letterSpacing = LETTER_SPACING_EM
         paint.color = Color.WHITE
 
-        val padPx = max(8, ceil(58f * scale).toInt())
+        val padPx = lrcGlyphTexturePaddingPx(scale)
         val space = paint.measureText(" ")
         val chLimit = if (layout.portrait) 16f else 17f
         val wrapMaxW = max(
@@ -341,6 +398,11 @@ class LrcPerspectiveRenderer(private val context: Context) {
         val outerCameraZ = 920f * scale
         val outerFovy = Math.toDegrees(2.0 * atan(height / (2.0 * outerCameraZ))).toFloat()
         Matrix.perspectiveM(projection, 0, outerFovy, width.toFloat() / height.toFloat(), 1f, 10000f * scale)
+        if (!layout.portrait) {
+            // Align the asymmetric projection principal point with the LRC clip-box centre.
+            projection[8] = 1f - 2f * blockCenterX / width.coerceAtLeast(1)
+            projection[9] = 2f * blockCenterY / height.coerceAtLeast(1) - 1f
+        }
         Matrix.setLookAtM(view, 0, 0f, 0f, outerCameraZ, 0f, 0f, 0f, 0f, 1f, 0f)
         Matrix.multiplyMM(viewProjection, 0, projection, 0, view, 0)
 
@@ -353,7 +415,6 @@ class LrcPerspectiveRenderer(private val context: Context) {
         GLES30.glCullFace(GLES30.GL_BACK)
         GLES30.glFrontFace(GLES30.GL_CCW)
         GLES30.glUniform1i(uTextureLoc, 0)
-        GLES30.glUniform1f(uBlurPxLoc, 0f)
 
         val stageOffsetYGl = -stageOffsetYCss * scale
         rows.forEachIndexed { rowIndex, row ->
@@ -471,10 +532,10 @@ class LrcPerspectiveRenderer(private val context: Context) {
         height: Int,
         directionX: Float,
         directionY: Float,
-        blurPixels: Float,
+        sigmaPixels: Float,
+        sampleStepPixels: Float,
         composite: Boolean
     ) {
-        val identity = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, framebufferId)
         GLES30.glViewport(0, 0, width, height)
         GLES30.glUseProgram(blurProgram)
@@ -482,8 +543,8 @@ class LrcPerspectiveRenderer(private val context: Context) {
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textureId)
         GLES30.glUniform1i(blurTextureLoc, 0)
-        GLES30.glUniformMatrix4fv(blurMvpLoc, 1, false, identity, 0)
-        GLES30.glUniform1f(blurPixelsLoc, blurPixels)
+        GLES30.glUniform1f(blurPixelsLoc, sigmaPixels.coerceIn(0f, 24f))
+        GLES30.glUniform1f(blurStepLoc, sampleStepPixels.coerceIn(0f, 1.5f))
         GLES30.glUniform2f(blurDirectionLoc, directionX, directionY)
         GLES30.glDisable(GLES30.GL_CULL_FACE)
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
@@ -500,15 +561,15 @@ class LrcPerspectiveRenderer(private val context: Context) {
     private fun finishBlurLayer(width: Int, height: Int) {
         drawBlurPass(
             blurTextures[0], blurFramebuffers[1], width, height,
-            1f, 0f, currentBlurPx, false
+            1f, 0f, currentBlurPx * 0.5f, 1.5f, false
         )
         drawBlurPass(
             blurTextures[1], blurFramebuffers[2], width, height,
-            0f, 1f, currentBlurPx, false
+            0f, 1f, currentBlurPx * 0.5f, 1.5f, false
         )
         drawBlurPass(
             blurTextures[2], 0, width, height,
-            0f, 0f, 0f, true
+            0f, 0f, 0f, 0f, true
         )
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
         GLES30.glViewport(0, 0, width, height)
@@ -525,7 +586,7 @@ class LrcPerspectiveRenderer(private val context: Context) {
     ): WordTexture {
         val sizeKey = (size * 10f).toInt()
         val key = "$word|$sizeKey|$accent|$padPx"
-        cache[key]?.let { return it }
+        cache.get(key)?.let { return it }
 
         paint.typeface = font
         paint.textSize = size
@@ -581,15 +642,12 @@ class LrcPerspectiveRenderer(private val context: Context) {
         GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bitmap, 0)
         bitmap.recycle()
 
-        val item = WordTexture(texture[0], rawWidth, bitmapW.toFloat(), bitmapH.toFloat())
-        cache[key] = item
-        if (cache.size > 384) {
-            val iterator = cache.entries.iterator()
-            if (iterator.hasNext()) {
-                val oldest = iterator.next()
-                GLES30.glDeleteTextures(1, intArrayOf(oldest.value.texture), 0)
-                iterator.remove()
-            }
+        val item = WordTexture(
+            texture[0], rawWidth, bitmapW.toFloat(), bitmapH.toFloat(),
+            bitmapW.toLong() * bitmapH.toLong() * 4L
+        )
+        cache.put(key, item).forEach { evicted ->
+            if (evicted.texture != item.texture) GLES30.glDeleteTextures(1, intArrayOf(evicted.texture), 0)
         }
         return item
     }
@@ -626,8 +684,7 @@ class LrcPerspectiveRenderer(private val context: Context) {
 
     fun release() {
         if (!initialized) return
-        cache.values.forEach { GLES30.glDeleteTextures(1, intArrayOf(it.texture), 0) }
-        cache.clear()
+        cache.clear().forEach { GLES30.glDeleteTextures(1, intArrayOf(it.texture), 0) }
         GLES30.glDeleteProgram(program)
         if (blurProgram != 0) GLES30.glDeleteProgram(blurProgram)
         if (blurFramebuffers.any { it != 0 }) GLES30.glDeleteFramebuffers(3, blurFramebuffers, 0)
@@ -673,10 +730,12 @@ class LrcPerspectiveRenderer(private val context: Context) {
             val transitionStart = lrcTransitionStartAt(
                 lines[active].timeSec, clipStartSec, introDurationSec
             )
-            val selectedLine = if (shouldUsePreviousLrcLine(
-                    active, transitionStart, lyricTime, clipStartSec, EXIT_DUR_SEC
+            val previousLine = lines.getOrNull(active - 1)
+            val selectedLine = if (previousLine != null && shouldUsePreviousLrcLine(
+                    active, previousLine.timeSec, lines[active].timeSec, lyricTime, clipStartSec,
+                    introDurationSec, EXIT_DUR_SEC
                 )
-            ) lines[active - 1] else lines[active]
+            ) previousLine else lines[active]
             val words = selectedLine.text.trim().split(WHITESPACE).filter { it.isNotEmpty() }
             if (words.isEmpty()) return 1
 
@@ -724,16 +783,21 @@ class LrcPerspectiveRenderer(private val context: Context) {
             in vec2 vTexCoord;
             uniform sampler2D uTexture;
             uniform float uOpacity;
-            uniform float uBlurPixels;
             out vec4 outColor;
             void main() {
-                if (uBlurPixels < 0.05) {
-                    vec4 sharp = texture(uTexture, vTexCoord);
-                    outColor = vec4(sharp.rgb * uOpacity, sharp.a * uOpacity);
-                    return;
-                }
-                vec4 sharp = texture(uTexture, vTexCoord);
-                outColor = vec4(sharp.rgb * uOpacity, sharp.a * uOpacity);
+                vec4 sampleColor = texture(uTexture, vTexCoord);
+                outColor = vec4(sampleColor.rgb * uOpacity, sampleColor.a * uOpacity);
+            }"""
+
+        private const val BLUR_VERTEX_SHADER = """#version 300 es
+            precision highp float;
+            layout(location=0) in vec3 aPosition;
+            layout(location=1) in vec2 aTexCoord;
+            out vec2 vTexCoord;
+            void main() {
+                gl_Position = vec4(aPosition, 1.0);
+                // FBO sampling uses an independent V-flipped UV mapping.
+                vTexCoord = vec2(aTexCoord.x, 1.0 - aTexCoord.y);
             }"""
 
         private const val BLUR_FRAGMENT_SHADER = """#version 300 es
@@ -741,22 +805,28 @@ class LrcPerspectiveRenderer(private val context: Context) {
             in vec2 vTexCoord;
             uniform sampler2D uTexture;
             uniform float uBlurPixels;
+            uniform float uSampleStepPixels;
             uniform vec2 uBlurDirection;
-            uniform mat4 uMvp;
             out vec4 outColor;
             void main() {
-                if (uBlurPixels < 0.05) {
+                if (uBlurPixels < 0.05 || uSampleStepPixels < 0.05) {
                     outColor = texture(uTexture, vTexCoord);
                     return;
                 }
                 vec2 texel = 1.0 / vec2(textureSize(uTexture, 0));
-                vec2 stepUv = uBlurDirection * clamp(uBlurPixels, 0.0, 48.0) * texel;
-                vec4 color = texture(uTexture, vTexCoord) * 0.227027;
-                color += texture(uTexture, vTexCoord + stepUv * 1.384615) * 0.316216;
-                color += texture(uTexture, vTexCoord - stepUv * 1.384615) * 0.316216;
-                color += texture(uTexture, vTexCoord + stepUv * 3.230769) * 0.070270;
-                color += texture(uTexture, vTexCoord - stepUv * 3.230769) * 0.070270;
-                outColor = color;
+                float radius = min(48.0, ceil(3.0 * uBlurPixels / uSampleStepPixels));
+                vec4 sumColor = vec4(0.0);
+                float sumWeight = 0.0;
+                for (int i = -48; i <= 48; i++) {
+                    float distancePx = float(i) * uSampleStepPixels;
+                    if (abs(float(i)) > radius) continue;
+                    float weight = exp(-0.5 * distancePx * distancePx /
+                        max(uBlurPixels * uBlurPixels, 1e-4));
+                    vec2 offsetUv = uBlurDirection * distancePx * texel;
+                    sumColor += texture(uTexture, vTexCoord + offsetUv) * weight;
+                    sumWeight += weight;
+                }
+                outColor = sumColor / max(sumWeight, 1e-5);
             }"""
     }
 }

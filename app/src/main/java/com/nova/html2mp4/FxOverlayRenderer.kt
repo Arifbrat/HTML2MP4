@@ -66,7 +66,7 @@ internal fun resolveOutroStartAt(sequenceDurationSec: Double, timelineOutroStart
  * Canvas rasterization, GPU blending, and blur kernels can still differ from Chromium,
  * so this renderer does not claim byte-for-byte or pixel-identical output.
  */
-class FxOverlayRenderer(private val context: Context, private val fonts: InterTypefaceSet) {
+class FxOverlayRenderer(private val context: Context) {
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val line = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
         style = Paint.Style.STROKE

@@ -410,11 +410,57 @@ class NativeEngineTest {
     }
 
     @Test
+    fun lrcAdjacentLinesHiddenDuringIntroDoNotCreatePhantomExit() {
+        assertFalse(shouldUsePreviousLrcLine(1, 0.40, 1.25, 2.15, 0.0, 2.15, 0.21))
+        assertTrue(shouldUsePreviousLrcLine(1, 0.0, 2.30, 2.35, 0.0, 2.15, 0.21))
+    }
+
+    @Test
+    fun lrcTextureCacheEvictsByBytesAndPreservesAccessOrder() {
+        val cache = ByteBoundedLruCache<String, Int>(10L) { it.toLong() }
+        cache.put("a", 4)
+        cache.put("b", 4)
+        assertEquals(4, cache.get("a"))
+        val evicted = cache.put("c", 5)
+        assertEquals(listOf(4), evicted)
+        assertEquals(2, cache.size)
+        assertEquals(9L, cache.currentBytes)
+        assertEquals(null, cache.get("b"))
+        assertEquals(3, cache.get("c"))
+    }
+
+    @Test
+    fun lrcTexturePaddingTracksScaledGaussianShadowExtent() {
+        assertTrue(lrcGlyphTexturePaddingPx(1f) >= 8)
+        assertTrue(lrcGlyphTexturePaddingPx(3f) > lrcGlyphTexturePaddingPx(1f))
+    }
+
+    @Test
+    fun manualVideoRotationIsNotAppliedTwiceWhenSurfaceTransformContainsIt() {
+        assertEquals(0f, resolveManualVideoRotation(90, true), 0f)
+        assertEquals(90f, resolveManualVideoRotation(450, false), 0f)
+        assertEquals(180f, resolveManualVideoRotation(-180, false), 0f)
+        assertEquals(270f, resolveManualVideoRotation(270, false), 0f)
+    }
+
+    @Test
+    fun hdrMissingOutputTransferUsesDecoderSdrRequestAsFallback() {
+        assertEquals(
+            HdrToneMapping.TRANSFER_SDR,
+            HdrToneMapping.resolveOutputTransfer(6, null, HdrToneMapping.TRANSFER_SDR)
+        )
+        assertEquals(6, HdrToneMapping.resolveOutputTransfer(6, null, null))
+        assertEquals(3, HdrToneMapping.resolveOutputTransfer(6, 3, null))
+    }
+
+    @Test
     fun transportGlyphPlayShrinksAndPauseGrows() {
         assertEquals(1f, TransportGlyphScale.play(0f), 0.0001f)
         assertEquals(0.65f, TransportGlyphScale.play(1f), 0.0001f)
         assertEquals(0.65f, TransportGlyphScale.pause(0f), 0.0001f)
         assertEquals(1f, TransportGlyphScale.pause(1f), 0.0001f)
+        assertEquals(0.5275f, TransportGlyphScale.play(1.35f), 0.0001f)
+        assertEquals(1.1225f, TransportGlyphScale.pause(1.35f), 0.0001f)
     }
 
     @Test
