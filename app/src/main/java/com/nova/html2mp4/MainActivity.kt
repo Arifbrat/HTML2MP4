@@ -857,6 +857,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
         private var externalBg: Bitmap? = null
         private val pendingRecycle = ArrayList<Bitmap>()
         private var ownedFallback: Bitmap? = null
+        private var accentCacheResetPending = false
         private var shader: LiquidGlassShader? = null
         private var videoReader: BgVideoFrameReader? = null
         private var videoReaderUri: Uri? = null
@@ -942,6 +943,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
             synchronized(mediaLock) {
                 val oldCover = externalCover
                 val oldBg = externalBg
+                if (oldCover !== newCover) accentCacheResetPending = true
                 externalCover = newCover
                 externalBg = newBg
                 if (oldCover != null && oldCover !== newCover && oldCover !== newBg && !oldCover.isRecycled) {
@@ -1078,6 +1080,10 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 val activeCover: Bitmap
                 val activeBg: Bitmap
                 synchronized(mediaLock) {
+                    if (accentCacheResetPending) {
+                        overlays.clearAccentCache()
+                        accentCacheResetPending = false
+                    }
                     val fallback = ownedFallback
                     activeCover = externalCover?.takeIf { !it.isRecycled }
                         ?: fallback?.takeIf { !it.isRecycled }
