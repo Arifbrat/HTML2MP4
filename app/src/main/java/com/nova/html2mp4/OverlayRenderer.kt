@@ -29,21 +29,24 @@ internal object TransportGlyphTransition {
     private fun ease(progress: Double): Float =
         ExactTimeline.cubicBezier(progress.coerceIn(0.0, 1.0), 0.25, 0.1, 0.25, 1.0).toFloat()
 
+    private fun shouldAnimate(playingSmooth: Float, isSilentTail: Boolean): Boolean =
+        !isSilentTail && playingSmooth > 0.001f
+
     fun playOpacity(timeSec: Double, playingSmooth: Float, isSilentTail: Boolean): Float =
-        if (isSilentTail) playingSmooth.coerceIn(0f, 1f) else ease(timeSec / 0.20)
+        if (!shouldAnimate(playingSmooth, isSilentTail)) 0f else ease(timeSec / 0.20)
 
     fun playScale(timeSec: Double, playingSmooth: Float, isSilentTail: Boolean): Float =
-        if (isSilentTail) playingSmooth.coerceIn(0f, 1f)
+        if (!shouldAnimate(playingSmooth, isSilentTail)) 0f
         else ExactTimeline.cubicBezier(
             (timeSec / 0.26).coerceIn(0.0, 1.0),
             0.22, 1.35, 0.36, 1.0, coerceY = false
         ).toFloat()
 
     fun primaryFillGlow(timeSec: Double, playingSmooth: Float, isSilentTail: Boolean): Float =
-        if (isSilentTail) playingSmooth.coerceIn(0f, 1f) else ease(timeSec / 0.24)
+        if (!shouldAnimate(playingSmooth, isSilentTail)) 0f else ease(timeSec / 0.24)
 
     fun primaryBorder(timeSec: Double, playingSmooth: Float, isSilentTail: Boolean): Float =
-        if (isSilentTail) playingSmooth.coerceIn(0f, 1f) else ease(timeSec / 0.26)
+        if (!shouldAnimate(playingSmooth, isSilentTail)) 0f else ease(timeSec / 0.26)
 }
 
 internal fun interpolateArgb(from: Int, to: Int, fraction: Float): Int {
@@ -643,7 +646,10 @@ class OverlayRenderer(context: Context) {
             canvas.scale(transform.scale, transform.scale)
             canvas.translate(-pivotX, -pivotY)
             if (lrc) {
-                drawLrc(canvas, lrcLayout!!, config, timeSec, eq, isPlaying, accent, accentBright)
+                drawLrc(
+                    canvas, lrcLayout!!, config, timeSec, eq, isPlaying,
+                    primaryFillGlow, accent, accentBright
+                )
             } else {
                 drawClassic(
                     canvas, classicLayout!!, config, timeSec, timeline, eq, isPlaying,
@@ -802,7 +808,7 @@ class OverlayRenderer(context: Context) {
         drawEqPill(
             c, eqLeft, eqTop,
             layout.eqPillW, layout.eqPillH, layout.eqBarW, layout.eqBarGap,
-            s, eq, playing, accent, accentBright
+            s, eq, playing, primaryFillGlow, accent, accentBright
         )
 
         // Artist name (Inter Medium 500, -0.015em, ellipsized)
@@ -882,6 +888,7 @@ class OverlayRenderer(context: Context) {
         t: Double,
         eq: EqFrame,
         playing: Boolean,
+        primaryFillGlow: Float,
         accent: Int,
         accentBright: Int
     ) {
@@ -926,7 +933,7 @@ class OverlayRenderer(context: Context) {
         drawEqPill(
             c, eqLeft, metaCenterY - layout.eqPillH * 0.5f,
             layout.eqPillW, layout.eqPillH, layout.eqBarW, layout.eqBarGap,
-            s, eq, playing, accent, accentBright
+            s, eq, playing, primaryFillGlow, accent, accentBright
         )
     }
 
@@ -1025,13 +1032,15 @@ class OverlayRenderer(context: Context) {
         s: Float,
         eq: EqFrame,
         playing: Boolean,
+        primaryFillGlow: Float,
         accent: Int,
         accentBright: Int
     ) {
         val rect = RectF(x, y, x + w, y + h)
         val radius = h * 0.5f
 
-        if (playing) {
+        val glowProgress = primaryFillGlow.coerceIn(0f, 1f)
+        if (glowProgress > 0.001f) {
             val shapePath = Path().apply {
                 addRoundRect(rect, radius, radius, Path.Direction.CW)
             }
@@ -1041,7 +1050,10 @@ class OverlayRenderer(context: Context) {
             p.isAntiAlias = true
             p.style = Paint.Style.FILL
             p.color = Color.WHITE
-            p.setShadowLayer(cssBlurToSkiaRadius(15f, s), 0f, 0f, withAlpha(accent, 0.28))
+            p.setShadowLayer(
+                cssBlurToSkiaRadius(15f, s), 0f, 0f,
+                withAlpha(accent, (0.28f * glowProgress).toDouble())
+            )
             c.drawRoundRect(rect, radius, radius, p)
             p.clearShadowLayer()
             c.restore()
