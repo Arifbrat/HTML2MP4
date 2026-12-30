@@ -623,7 +623,7 @@ class OverlayRenderer(context: Context) {
                 )
                 val portalRad = basePortalRad * transform.scale
                 fxRenderer.drawIntro(
-                    (fxCanvas ?: Canvas(fx).also { fxCanvas = it }), width, height, timeSec,
+                    (fxCanvas ?: Canvas(fx).also { fxCanvas = it }), width, height, timeSec, config,
                     accent, accentBright, accentCream, portalRect, portalRad
                 )
                 val dissolve = timeline.introOpacity(timeSec)

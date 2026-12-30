@@ -131,6 +131,7 @@ class LrcPerspectiveRenderer(private val context: Context) {
         val nextLine = lines.getOrNull(active + 1)
         val lineDuration = nextLine?.let { max(1.0, it.timeSec - activeLine.timeSec) } ?: 3.6
         val currentElapsed = (lyricTime - activeLine.timeSec).coerceAtLeast(0.0)
+        val isInitialAtStart = activeLine.timeSec <= clipStartSec
         val previous = if (!instantMode && shouldUsePreviousLrcLine(
                 active, activeLine.timeSec, lyricTime, clipStartSec, EXIT_DUR_SEC
             )
