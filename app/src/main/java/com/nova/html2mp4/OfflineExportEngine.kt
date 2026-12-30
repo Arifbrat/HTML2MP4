@@ -229,7 +229,8 @@ class OfflineExportEngine(
             onProgress(98, 100, "Audio və video MP4-də birləşdirilir")
             muxStreams(videoOutput, audioOutput, joinedOutput)
             checkNotCancelled()
-            published = publish(joinedOutput)
+            val publishedUri = publish(joinedOutput)
+            published = publishedUri
             onProgress(100, 100, "MP4 faylı yayımlandı")
             val elapsed = SystemClock.elapsedRealtime() - startMs
             val fps = if (stats.ptsUs.size > 1) {
@@ -237,7 +238,7 @@ class OfflineExportEngine(
                     (stats.ptsUs.last() - stats.ptsUs.first()).coerceAtLeast(1L)
             } else 60.0
             return ExportReport(
-                published, stats.encodedFrames, timeline.totalFrames, fps,
+                publishedUri, stats.encodedFrames, timeline.totalFrames, fps,
                 config.outputWidth, config.outputHeight, timeline.sequenceDurationSec,
                 stats.codecName, stats.profile, stats.bitrate, joinedOutput.length(),
                 elapsed, true

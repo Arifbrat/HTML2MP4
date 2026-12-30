@@ -52,7 +52,7 @@ class ExportService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun     private fun startExport(intent: Intent, startId: Int) {
+    private fun startExport(intent: Intent, startId: Int) {
         cancelled.set(false)
         terminalStatusSent.set(false)
         completionSent = false
@@ -130,10 +130,6 @@ class ExportService : Service() {
         if (!terminalStatusSent.compareAndSet(false, true)) return false
         sendStatus(state, completed, total, message, uri)
         return true
-    }
-     stopSelf(startId)
-            }
-        }
     }
 
     private fun startAsForeground(notification: Notification) {
