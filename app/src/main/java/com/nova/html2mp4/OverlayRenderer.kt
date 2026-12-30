@@ -1236,7 +1236,7 @@ class OverlayRenderer(context: Context) {
             p.strokeWidth = max(0.8f, s)
             p.color = interpolateArgb(
                 Color.argb(66, 255, 255, 255),
-                withAlpha(accentBright, 0.38f),
+                withAlpha(accentBright, 0.38),
                 playingMix
             )
             c.drawCircle(center, cy, max(0f, skipRadius - p.strokeWidth * 0.5f), p)
@@ -1295,12 +1295,12 @@ class OverlayRenderer(context: Context) {
         p.style = Paint.Style.FILL
         p.color = interpolateArgb(
             Color.argb(12, 255, 255, 255),
-            withAlpha(accent, 0.07f),
+            withAlpha(accent, 0.07),
             playingMix
         )
         if (playingMix > 0.001f) {
             val glowRad = cssBlurToSkiaRadius(20f + beat * 20f, s)
-            p.setShadowLayer(glowRad, 0f, 0f, withAlpha(accent, (0.22f + beat * 0.28f) * playingMix))
+            p.setShadowLayer(glowRad, 0f, 0f, withAlpha(accent, ((0.22f + beat * 0.28f) * playingMix).toDouble()))
         }
         c.drawCircle(cx, cy, primaryRadius, p)
         p.clearShadowLayer()
@@ -1309,7 +1309,7 @@ class OverlayRenderer(context: Context) {
         p.strokeWidth = max(0.8f, s)
         p.color = interpolateArgb(
             Color.argb(74, 255, 255, 255),
-            withAlpha(accentBright, 0.64f),
+            withAlpha(accentBright, 0.64),
             playingMix
         )
         c.drawCircle(cx, cy, max(0f, primaryRadius - p.strokeWidth * 0.5f), p)
