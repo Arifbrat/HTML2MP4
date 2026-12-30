@@ -14,6 +14,7 @@ import android.util.Log
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 class ExportService : Service() {
@@ -28,13 +29,20 @@ class ExportService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_CANCEL -> {
-                cancelled.set(true)
-                sendStatus(STATE_CANCELLING, 0, 0, "Ləğv edilir…", null)
+            ACTION_CANCEL -> synchronized(exportLock) {
+                if (exporting && isExporting) {
+                    cancelled.set(true)
+                    sendStatus(STATE_CANCELLING, 0, 0, "Ləğv edilir…", null)
+                } else {
+                    Log.i("HTML2MP4", "ACTION_CANCEL ignored: no export is active")
+                }
             }
-            ACTION_START -> {
-                if (!exporting) startExport(intent, startId)
-                else {
+            ACTION_START -> synchronized(exportLock) {
+                if (!isExporting) {
+                    exporting = true
+                    isExporting = true
+                    startExport(intent, startId)
+                } else {
                     Log.w("HTML2MP4", "ACTION_START ignored: an export is already running")
                     sendStatus(STATE_PROGRESS, 0, 0, "İxrac artıq davam edir.", null)
                 }
@@ -45,8 +53,6 @@ class ExportService : Service() {
     }
 
     private fun startExport(intent: Intent, startId: Int) {
-        exporting = true
-        isExporting = true
         cancelled.set(false)
         exportStartedElapsed = SystemClock.elapsedRealtime()
         lastProgressAt = 0L
@@ -56,8 +62,10 @@ class ExportService : Service() {
         val config = runCatching { ExportConfig.fromIntent(intent, filesDir).validated() }.getOrElse {
             sendStatus(STATE_FAILED, 0, 0, it.message ?: "Parametrlər düzgün deyil.", null)
             stopForeground(STOP_FOREGROUND_REMOVE)
-            exporting = false
-            isExporting = false
+            synchronized(exportLock) {
+                exporting = false
+                isExporting = false
+            }
             stopSelf(startId)
             return
         }
@@ -88,8 +96,10 @@ class ExportService : Service() {
                 sendStatus(STATE_FAILED, 0, 0, t.message ?: t.javaClass.simpleName, null)
                 updateNotification("İxrac xətası", 0)
             } finally {
-                exporting = false
-                isExporting = false
+                synchronized(exportLock) {
+                    exporting = false
+                    isExporting = false
+                }
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf(startId)
             }
@@ -181,20 +191,32 @@ class ExportService : Service() {
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
-        cancelled.set(true)
-        sendStatus(STATE_CANCELLED, 0, 0, "Android ixrac xidmətinə vaxt limiti tətbiq etdi; ixrac dayandırıldı.", null)
+        if (isExporting) {
+            cancelled.set(true)
+            sendStatus(STATE_CANCELLING, 0, 0, "Android ixrac xidmətinə vaxt limiti tətbiq etdi; təmizləmə davam edir.", null)
+            worker.shutdownNow()
+            val finished = runCatching { worker.awaitTermination(750L, TimeUnit.MILLISECONDS) }.getOrDefault(false)
+            if (!finished) {
+                Log.w("HTML2MP4", "Export cleanup did not finish within timeout grace period")
+            }
+            if (!finished) {
+                sendStatus(STATE_FAILED, 0, 0, "Android ixrac üçün vaxt limitini tətbiq etdi; müvəqqəti fayllar növbəti açılışda təmizlənəcək.", null)
+            }
+        }
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf(startId)
     }
 
     override fun onDestroy() {
         cancelled.set(true)
-        isExporting = false
         worker.shutdownNow()
+        // The worker's finally block owns the global isExporting transition.
         super.onDestroy()
     }
 
     companion object {
+        val exportLock = Any()
+
         @Volatile var isExporting: Boolean = false
             private set
 

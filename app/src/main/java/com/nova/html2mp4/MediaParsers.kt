@@ -16,6 +16,7 @@ import android.graphics.Shader
 import android.graphics.Typeface
 import android.net.Uri
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
 import java.nio.ByteBuffer
@@ -33,11 +34,23 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-fun openMediaInputStream(resolver: ContentResolver, uri: Uri): InputStream? {
-    return if (uri.scheme == "file") {
-        uri.path?.let { FileInputStream(it) }
-    } else {
-        resolver.openInputStream(uri)
+fun openMediaInputStream(
+    resolver: ContentResolver,
+    uri: Uri,
+    selectedMediaRoot: File? = null
+): InputStream? {
+    return when (uri.scheme) {
+        "file" -> {
+            val root = selectedMediaRoot?.canonicalFile
+                ?: throw IllegalArgumentException("file:// media URI üçün selected-media kökü tələb olunur.")
+            val file = File(uri.path ?: throw IllegalArgumentException("Media faylının yolu boşdur.")).canonicalFile
+            require(file.path.startsWith(root.path + File.separator) && file.isFile) {
+                "file:// media URI-si yalnız tətbiqin selected-media qovluğundan qəbul edilir."
+            }
+            FileInputStream(file)
+        }
+        "content" -> resolver.openInputStream(uri)
+        else -> throw IllegalArgumentException("Dəstəklənməyən media URI sxemi: ${uri.scheme}")
     }
 }
 
@@ -68,8 +81,8 @@ object MediaParsers {
     private val offsetTag = Regex("""\[offset:\s*([+-]?\d+)\s*]""", RegexOption.IGNORE_CASE)
     private val multiSpace = Regex("""\s{2,}""")
 
-    fun readLrc(resolver: ContentResolver, uri: Uri): List<LyricLine> {
-        val bytes = openMediaInputStream(resolver, uri)?.use { input ->
+    fun readLrc(resolver: ContentResolver, uri: Uri, selectedMediaRoot: File? = null): List<LyricLine> {
+        val bytes = openMediaInputStream(resolver, uri, selectedMediaRoot)?.use { input ->
             val out = ByteArrayOutputStream()
             val buffer = ByteArray(8192)
             var total = 0
@@ -88,7 +101,7 @@ object MediaParsers {
     fun parseLrc(bytes: ByteArray): List<LyricLine> {
         require(bytes.size <= MAX_LRC_BYTES) { "LRC faylı 2 MB limitini keçir." }
         val text = decodeText(bytes)
-        val offsetMs = offsetTag.findAll(text).lastOrNull()?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+        val offsetMs = offsetTag.find(text)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
         val result = ArrayList<LyricLine>()
         for (rawLine in text.lineSequence()) {
             val trimmed = rawLine.trim()
@@ -129,7 +142,7 @@ object MediaParsers {
     }
 
     fun readId3(context: Context, uri: Uri): Id3Metadata {
-        val bytes = openMediaInputStream(context.contentResolver, uri)?.use { input ->
+        val bytes = openMediaInputStream(context.contentResolver, uri, File(context.filesDir, "selected-media"))?.use { input ->
             val out = ByteArrayOutputStream()
             val buffer = ByteArray(16 * 1024)
             var total = 0
@@ -176,8 +189,11 @@ object MediaParsers {
             val frameFlags = ((body[p + 8].toInt() and 0xFF) shl 8) or (body[p + 9].toInt() and 0xFF)
             var frame = body.copyOfRange(p + 10, p + 10 + rawSize)
             p += 10 + rawSize
+            if (major == 3 && frameFlags and 0x00C0 != 0) continue
+            if (major == 4 && frameFlags and 0x000C != 0) continue
             if (major == 4 && frameFlags and 0x0002 != 0) frame = deUnsynchronise(frame)
-            if (major == 4 && frameFlags and 0x0001 != 0 && frame.size >= 4) {
+            if (major == 4 && frameFlags and 0x0001 != 0) {
+                if (frame.size < 4) continue
                 frame = frame.copyOfRange(4, frame.size)
             }
             when (id) {
@@ -419,6 +435,7 @@ object MediaParsers {
         regularTypeface: Typeface = Typeface.create("sans-serif", Typeface.NORMAL)
     ): Bitmap {
         val edge = size.coerceIn(256, 1024)
+        val k = edge / 1024f
         val bitmap = Bitmap.createBitmap(edge, edge, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
@@ -439,7 +456,7 @@ object MediaParsers {
         // Exact HTML two-circle radial glows (zero center hole)
         blendTwoCircleRadial(
             pixels, edge,
-            edge * 0.14, edge * 0.44, 18.0,
+            edge * 0.14, edge * 0.44, 18.0 * k,
             edge * 0.18, edge * 0.46, edge * 0.48,
             arrayOf(
                 stop(0.0f, 64, 218, 214, 0.68f),
@@ -449,7 +466,7 @@ object MediaParsers {
         )
         blendTwoCircleRadial(
             pixels, edge,
-            edge * 0.56, edge * 0.52, 20.0,
+            edge * 0.56, edge * 0.52, 20.0 * k,
             edge * 0.56, edge * 0.50, edge * 0.40,
             arrayOf(
                 stop(0.0f, 244, 158, 108, 0.62f),
@@ -459,7 +476,7 @@ object MediaParsers {
         )
         blendTwoCircleRadial(
             pixels, edge,
-            edge * 0.86, edge * 0.24, 12.0,
+            edge * 0.86, edge * 0.24, 12.0 * k,
             edge * 0.84, edge * 0.28, edge * 0.42,
             arrayOf(
                 stop(0.0f, 104, 96, 192, 0.44f),
@@ -483,7 +500,7 @@ object MediaParsers {
             val isLeft = index < 22
             val x = if (isLeft) rand() * edge * .44f else edge * .44f + rand() * edge * .52f
             val y = edge * .08f + rand() * edge * .84f
-            val radius = 20f + rand() * 74f
+            val radius = (20f + rand() * 74f) * k
             val color = if (isLeft) {
                 if (index % 3 == 0) intArrayOf(148, 252, 244) else intArrayOf(42, 196, 204)
             } else {
@@ -510,17 +527,17 @@ object MediaParsers {
         }
 
         val rainPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            maskFilter = BlurMaskFilter(1.1f, BlurMaskFilter.Blur.NORMAL)
+            maskFilter = BlurMaskFilter(max(0.1f, (0.5f * 2.2f * k - 0.5f) / 0.57735f), BlurMaskFilter.Blur.NORMAL)
             style = Paint.Style.STROKE
             strokeCap = Paint.Cap.BUTT
         }
         repeat(120) {
             val x = rand() * edge
             val y = rand() * edge
-            val len = 18f + rand() * 82f
+            val len = (18f + rand() * 82f) * k
             val alpha = if (x < edge * .44f) .06 + random() * .14 else .03 + random() * .08
             rainPaint.color = if (x < edge * .44f) rgba(alpha, 176, 248, 248) else rgba(alpha, 235, 212, 204)
-            rainPaint.strokeWidth = .8f + rand() * 1.4f
+            rainPaint.strokeWidth = (.8f + rand() * 1.4f) * k
             val dx = (rand() - .5f) * 3.5f
             canvas.drawLine(x, y, x + dx, y + len, rainPaint)
         }
@@ -530,7 +547,7 @@ object MediaParsers {
         repeat(170) {
             val x = rand() * edge
             val y = rand() * edge
-            val radius = 1.2f + rand() * 4.2f
+            val radius = (1.2f + rand() * 4.2f) * k
             val alpha = .08 + random() * .34
             dropPaint.color = if (x < edge * .46f) rgba(alpha, 202, 254, 252) else rgba(alpha * .7, 248, 220, 206)
             canvas.drawOval(
@@ -555,14 +572,14 @@ object MediaParsers {
 
         paint.color = Color.argb(235, 245, 250, 255)
         paint.textAlign = Paint.Align.LEFT
-        paint.textSize = 44f
+        paint.textSize = 44f * k
         paint.typeface = lightTypeface
         paint.setShadowLayer(cssBlurToSkiaRadius(18f), 0f, 0f, Color.argb(115, 0, 0, 0))
-        drawSpacedText(canvas, paint, "MIDNIGHT", edge * .815f, 19f, edge * .5f)
+        drawSpacedText(canvas, paint, "MIDNIGHT", edge * .815f, 19f * k, edge * .5f)
         paint.color = Color.argb(214, 232, 240, 248)
-        paint.textSize = 24f
+        paint.textSize = 24f * k
         paint.typeface = regularTypeface
-        drawSpacedText(canvas, paint, "ECHOES", edge * .870f, 14f, edge * .5f)
+        drawSpacedText(canvas, paint, "ECHOES", edge * .870f, 14f * k, edge * .5f)
         paint.clearShadowLayer()
 
         bitmap.getPixels(pixels, 0, edge, 0, 0, edge, edge)

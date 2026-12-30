@@ -27,7 +27,10 @@ data class ExactTimeline(
         fun presentationTimeNs(frameIndex: Long): Long =
             frameIndex * 1_000_000_000L / FPS
 
-        fun cubicBezier(x: Double, x1: Double, y1: Double, x2: Double, y2: Double): Double {
+        fun cubicBezier(
+            x: Double, x1: Double, y1: Double, x2: Double, y2: Double,
+            coerceY: Boolean = true
+        ): Double {
             val target = x.coerceIn(0.0, 1.0)
             if (target <= 0.0 || target >= 1.0) return target
             fun sample(t: Double, a: Double, b: Double): Double {
@@ -40,7 +43,8 @@ data class ExactTimeline(
                 val mid = (low + high) * 0.5
                 if (sample(mid, x1, x2) < target) low = mid else high = mid
             }
-            return sample((low + high) * 0.5, y1, y2).coerceIn(0.0, 1.0)
+            val value = sample((low + high) * 0.5, y1, y2)
+            return if (coerceY) value.coerceIn(0.0, 1.0) else value
         }
     }
 
@@ -56,8 +60,13 @@ data class ExactTimeline(
     val introActiveDur: Double =
         if (config.fxIntroEnabled) INTRO_DUR else FALLBACK_INTRO_DUR
 
+    // Short clips begin O-06 only after the intro ends; the available outro window is
+    // therefore shorter than 3.75 s. This avoids overlapping the intro and outro.
     val outroStartAt: Double =
         if (config.fxOutroEnabled) max(introActiveDur, sequenceDurationSec - OUTRO_DUR) else sequenceDurationSec
+
+    val outroActiveDurationSec: Double =
+        if (config.fxOutroEnabled) max(0.0, sequenceDurationSec - outroStartAt) else 0.0
 
     val fadeWindowSec: Double =
         min(AUDIO_FADE_OUT, sequenceDurationSec * 0.45)

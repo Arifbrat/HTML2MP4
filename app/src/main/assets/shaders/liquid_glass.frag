@@ -54,6 +54,11 @@ vec3 boostSat(vec3 col, float sat) {
   return max(mix(vec3(l), col, sat), 0.0);
 }
 
+vec3 cssSaturate(vec3 col, float sat) {
+  float l = dot(col, vec3(0.213, 0.715, 0.072));
+  return max(mix(vec3(l), col, sat), 0.0);
+}
+
 vec3 blurBg(vec2 uv, float radiusUv, float lod) {
   vec3 acc = textureLod(uBgTex, uv, lod).rgb * 0.16;
   const vec2 k[12] = vec2[12](
@@ -173,7 +178,7 @@ vec4 sampleLrcArt(vec2 pxCard, float zoom, float lod) {
 }
 
 vec3 shadeLrcGlassIsland(vec2 px, vec2 pxCard, vec4 rect, float rad, float d, float cs, float blurBoost) {
-  vec3 blurred = boostSat(ambientField(px, 0.55 + blurBoost * 0.25, 0.50), 1.60);
+  vec3 blurred = cssSaturate(ambientField(px, 0.55 + blurBoost * 0.25, 0.50), 1.60);
   vec3 glass = mix(blurred, vec3(12.0, 16.0, 26.0) / 255.0, 0.48);
 
   vec2 boxSize = max(rect.zw * 2.0, vec2(1.0));

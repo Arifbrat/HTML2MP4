@@ -24,6 +24,9 @@ import kotlin.math.sin
 private const val FX_TAU = 6.283185307179586
 private fun fxFrac(value: Double): Double = value - floor(value)
 
+internal fun fxCodePointStrings(value: String): List<String> =
+    value.codePoints().toArray().map { codePoint -> String(Character.toChars(codePoint)) }
+
 data class StageTransform(
     val scale: Float = 1f,
     val offsetYCss: Float = 0f,
@@ -106,7 +109,7 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
         }
         if (!config.fxIntroEnabled && timeSec < ExactTimeline.FALLBACK_INTRO_DUR) {
             val p = ExactTimeline.cubicBezier(timeSec / ExactTimeline.FALLBACK_INTRO_DUR, 0.18, 0.9, 0.26, 1.0)
-            val offsetStart = 10.0
+            val offsetStart = if (config.formatMode == VideoFormatMode.PORTRAIT_916) 12.0 else 10.0
             return StageTransform(
                 scale = (0.94 + 0.06 * p).toFloat(),
                 offsetYCss = (offsetStart * (1.0 - p)).toFloat(),
@@ -375,9 +378,10 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
         val hoverP = if (t >= 2.14 && t < clickT) smooth(2.14, 2.25, t) else 0.0
         val btnMorph = smooth(clickT, clickT + 0.22, t)
 
+        val handleCodePoints = fxCodePointStrings(handle)
         val keyTimes = typingTimes(handle)
         val typedCount = keyTimes.count { t >= it }
-        val done = typedCount >= handle.length
+        val done = typedCount >= handleCodePoints.size
         val lastKeyT = if (typedCount > 0) keyTimes[typedCount - 1] else 0.0
         val sinceKey = t - lastKeyT
         val typingFlash = sinceKey < 0.16 && !done
@@ -473,12 +477,12 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
         val fm = fill.fontMetrics
         val textCenterOffset = -(fm.ascent + fm.descent) * 0.5f
         var runX = txtStartX
-        for (i in 0 until min(typedCount, handle.length)) {
-            val ch = handle[i].toString()
+        for (i in 0 until min(typedCount, handleCodePoints.size)) {
+            val ch = handleCodePoints[i]
             val cw = fill.measureText(ch)
             val pop = exp5(((t - keyTimes[i]) / 0.065).coerceIn(0.0, 1.0))
             fill.color = withAlpha(
-                if (handle[i] == '@') bright else Color.rgb(248, 252, 255),
+                if (ch == "@") bright else Color.rgb(248, 252, 255),
                 capAl * pop
             )
             canvas.drawText(ch, runX, capCy + textCenterOffset + lerp(4.5, 0.0, pop).toFloat() + 0.5f, fill)
@@ -914,7 +918,7 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
         fill.xfermode = null
         canvas.drawColor(Color.rgb(4, 7, 14))
         val md = max(width, height)
-        val g1x = width * (0.30 + sin(time * 0.46) * 0.14).toFloat()
+        val g1x = width * (0.28 + sin(time * 0.46) * 0.14).toFloat()
         val g1y = height * (0.28 + cos(time * 0.40) * 0.10).toFloat()
         fill.shader = RadialGradient(
             g1x, g1y, md * (0.56 + boost * 0.14).toFloat(),
@@ -924,7 +928,7 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
         )
         canvas.drawRect(0f, 0f, width, height, fill)
 
-        val g2x = width * (0.72 + cos(time * 0.42) * 0.14).toFloat()
+        val g2x = width * (0.74 + cos(time * 0.42) * 0.14).toFloat()
         val g2y = height * (0.72 + sin(time * 0.36) * 0.11).toFloat()
         fill.shader = RadialGradient(
             g2x, g2y, md * (0.52 + boost * 0.12).toFloat(),
@@ -997,18 +1001,19 @@ class FxOverlayRenderer(private val fonts: InterTypefaceSet) {
     }
 
     private fun typingTimes(text: String): List<Double> {
-        val weights = text.mapIndexed { i, c ->
+        val chars = fxCodePointStrings(text)
+        val weights = chars.mapIndexed { i, value ->
             val jitter = 0.78 + (((i * 37 + 13) % 11) / 11.0) * 0.44
-            val charWeight = when (c) {
-                ' ', '.', '_', '-' -> 1.36
-                '@' -> 1.15
+            val charWeight = when (value) {
+                " ", ".", "_", "-" -> 1.36
+                "@" -> 1.15
                 else -> 1.0
             }
             charWeight * jitter
         }
         val total = max(1e-4, weights.sum())
         var sum = 0.0
-        val span = (text.length * 0.066).coerceIn(0.50, 0.98)
+        val span = (chars.size * 0.066).coerceIn(0.50, 0.98)
         return weights.map { w -> sum += w; 0.80 + (sum / total) * span }
     }
 

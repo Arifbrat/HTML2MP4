@@ -9,6 +9,8 @@ enum class ThemeMode(val label: String) { ARCTIC("Arktik Mavi"), ADAPTIVE("Albom
 enum class VideoFormatMode { PORTRAIT_916, LANDSCAPE_169 }
 enum class ExportResolution { HD_720, FHD_1080 }
 
+internal fun isAllowedMediaUriScheme(scheme: String?): Boolean = scheme == "content" || scheme == "file"
+
 data class ExportConfig(
     val audioUri: Uri? = null,
     val title: String = "Midnight Echoes",
@@ -110,6 +112,9 @@ data class ExportConfig(
         fun fromIntent(intent: Intent, filesDir: File): ExportConfig {
             fun validatedUri(extra: String): Uri? {
                 val uri = intent.getStringExtra(extra)?.let(Uri::parse) ?: return null
+                require(isAllowedMediaUriScheme(uri.scheme)) {
+                    "Yalnız content:// və tətbiqin selected-media file:// URI-ləri qəbul edilir."
+                }
                 if (uri.scheme == "file") {
                     val selectedRoot = File(filesDir, "selected-media").canonicalFile
                     val selectedFile = File(uri.path ?: throw IllegalArgumentException("Media faylının yolu boşdur.")).canonicalFile

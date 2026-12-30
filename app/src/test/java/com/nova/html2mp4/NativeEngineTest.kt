@@ -40,7 +40,7 @@ class NativeEngineTest {
     @Test
     fun lrcParserSupportsOffsetAndMultipleTimestamps() {
         val parsed = MediaParsers.parseLrc(
-            "[offset:-100]\n[00:01.20][00:02.30]Salam dünya".toByteArray(StandardCharsets.UTF_8)
+            "[offset:-100]\n[offset:-500]\n[00:01.20][00:02.30]Salam dünya".toByteArray(StandardCharsets.UTF_8)
         )
         assertEquals(2, parsed.size)
         assertEquals(1.10, parsed[0].timeSec, 0.000001)
@@ -68,6 +68,73 @@ class NativeEngineTest {
 
         val legacy = "[00:01.00]ışıq".toByteArray(Charset.forName("windows-1254"))
         assertEquals("ışıq", MediaParsers.parseLrc(legacy).single().text)
+    }
+
+
+    @Test
+    fun cubicBezierCanPreserveCssOvershootWhenRequested() {
+        val overshoot = ExactTimeline.cubicBezier(0.55, 0.22, 1.35, 0.36, 1.0, coerceY = false)
+        assertTrue("CSS overshoot must remain above 1", overshoot > 1.0)
+        assertTrue(ExactTimeline.cubicBezier(0.55, 0.22, 1.35, 0.36, 1.0) <= 1.0)
+    }
+
+    @Test
+    fun blurRadiusScalesCssBlurBeforeSkiaCorrection() {
+        assertEquals(maxOf(0.1f, (0.5f * 12f * 1f - 0.5f) / 0.57735f), cssBlurToSkiaRadius(12f, 1f), 0.0001f)
+        assertEquals(maxOf(0.1f, (0.5f * 12f * 2f - 0.5f) / 0.57735f), cssBlurToSkiaRadius(12f, 2f), 0.0001f)
+        assertEquals(maxOf(0.1f, (0.5f * 12f * 3f - 0.5f) / 0.57735f), cssBlurToSkiaRadius(12f, 3f), 0.0001f)
+    }
+
+    @Test
+    fun fxTypewriterCountsUnicodeCodePointsNotUtf16Chars() {
+        assertEquals(listOf("@", "z", "o", "n", "🔥"), fxCodePointStrings("@zon🔥"))
+    }
+
+    @Test
+    fun id3ParserSkipsCompressedAndEncryptedTextFrames() {
+        fun frame(id: String, flags: Int, payload: ByteArray): ByteArray {
+            val result = ByteArray(10 + payload.size)
+            id.toByteArray(StandardCharsets.ISO_8859_1).copyInto(result, 0)
+            val size = payload.size
+            result[4] = (size ushr 24).toByte()
+            result[5] = (size ushr 16).toByte()
+            result[6] = (size ushr 8).toByte()
+            result[7] = size.toByte()
+            result[8] = (flags ushr 8).toByte()
+            result[9] = flags.toByte()
+            payload.copyInto(result, 10)
+            return result
+        }
+        val encrypted = frame("TIT2", 0x00C0, byteArrayOf(0) + "Encrypted".toByteArray(StandardCharsets.ISO_8859_1))
+        val valid = frame("TIT2", 0, byteArrayOf(0) + "Correct title".toByteArray(StandardCharsets.ISO_8859_1))
+        val body = encrypted + valid
+        val tag = ByteArray(10 + body.size)
+        tag[0] = 'I'.code.toByte()
+        tag[1] = 'D'.code.toByte()
+        tag[2] = '3'.code.toByte()
+        tag[3] = 3
+        tag[6] = ((body.size ushr 21) and 0x7F).toByte()
+        tag[7] = ((body.size ushr 14) and 0x7F).toByte()
+        tag[8] = ((body.size ushr 7) and 0x7F).toByte()
+        tag[9] = (body.size and 0x7F).toByte()
+        body.copyInto(tag, 10)
+        assertEquals("Correct title", MediaParsers.parseId3(tag).title)
+    }
+
+    @Test
+    fun lrcPreviousLineIsNotSelectedAtClipStart() {
+        assertTrue(!shouldUsePreviousLrcLine(1, 0.0, 0.05, 0.0, 0.21))
+        assertTrue(shouldUsePreviousLrcLine(1, 4.0, 4.05, 0.0, 0.21))
+        assertTrue(!shouldUsePreviousLrcLine(0, 0.0, 0.05, 0.0, 0.21))
+    }
+
+    @Test
+    fun mediaUriSchemeAllowListRejectsNetworkAndUnknownSchemes() {
+        assertTrue(isAllowedMediaUriScheme("content"))
+        assertTrue(isAllowedMediaUriScheme("file"))
+        assertTrue(!isAllowedMediaUriScheme("http"))
+        assertTrue(!isAllowedMediaUriScheme("https"))
+        assertTrue(!isAllowedMediaUriScheme(null))
     }
 
     @Test

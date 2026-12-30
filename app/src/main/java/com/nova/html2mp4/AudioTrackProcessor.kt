@@ -107,8 +107,17 @@ class AudioTrackProcessor(
             val decoderInfo = MediaCodec.BufferInfo()
             val encoderInfo = MediaCodec.BufferInfo()
             var lastEncodedAudioPts = -1L
+            var primingOffsetUs = 0L
+            var primingOffsetSet = false
+            var decoderCursorUs = Long.MIN_VALUE
             val clipStartUs = (timeline.safeClipStartSec * 1_000_000.0).toLong()
-            runCatching { extractor.seekTo(max(0L, clipStartUs - 500_000L), MediaExtractor.SEEK_TO_PREVIOUS_SYNC) }
+            runCatching {
+                extractor.seekTo(max(0L, clipStartUs - 500_000L), MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                if (clipStartUs > 0L && extractor.sampleTime > clipStartUs) {
+                    Log.w("HTML2MP4", "Audio seek landed after clip start; decoding from the beginning to protect VBR timing")
+                    extractor.seekTo(0L, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                }
+            }
 
             fun drainEncoder(endOfStream: Boolean) {
                 val codec = encoder ?: return
@@ -133,9 +142,16 @@ class AudioTrackProcessor(
                                 check(muxerStarted && audioTrackIndex >= 0) { "AAC muxer track is not ready." }
                                 encoded.position(encoderInfo.offset)
                                 encoded.limit(encoderInfo.offset + encoderInfo.size)
-                                val pts = if (encoderInfo.presentationTimeUs <= lastEncodedAudioPts) {
+                                if (!primingOffsetSet) {
+                                    primingOffsetUs = if (encoderInfo.presentationTimeUs < 0L) {
+                                        -encoderInfo.presentationTimeUs
+                                    } else 0L
+                                    primingOffsetSet = true
+                                }
+                                val adjustedPts = encoderInfo.presentationTimeUs + primingOffsetUs
+                                val pts = if (adjustedPts <= lastEncodedAudioPts) {
                                     lastEncodedAudioPts + 1L
-                                } else encoderInfo.presentationTimeUs.coerceAtLeast(0L)
+                                } else adjustedPts.coerceAtLeast(0L)
                                 lastEncodedAudioPts = pts
                                 val info = MediaCodec.BufferInfo().apply {
                                     set(0, encoderInfo.size, pts, encoderInfo.flags)
@@ -199,8 +215,13 @@ class AudioTrackProcessor(
                 if (framesInBuffer <= 0) return
 
                 val bufferEndLimit = info.offset + info.size
-                val bufferStartUs = info.presentationTimeUs
+                var bufferStartUs = info.presentationTimeUs
+                if (decoderCursorUs != Long.MIN_VALUE && bufferStartUs <= decoderCursorUs) {
+                    bufferStartUs = decoderCursorUs + max(1L, 1_000_000L / sourceRate)
+                    Log.w("HTML2MP4", "Audio decoder PTS repeated or moved backwards; using the decoded-frame cursor")
+                }
                 val bufferEndUs = bufferStartUs.toDouble() + framesInBuffer.toDouble() * 1_000_000.0 / sourceRate
+                decoderCursorUs = bufferEndUs.toLong()
                 if (bufferEndUs <= clipStartUs.toDouble()) return
 
                 buffer.order(ByteOrder.LITTLE_ENDIAN)
@@ -223,15 +244,15 @@ class AudioTrackProcessor(
                     if (sourceChannels == 2) return readChannel(frame, if (right) 1 else 0)
                     val front = readChannel(frame, if (right) 1 else 0)
                     val center = readChannel(frame, 2) * 0.70710678f
-                    val lfe = if (sourceChannels > 3) readChannel(frame, 3) * 0.5f else 0f
                     val surround = if (right) {
                         (if (sourceChannels > 5) readChannel(frame, 5) else 0f) +
                             (if (sourceChannels > 7) readChannel(frame, 7) else 0f)
                     } else {
                         (if (sourceChannels > 4) readChannel(frame, 4) else 0f) +
                             (if (sourceChannels > 6) readChannel(frame, 6) else 0f)
-                    }
-                    return (front + center + lfe + surround * 0.5f).coerceIn(-1f, 1f)
+                    } * 0.70710678f
+                    // ITU-R-style stereo fold-down with peak headroom; LFE is intentionally omitted.
+                    return ((front + center + surround) / 2.41421356f).coerceIn(-1f, 1f)
                 }
 
                 fun flushChunk() {

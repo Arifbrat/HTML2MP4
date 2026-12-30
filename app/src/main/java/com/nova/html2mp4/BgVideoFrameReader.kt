@@ -16,6 +16,7 @@ import android.opengl.GLES30
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
+import android.util.Log
 import android.view.Surface
 import kotlin.math.floor
 import kotlin.math.max
@@ -67,15 +68,40 @@ class BgVideoFrameReader(
     private var selectedVideoTrack = -1
     private var decodedUntilUs = -1L
     private var cachedSlot = Long.MIN_VALUE
+    private var consecutiveFrameFailures = 0
     private var cachedFallbackFrame: Bitmap? = null
     private var cachedFallbackSlot = Long.MIN_VALUE
+    private var lastFallbackQueryElapsed = 0L
 
     init {
         try {
             if (uri.scheme == "file") retriever.setDataSource(uri.path ?: throw IllegalArgumentException("Fon videosunun yolu tapılmadı."))
             else retriever.setDataSource(appContext, uri)
-            durationSec = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+            val metadataDuration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                 ?.toDoubleOrNull()?.div(1000.0) ?: 0.0
+            durationSec = if (metadataDuration > 0.0) metadataDuration else runCatching {
+                val durationExtractor = MediaExtractor()
+                try {
+                    if (uri.scheme == "file") {
+                        durationExtractor.setDataSource(uri.path ?: throw IllegalArgumentException("Video yolu tapılmadı."))
+                    } else {
+                        durationExtractor.setDataSource(appContext, uri, null)
+                    }
+                    var extractedDuration = 0.0
+                    for (index in 0 until durationExtractor.trackCount) {
+                        val format = durationExtractor.getTrackFormat(index)
+                        if (format.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true &&
+                            format.containsKey(MediaFormat.KEY_DURATION)
+                        ) {
+                            extractedDuration = format.getLong(MediaFormat.KEY_DURATION) / 1_000_000.0
+                            break
+                        }
+                    }
+                    extractedDuration
+                } finally {
+                    durationExtractor.release()
+                }
+            }.getOrDefault(0.0)
             rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
                 ?.toIntOrNull()?.let { ((it % 360) + 360) % 360 } ?: 0
         } catch (error: Throwable) {
@@ -107,11 +133,17 @@ class BgVideoFrameReader(
             }
             check(selectedVideoTrack >= 0) { "Arxa fon videosunda video axını tapılmadı." }
             val extractorFormat = metadataExtractor.getTrackFormat(selectedVideoTrack)
-            extractorFormat.setInteger(MediaFormat.KEY_ROTATION, 0)
+            // Keep the source rotation metadata; the SurfaceTexture transform is inspected below.
             val mime = extractorFormat.getString(MediaFormat.KEY_MIME)
                 ?: throw IllegalArgumentException("Video MIME tipi müəyyən edilmədi.")
             metadataExtractor.selectTrack(selectedVideoTrack)
 
+            val transfer = if (extractorFormat.containsKey(MediaFormat.KEY_COLOR_TRANSFER)) {
+                runCatching { extractorFormat.getInteger(MediaFormat.KEY_COLOR_TRANSFER) }.getOrNull()
+            } else null
+            if (transfer == 6 || transfer == 7) {
+                Log.w("HTML2MP4", "HDR background detected (transfer=$transfer); SDR output may need tone mapping on this device.")
+            }
             val decoderInfo = findDecoder(mime)
             val codec = if (decoderInfo != null) {
                 MediaCodec.createByCodecName(decoderInfo.name)
@@ -201,13 +233,22 @@ class BgVideoFrameReader(
         return try {
             if (decodeToFbo(slot)) {
                 cachedSlot = slot
+                consecutiveFrameFailures = 0
+                fboTexture
+            } else if (cachedSlot != Long.MIN_VALUE) {
                 fboTexture
             } else 0
         } catch (error: Throwable) {
-            glFailed = true
-            releaseGl()
-            releaseDecoder()
-            0
+            consecutiveFrameFailures++
+            Log.w("HTML2MP4", "Background video frame wait failed ($consecutiveFrameFailures/3); preserving the last decoded frame.", error)
+            if (consecutiveFrameFailures < 3) {
+                if (cachedSlot != Long.MIN_VALUE) fboTexture else 0
+            } else {
+                glFailed = true
+                releaseGl()
+                releaseDecoder()
+                0
+            }
         }
     }
 
@@ -217,6 +258,11 @@ class BgVideoFrameReader(
         val loopTime = ((sequenceTimeSec % durationSec) + durationSec) % durationSec
         val slot = (floor(loopTime * 30.0) / 30.0 * 1_000_000.0).toLong()
         if (cachedFallbackSlot == slot) return cachedFallbackFrame
+        val now = SystemClock.elapsedRealtime()
+        if (cachedFallbackFrame != null && now - lastFallbackQueryElapsed < 100L) {
+            return cachedFallbackFrame
+        }
+        lastFallbackQueryElapsed = now
         val result = fallbackFrameAt(slot)
         if (result != null) {
             cachedFallbackFrame?.takeIf { it !== result }?.recycle()
@@ -233,17 +279,22 @@ class BgVideoFrameReader(
         if (targetUs > decodedUntilUs) pumpTo(targetUs)
         if (decodedUntilUs < 0L && pendingOutputIndex >= 0) {
             val codec = decoder ?: return false
-            codec.releaseOutputBuffer(pendingOutputIndex, true)
-            awaitFrame()
-            surfaceTexture?.updateTexImage()
-            decodedUntilUs = pendingOutputPtsUs
+            val outputIndex = pendingOutputIndex
+            val outputPts = pendingOutputPtsUs
+            codec.releaseOutputBuffer(outputIndex, true)
             pendingOutputIndex = -1
             pendingOutputPtsUs = -1L
+            awaitFrame()
+            surfaceTexture?.updateTexImage()
+            decodedUntilUs = outputPts
         }
-        if (decodedUntilUs < 0L) return false
+        if (decodedUntilUs < 0L || (decodedUntilUs < targetUs && !outputEos)) return false
 
         val texture = surfaceTexture ?: return false
         texture.getTransformMatrix(transform)
+        val transformAlreadyRotates = kotlin.math.abs(transform[1]) > 0.001f ||
+            kotlin.math.abs(transform[4]) > 0.001f
+        val manualRotation = if (transformAlreadyRotates) 0f else rotation.toFloat()
 
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, framebuffer)
         GLES30.glViewport(0, 0, fboWidth, fboHeight)
@@ -255,7 +306,7 @@ class BgVideoFrameReader(
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, externalTexture)
         GLES30.glUniformMatrix4fv(uTransformLoc, 1, false, transform, 0)
-        GLES30.glUniform1f(uRotationLoc, rotation.toFloat())
+        GLES30.glUniform1f(uRotationLoc, manualRotation)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
         GLES30.glBindVertexArray(0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, fboTexture)
@@ -276,12 +327,14 @@ class BgVideoFrameReader(
             var worked = false
             if (pendingOutputIndex >= 0) {
                 if (pendingOutputPtsUs <= targetUs) {
-                    codec.releaseOutputBuffer(pendingOutputIndex, true)
-                    awaitFrame()
-                    surfaceTexture?.updateTexImage()
-                    decodedUntilUs = max(decodedUntilUs, pendingOutputPtsUs)
+                    val outputIndex = pendingOutputIndex
+                    val outputPts = pendingOutputPtsUs
+                    codec.releaseOutputBuffer(outputIndex, true)
                     pendingOutputIndex = -1
                     pendingOutputPtsUs = -1L
+                    awaitFrame()
+                    surfaceTexture?.updateTexImage()
+                    decodedUntilUs = max(decodedUntilUs, outputPts)
                     worked = true
                 } else {
                     break
@@ -386,7 +439,11 @@ class BgVideoFrameReader(
 
     private fun findDecoder(mime: String): MediaCodecInfo? {
         val infos = MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos
-            .filter { !it.isEncoder && it.supportedTypes.any { type -> type.equals(mime, true) } }
+            .filter {
+                !it.isEncoder &&
+                    (Build.VERSION.SDK_INT < 29 || !it.isAlias) &&
+                    it.supportedTypes.any { type -> type.equals(mime, true) }
+            }
             .sortedByDescending { runCatching { it.isHardwareAccelerated }.getOrDefault(false) }
         return infos.firstOrNull()
     }
@@ -399,7 +456,11 @@ class BgVideoFrameReader(
         decoderSurface = null
         runCatching { surfaceTexture?.release() }
         surfaceTexture = null
-        runCatching { frameThread?.quitSafely() }
+        val thread = frameThread
+        runCatching { thread?.quitSafely() }
+        if (thread != null && Thread.currentThread() !== thread) {
+            runCatching { thread.join(500L) }
+        }
         frameThread = null
         runCatching { extractor?.release() }
         extractor = null
@@ -458,7 +519,10 @@ class BgVideoFrameReader(
         val status = IntArray(1)
         GLES30.glGetShaderiv(id, GLES30.GL_COMPILE_STATUS, status, 0)
         val log = GLES30.glGetShaderInfoLog(id)
-        check(status[0] == GLES30.GL_TRUE) { "Background OES shader compile xətası: $log" }
+        if (status[0] != GLES30.GL_TRUE) {
+            GLES30.glDeleteShader(id)
+            throw IllegalStateException("Background OES shader compile xətası: $log")
+        }
         return id
     }
 
@@ -484,15 +548,15 @@ class BgVideoFrameReader(
             in vec2 vUv;
             out vec4 outColor;
             void main() {
-                vec2 uv = vUv;
+                vec2 uv = (uTransform * vec4(vUv, 0.0, 1.0)).xy;
+                vec2 centered = uv - vec2(0.5);
                 if (uRotation > 45.0 && uRotation < 135.0) {
-                    uv = vec2(1.0 - vUv.y, vUv.x);
+                    uv = vec2(0.5) + vec2(-centered.y, centered.x);
                 } else if (uRotation >= 135.0 && uRotation < 225.0) {
-                    uv = vec2(1.0 - vUv.x, 1.0 - vUv.y);
+                    uv = vec2(0.5) - centered;
                 } else if (uRotation >= 225.0 && uRotation < 315.0) {
-                    uv = vec2(vUv.y, 1.0 - vUv.x);
+                    uv = vec2(0.5) + vec2(centered.y, -centered.x);
                 }
-                uv = (uTransform * vec4(uv, 0.0, 1.0)).xy;
                 outColor = texture(uVideo, uv);
             }"""
     }

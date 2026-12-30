@@ -2,8 +2,13 @@ package com.nova.html2mp4
 
 import android.content.Context
 import android.graphics.Typeface
+import java.util.Locale
 
-/** Bundled Inter variable font with real weight-axis selection on API 29+. */
+/**
+ * Bundled Inter variable font with explicit weight and optical-size axes.
+ * Chromium's font-optical-sizing:auto changes opsz with the rendered CSS size;
+ * each native renderer requests the logical size it primarily draws.
+ */
 data class InterTypefaceSet(
     val regular: Typeface,
     val medium: Typeface,
@@ -13,14 +18,26 @@ data class InterTypefaceSet(
 )
 
 object InterFonts {
-    fun load(context: Context): InterTypefaceSet {
+    private const val FONT_ASSET = "fonts/Inter[opsz,wght].ttf"
+
+    fun load(context: Context, opticalSize: Float = 14f): InterTypefaceSet {
+        val opsz = opticalSize.coerceIn(6f, 72f)
         val inter = runCatching {
-            Typeface.createFromAsset(context.assets, "fonts/Inter[opsz,wght].ttf")
+            Typeface.createFromAsset(context.assets, FONT_ASSET)
         }.getOrElse { Typeface.create("sans-serif", Typeface.NORMAL) }
 
-        fun weight(value: Int, fallback: String): Typeface =
-            runCatching { Typeface.create(inter, value, false) }
-                .getOrElse { Typeface.create(fallback, Typeface.NORMAL) }
+        fun weight(value: Int, fallback: String): Typeface {
+            val settings = String.format(Locale.US, "\"wght\" %d, \"opsz\" %.1f", value, opsz)
+            return runCatching {
+                Typeface.Builder(context.assets, FONT_ASSET)
+                    .setFontVariationSettings(settings)
+                    .build()
+            }.recoverCatching {
+                Typeface.create(inter, value, false)
+            }.getOrElse {
+                Typeface.create(fallback, Typeface.NORMAL)
+            }
+        }
 
         return InterTypefaceSet(
             regular = weight(400, "sans-serif"),

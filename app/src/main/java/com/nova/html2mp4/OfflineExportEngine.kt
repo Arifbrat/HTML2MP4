@@ -152,7 +152,7 @@ class OfflineExportEngine(
         require(timeline.sequenceDurationSec > 0.0) { "Musiqi müddəti müəyyən edilmədi. Video müddətini saniyə ilə daxil edin." }
         val cover = loadCover(config)
         val background = if (!config.bgIsVideo && config.bgUri != null) decodeImage(config.bgUri, 768) else cover
-        val lyrics = config.lrcUri?.let { MediaParsers.readLrc(context.contentResolver, it) } ?: emptyList()
+        val lyrics = config.lrcUri?.let { MediaParsers.readLrc(context.contentResolver, it, File(context.filesDir, "selected-media")) } ?: emptyList()
         cleanupStaleTemporaryFiles()
         val videoFile = File.createTempFile("offline-video-", ".mp4", context.cacheDir)
         val audioFile = File.createTempFile("offline-audio-", ".m4a", context.cacheDir)
@@ -262,7 +262,7 @@ class OfflineExportEngine(
                 max(1, (info.size.height * ratio).roundToInt())
             )
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-            decoder.isMutableRequired = true
+            decoder.isMutableRequired = false
         }
     }
 
@@ -311,7 +311,16 @@ class OfflineExportEngine(
                         }
                         index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                             check(!muxerStarted) { "Video encoder output format iki dəfə dəyişdi." }
-                            trackIndex = muxer!!.addTrack(codec.outputFormat)
+                            val outputFormat = codec.outputFormat
+                            fun colorValue(key: String): Int? =
+                                if (outputFormat.containsKey(key)) runCatching { outputFormat.getInteger(key) }.getOrNull() else null
+                            Log.i(
+                                "HTML2MP4",
+                                "AVC output format: color-standard=${colorValue(MediaFormat.KEY_COLOR_STANDARD)}, " +
+                                    "color-range=${colorValue(MediaFormat.KEY_COLOR_RANGE)}, " +
+                                    "color-transfer=${colorValue(MediaFormat.KEY_COLOR_TRANSFER)}"
+                            )
+                            trackIndex = muxer!!.addTrack(outputFormat)
                             muxer.start()
                             muxerStarted = true
                         }
@@ -398,6 +407,7 @@ class OfflineExportEngine(
                         backgroundTextureWidth = bgReader?.textureWidth ?: 0,
                         backgroundTextureHeight = bgReader?.textureHeight ?: 0
                     )
+                    drain(false)
                     outputEgl.present(timeline.framePresentationTimeNs(frame))
                 } finally {
                     // OverlayRenderer owns and reuses this bitmap until release().
@@ -436,7 +446,7 @@ class OfflineExportEngine(
         val infos = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
             .filter { it.isEncoder && it.supportedTypes.any { t -> t.equals(MediaFormat.MIMETYPE_VIDEO_AVC, true) } }
             .sortedByDescending { runCatching { it.isHardwareAccelerated }.getOrDefault(false) }
-        val bitrates = if (fullHd) intArrayOf(16, 12, 10, 8, 6, 4) else intArrayOf(8, 6, 5, 4, 3, 2)
+        val bitrates = intArrayOf(if (fullHd) 12 else 8)
         val profiles = listOf(
             Triple("high-vbr", MediaCodecInfo.CodecProfileLevel.AVCProfileHigh, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR),
             Triple("high-cbr", MediaCodecInfo.CodecProfileLevel.AVCProfileHigh, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR),
@@ -455,6 +465,7 @@ class OfflineExportEngine(
                 info.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)
             }.getOrNull() ?: continue
             val videoCaps = caps.videoCapabilities ?: continue
+            if (!videoCaps.supportedWidths.contains(width) || !videoCaps.supportedHeights.contains(height)) continue
             val supports60 = runCatching {
                 videoCaps.areSizeAndRateSupported(width, height, ExactTimeline.FPS.toDouble())
             }.getOrDefault(false)

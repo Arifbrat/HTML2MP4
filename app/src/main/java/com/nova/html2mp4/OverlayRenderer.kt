@@ -17,7 +17,7 @@ import kotlin.math.max
 import kotlin.math.min
 
 internal fun cssBlurToSkiaRadius(cssBlur: Float, scale: Float = 1f): Float =
-    max(0.1f, (0.5f * cssBlur - 0.5f) / 0.57735f) * scale
+    max(0.1f, (0.5f * cssBlur * scale - 0.5f) / 0.57735f)
 
 /**
  * Single source of truth for HTML CSS geometry scaled from logical CSS pixels
@@ -517,7 +517,7 @@ internal object PlayerLayout {
  * transparent bitmap and composited over the live player exactly like HTML #fxCanvas.
  */
 class OverlayRenderer(context: Context) {
-    val fonts: InterTypefaceSet = InterFonts.load(context)
+    val fonts: InterTypefaceSet = InterFonts.load(context, 24f)
     private val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG)
     private val marqueeMask = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -526,6 +526,7 @@ class OverlayRenderer(context: Context) {
     private val fxBitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val fxRenderer = FxOverlayRenderer(fonts)
     private var fxBitmap: Bitmap? = null
+    private var fxCanvas: Canvas? = null
     private var overlayBitmap: Bitmap? = null
     private var overlayCanvas: Canvas? = null
     private var accentCacheCover: Bitmap? = null
@@ -542,7 +543,8 @@ class OverlayRenderer(context: Context) {
         lyrics: List<LyricLine>,
         eq: EqFrame,
         lyricRowCount: Int = 1,
-        showLiveIdle: Boolean = false
+        showLiveIdle: Boolean = false,
+        suppressFx: Boolean = false
     ): Bitmap {
         val bitmap = obtainOverlayBitmap(width, height)
         val canvas = overlayCanvas ?: Canvas(bitmap).also { overlayCanvas = it }
@@ -563,11 +565,18 @@ class OverlayRenderer(context: Context) {
         val accentCream = Color.rgb(palette.cr[0], palette.cr[1], palette.cr[2])
         val lrc = lyrics.isNotEmpty()
         val isPlaying = if (showLiveIdle) false else !timeline.isSilentTail(timeSec)
-        val playMorph = if (isPlaying) {
-            ExactTimeline.cubicBezier((timeSec / 0.23).coerceIn(0.0, 1.0), 0.2, 0.75, 0.2, 1.0).toFloat()
+        val playMorphOpacity = if (isPlaying) {
+            ExactTimeline.cubicBezier((timeSec / 0.20).coerceIn(0.0, 1.0), 0.25, 0.1, 0.25, 1.0).toFloat()
+        } else 0f
+        val playMorphScale = if (isPlaying) {
+            ExactTimeline.cubicBezier(
+                (timeSec / 0.26).coerceIn(0.0, 1.0),
+                0.22, 1.35, 0.36, 1.0,
+                coerceY = false
+            ).toFloat()
         } else 0f
 
-        val transform = if (showLiveIdle) {
+        val transform = if (showLiveIdle || suppressFx) {
             StageTransform()
         } else {
             fxRenderer.stageTransformAt(timeSec, config, timeline.sequenceDurationSec)
@@ -594,12 +603,12 @@ class OverlayRenderer(context: Context) {
             if (lrc) {
                 drawLrc(canvas, lrcLayout!!, config, timeSec, eq, isPlaying, accent, accentBright)
             } else {
-                drawClassic(canvas, classicLayout!!, config, timeSec, timeline, eq, isPlaying, playMorph, accent, accentBright, accentCream)
+                drawClassic(canvas, classicLayout!!, config, timeSec, timeline, eq, isPlaying, playMorphOpacity, playMorphScale, accent, accentBright, accentCream)
             }
             canvas.restoreToCount(savedLayer)
         }
 
-        if (!showLiveIdle) {
+        if (!showLiveIdle && !suppressFx) {
             if (config.fxIntroEnabled && timeSec < ExactTimeline.INTRO_DUR + ExactTimeline.INTRO_DISSOLVE_DUR) {
                 val fx = obtainFxBitmap(width, height)
                 fx.eraseColor(Color.TRANSPARENT)
@@ -614,7 +623,7 @@ class OverlayRenderer(context: Context) {
                 )
                 val portalRad = basePortalRad * transform.scale
                 fxRenderer.drawIntro(
-                    Canvas(fx), width, height, timeSec, config,
+                    (fxCanvas ?: Canvas(fx).also { fxCanvas = it }), width, height, timeSec,
                     accent, accentBright, accentCream, portalRect, portalRad
                 )
                 val dissolve = timeline.introOpacity(timeSec)
@@ -625,7 +634,7 @@ class OverlayRenderer(context: Context) {
                 val fx = obtainFxBitmap(width, height)
                 fx.eraseColor(Color.TRANSPARENT)
                 fxRenderer.drawOutro(
-                    Canvas(fx), width, height, timeline.outroLocalTime(timeSec), config,
+                    (fxCanvas ?: Canvas(fx).also { fxCanvas = it }), width, height, timeline.outroLocalTime(timeSec), config,
                     accent, accentBright, accentCream
                 )
                 fxBitmapPaint.alpha = 255
@@ -644,6 +653,7 @@ class OverlayRenderer(context: Context) {
     fun release() {
         fxBitmap?.recycle()
         fxBitmap = null
+        fxCanvas = null
         overlayBitmap?.recycle()
         overlayBitmap = null
         overlayCanvas = null
@@ -669,7 +679,10 @@ class OverlayRenderer(context: Context) {
             return current
         }
         current?.recycle()
-        return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { fxBitmap = it }
+        return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
+            fxBitmap = it
+            fxCanvas = Canvas(it)
+        }
     }
 
     private fun drawClassic(
@@ -680,7 +693,8 @@ class OverlayRenderer(context: Context) {
         timeline: ExactTimeline,
         eq: EqFrame,
         playing: Boolean,
-        playMorph: Float,
+        playMorphOpacity: Float,
+        playMorphScale: Float,
         accent: Int,
         accentBright: Int,
         accentCream: Int
@@ -762,7 +776,8 @@ class OverlayRenderer(context: Context) {
             bassEnergy = eq.bassEnergy,
             time = t,
             playing = playing,
-            playMorph = playMorph,
+            playMorphOpacity = playMorphOpacity,
+            playMorphScale = playMorphScale,
             rippleStartSec = 0.0
         )
 
@@ -896,19 +911,28 @@ class OverlayRenderer(context: Context) {
         val clipRight = x + maxWidth
         val layer = c.saveLayer(clipLeft, layerTop, clipRight, layerBottom, null)
         c.clipRect(clipLeft, layerTop, clipRight, layerBottom)
-        c.drawText(clean, x - 2f * cssScale - offset, baseline, p)
-        c.drawText(clean, x + dist - 2f * cssScale - offset, baseline, p)
+        c.drawText(clean, x - offset, baseline, p)
+        c.drawText(clean, x + dist - offset, baseline, p)
         p.clearShadowLayer()
         p.letterSpacing = 0f
 
         val leftStop = if (scrolling) (if (isLrc) 0.05f else 0.035f) else 0f
         val rightStop = if (isLrc) 0.91f else 0.93f
-        marqueeMask.shader = LinearGradient(
-            x, 0f, x + maxWidth, 0f,
-            intArrayOf(Color.TRANSPARENT, Color.BLACK, Color.BLACK, Color.TRANSPARENT),
-            floatArrayOf(0f, leftStop, rightStop, 1f),
-            Shader.TileMode.CLAMP
-        )
+        marqueeMask.shader = if (scrolling) {
+            LinearGradient(
+                x, 0f, x + maxWidth, 0f,
+                intArrayOf(Color.TRANSPARENT, Color.BLACK, Color.BLACK, Color.TRANSPARENT),
+                floatArrayOf(0f, leftStop, rightStop, 1f),
+                Shader.TileMode.CLAMP
+            )
+        } else {
+            LinearGradient(
+                x, 0f, x + maxWidth, 0f,
+                intArrayOf(Color.BLACK, Color.BLACK, Color.TRANSPARENT),
+                floatArrayOf(0f, rightStop, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
         c.drawRect(x, layerTop, x + maxWidth, layerBottom, marqueeMask)
         marqueeMask.shader = null
         c.restoreToCount(layer)
@@ -946,12 +970,14 @@ class OverlayRenderer(context: Context) {
         p.style = Paint.Style.STROKE
         p.strokeWidth = max(0.8f, s)
         p.color = if (playing) withAlpha(accentBright, 0.46) else Color.argb(66, 255, 255, 255)
-        c.drawRoundRect(rect, radius, radius, p)
+        val borderInset = p.strokeWidth * 0.5f
+        val borderRect = RectF(rect).apply { inset(borderInset, borderInset) }
+        c.drawRoundRect(borderRect, max(0f, radius - borderInset), max(0f, radius - borderInset), p)
 
         // Top specular inset line
         val insetRect = RectF(rect.left + s, rect.top + s, rect.right - s, rect.bottom - s)
         p.shader = LinearGradient(
-            0f, insetRect.top, 0f, insetRect.top + 3f * s,
+            0f, insetRect.top, 0f, insetRect.top + 1.5f * s,
             intArrayOf(Color.argb(if (playing) 71 else 66, 255, 255, 255), Color.TRANSPARENT),
             null,
             Shader.TileMode.CLAMP
@@ -1107,7 +1133,9 @@ class OverlayRenderer(context: Context) {
         p.style = Paint.Style.STROKE
         p.strokeWidth = max(0.8f, s)
         p.color = Color.argb(33, 255, 255, 255)
-        c.drawRoundRect(trackRect, radius, radius, p)
+        val borderInset = p.strokeWidth * 0.5f
+        val borderRect = RectF(trackRect).apply { inset(borderInset, borderInset) }
+        c.drawRoundRect(borderRect, max(0f, radius - borderInset), max(0f, radius - borderInset), p)
         p.style = Paint.Style.FILL
     }
 
@@ -1124,7 +1152,8 @@ class OverlayRenderer(context: Context) {
         bassEnergy: Float,
         time: Double,
         playing: Boolean,
-        playMorph: Float,
+        playMorphOpacity: Float,
+        playMorphScale: Float,
         rippleStartSec: Double
     ) {
         val centerOffset = primaryRadius + gap + skipRadius
@@ -1142,7 +1171,7 @@ class OverlayRenderer(context: Context) {
             p.style = Paint.Style.STROKE
             p.strokeWidth = max(0.8f, s)
             p.color = if (playing) withAlpha(accentBright, 0.38) else Color.argb(66, 255, 255, 255)
-            c.drawCircle(center, cy, skipRadius, p)
+            c.drawCircle(center, cy, max(0f, skipRadius - p.strokeWidth * 0.5f), p)
 
             // inset 0 1px 0 rgba(255,255,255,.26)
             p.shader = LinearGradient(
@@ -1207,7 +1236,7 @@ class OverlayRenderer(context: Context) {
         p.style = Paint.Style.STROKE
         p.strokeWidth = max(0.8f, s)
         p.color = if (playing) withAlpha(accentBright, 0.64) else Color.argb(74, 255, 255, 255)
-        c.drawCircle(cx, cy, primaryRadius, p)
+        c.drawCircle(cx, cy, max(0f, primaryRadius - p.strokeWidth * 0.5f), p)
 
         // inset 0 1px 0 rgba(255,255,255,.30/.34)
         p.shader = LinearGradient(
@@ -1222,6 +1251,7 @@ class OverlayRenderer(context: Context) {
         if (playing && time >= rippleStartSec) {
             val rippleTime = time - rippleStartSec
             for (delay in doubleArrayOf(0.0, 1.05)) {
+                if (rippleTime < delay) continue
                 val local = ((rippleTime - delay) % 2.1 + 2.1) % 2.1
                 val progress = local / 2.1
                 val eased = ExactTimeline.cubicBezier(progress, 0.0, 0.0, 0.58, 1.0)
@@ -1242,11 +1272,11 @@ class OverlayRenderer(context: Context) {
 
         // Morph the play and pause SVG shapes with opacity and scale.
         val iconSize = primaryRadius * 2f * 0.42f
-        val playAlpha = (1f - playMorph).coerceIn(0f, 1f)
-        val pauseAlpha = playMorph.coerceIn(0f, 1f)
+        val playAlpha = (1f - playMorphOpacity).coerceIn(0f, 1f)
+        val pauseAlpha = playMorphOpacity.coerceIn(0f, 1f)
         fun drawPlayGlyph(alpha: Float) {
             if (alpha <= 0.001f) return
-            val scale = 0.65f + 0.35f * alpha
+            val scale = 0.65f + 0.35f * playMorphScale
             val u = iconSize * scale / 24f
             p.style = Paint.Style.FILL
             p.color = Color.argb((alpha * 255f).toInt(), 246, 251, 255)
@@ -1267,7 +1297,7 @@ class OverlayRenderer(context: Context) {
         }
         fun drawPauseGlyph(alpha: Float) {
             if (alpha <= 0.001f) return
-            val scale = 0.65f + 0.35f * alpha
+            val scale = 0.65f + 0.35f * playMorphScale
             val u = iconSize * scale / 24f
             p.style = Paint.Style.FILL
             p.color = Color.argb((alpha * 255f).toInt(), 242, 251, 255)
@@ -1394,8 +1424,12 @@ class OverlayRenderer(context: Context) {
     }
 
     private fun formatTime(sec: Double): String {
-        val whole = sec.coerceAtLeast(0.0).toInt()
-        return "%d:%02d".format(whole / 60, whole % 60)
+        val whole = sec.coerceAtLeast(0.0).toLong()
+        val hours = whole / 3600L
+        val minutes = (whole / 60L) % 60L
+        val seconds = whole % 60L
+        return if (hours > 0L) "%d:%02d:%02d".format(hours, minutes, seconds)
+        else "%d:%02d".format(whole / 60L, seconds)
     }
 
     private fun withAlpha(color: Int, alpha: Double): Int =

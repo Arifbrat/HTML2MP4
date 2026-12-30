@@ -9,7 +9,6 @@ import android.graphics.RectF
 import android.opengl.GLES30
 import android.opengl.GLUtils
 import kotlin.math.max
-import kotlin.math.ln
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -31,6 +30,8 @@ class LiquidGlassShader {
     private var coverTexW = 1f
     private var coverTexH = 1f
     private var lastBackground: Bitmap? = null
+    private var overlayTextureWidth = 0
+    private var overlayTextureHeight = 0
     private var lastBgGen = -1
     private var lastBgMaxEdge = 0
     private var bgTexW = 1f
@@ -39,6 +40,13 @@ class LiquidGlassShader {
     private var lrcRenderer: LrcPerspectiveRenderer? = null
     private var initialized = false
     private var debugBuild = false
+    private var lrcZoomInitialized = false
+    private var lrcZoomLastPlaying = false
+    private var lrcZoomFrom = 0f
+    private var lrcZoomTarget = 0f
+    private var lrcZoomValue = 0f
+    private var lrcZoomStartClockSec = 0.0
+    private var lastAnimationClockSec = -1.0
 
     fun initialize(context: Context) {
         if (initialized) return
@@ -108,7 +116,8 @@ class LiquidGlassShader {
         instantLrc: Boolean = false,
         backgroundTextureId: Int = 0,
         backgroundTextureWidth: Int = 0,
-        backgroundTextureHeight: Int = 0
+        backgroundTextureHeight: Int = 0,
+        animationClockSec: Double = timeSec
     ) {
         check(initialized) { "LiquidGlassShader.initialize(context) çağırılmayıb." }
         GLES30.glViewport(0, 0, width, height)
@@ -159,11 +168,24 @@ class LiquidGlassShader {
         val stageCenterX = classic?.stageCenterX ?: lrcLayout!!.stageCenterX
         val stageCenterY = classic?.stageCenterY ?: lrcLayout!!.stageCenterY
         val smoothPlay = playingSmooth.coerceIn(0f, 1f)
-        val lrcZoomElapsed = -ln((1f - smoothPlay).coerceAtLeast(0.000001f).toDouble()) / 5.0
-        val lrcZoomProgress = ExactTimeline.cubicBezier(
-            (lrcZoomElapsed / 1.1).coerceIn(0.0, 1.0),
-            0.2, 0.75, 0.2, 1.0
-        ).toFloat()
+        if (!lrcZoomInitialized || animationClockSec < lastAnimationClockSec) {
+            lrcZoomInitialized = true
+            lrcZoomLastPlaying = playing
+            lrcZoomFrom = if (playing) 0f else 0f
+            lrcZoomTarget = if (playing) 1f else 0f
+            lrcZoomValue = lrcZoomTarget
+            lrcZoomStartClockSec = animationClockSec
+        } else if (playing != lrcZoomLastPlaying) {
+            lrcZoomLastPlaying = playing
+            lrcZoomFrom = lrcZoomValue
+            lrcZoomTarget = if (playing) 1f else 0f
+            lrcZoomStartClockSec = animationClockSec
+        }
+        val zoomProgress = ((animationClockSec - lrcZoomStartClockSec) / 1.1).coerceIn(0.0, 1.0)
+        val zoomEase = ExactTimeline.cubicBezier(zoomProgress, 0.2, 0.75, 0.2, 1.0).toFloat()
+        lrcZoomValue = lrcZoomFrom + (lrcZoomTarget - lrcZoomFrom) * zoomEase
+        lastAnimationClockSec = animationClockSec
+        val lrcZoomProgress = lrcZoomValue
 
         GLES30.glUseProgram(sceneProgram)
         GLES30.glBindVertexArray(vao)
@@ -306,7 +328,13 @@ class LiquidGlassShader {
     private fun uploadOverlay(id: Int, source: Bitmap) {
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, id)
         GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 4)
-        GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, source, 0)
+        if (overlayTextureWidth != source.width || overlayTextureHeight != source.height) {
+            GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, source, 0)
+            overlayTextureWidth = source.width
+            overlayTextureHeight = source.height
+        } else {
+            GLUtils.texSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, source)
+        }
     }
 
     private fun uniformRectGl(name: String, rect: RectF, screenHeight: Int) {
@@ -349,7 +377,10 @@ class LiquidGlassShader {
         val status = IntArray(1)
         GLES30.glGetShaderiv(shader, GLES30.GL_COMPILE_STATUS, status, 0)
         val log = GLES30.glGetShaderInfoLog(shader)
-        check(status[0] == GLES30.GL_TRUE) { "OpenGL shader compile failed: $log" }
+        if (status[0] != GLES30.GL_TRUE) {
+            GLES30.glDeleteShader(shader)
+            throw IllegalStateException("OpenGL shader compile failed: $log")
+        }
         return shader
     }
 
@@ -365,10 +396,16 @@ class LiquidGlassShader {
         lastCover = null
         lastCoverGen = -1
         lastBackground = null
+        overlayTextureWidth = 0
+        overlayTextureHeight = 0
         lastBgGen = -1
         lastBgMaxEdge = 0
         cachedAdaptivePalette = null
         initialized = false
+        lrcZoomInitialized = false
+        lrcZoomLastPlaying = false
+        lrcZoomValue = 0f
+        lastAnimationClockSec = -1.0
         sceneProgram = 0
         overlayProgram = 0
         uOverlayLoc = -1

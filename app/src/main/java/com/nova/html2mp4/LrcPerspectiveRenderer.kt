@@ -24,6 +24,15 @@ import kotlin.math.min
  * sequential 0.21s line exit before enter, double CSS text-shadow without clipping,
  * and stage-level perspective transforms synced with the LRC glass islands.
  */
+internal fun shouldUsePreviousLrcLine(
+    activeIndex: Int,
+    activeLineTimeSec: Double,
+    lyricTimeSec: Double,
+    clipStartSec: Double,
+    exitDurationSec: Double
+): Boolean = activeIndex > 0 && activeLineTimeSec > clipStartSec &&
+    lyricTimeSec - activeLineTimeSec < exitDurationSec
+
 class LrcPerspectiveRenderer(private val context: Context) {
     private data class WordTexture(
         val texture: Int,
@@ -57,7 +66,7 @@ class LrcPerspectiveRenderer(private val context: Context) {
 
     fun initialize() {
         if (initialized) return
-        font = InterFonts.load(context).bold
+        font = InterFonts.load(context, 44f).bold
         program = link(VERTEX_SHADER, FRAGMENT_SHADER)
         uTextureLoc = GLES30.glGetUniformLocation(program, "uTexture")
         uOpacityLoc = GLES30.glGetUniformLocation(program, "uOpacity")
@@ -122,8 +131,10 @@ class LrcPerspectiveRenderer(private val context: Context) {
         val nextLine = lines.getOrNull(active + 1)
         val lineDuration = nextLine?.let { max(1.0, it.timeSec - activeLine.timeSec) } ?: 3.6
         val currentElapsed = (lyricTime - activeLine.timeSec).coerceAtLeast(0.0)
-        val isInitialAtStart = activeLine.timeSec <= clipStartSec
-        val previous = if (active > 0 && !isInitialAtStart && !instantMode) lines[active - 1] else null
+        val previous = if (!instantMode && shouldUsePreviousLrcLine(
+                active, activeLine.timeSec, lyricTime, clipStartSec, EXIT_DUR_SEC
+            )
+        ) lines[active - 1] else null
 
         // Exit previous line first for 0.21s (HTML tx-exit-flipx), then enter current line.
         if (previous != null && currentElapsed < EXIT_DUR_SEC) {
@@ -224,7 +235,7 @@ class LrcPerspectiveRenderer(private val context: Context) {
         paint.letterSpacing = LETTER_SPACING_EM
         paint.color = Color.WHITE
 
-        val padPx = max(6, ceil(38f * scale).toInt())
+        val padPx = max(8, ceil(58f * scale).toInt())
         val space = paint.measureText(" ")
         val chLimit = if (layout.portrait) 16f else 17f
         val wrapMaxW = max(
@@ -304,7 +315,7 @@ class LrcPerspectiveRenderer(private val context: Context) {
                     )
                 }
                 val wordScale = (0.54 + 0.46 * wordProgress).toFloat()
-                val z = (-260.0 * scale * (1.0 - wordProgress)).toFloat()
+                val z = (-260.0 * scale * (920.0 / 720.0) * (1.0 - wordProgress)).toFloat()
                 val wordAlpha = alpha * wordProgress.toFloat()
                 if (wordAlpha > 0.001f) {
                     val wordCenterX = cursorX + tex.rawWidth * 0.5f
@@ -378,10 +389,20 @@ class LrcPerspectiveRenderer(private val context: Context) {
         val drawX = (bitmapW - rawWidth) * 0.5f
         val drawBaseline = bitmapH * 0.5f - (metrics.ascent + metrics.descent) * 0.5f
 
-        // Render one crisp glyph pass; use the calibrated black CSS shadow.
+        // CSS #16 accent glow, dark depth shadow, then one crisp glyph pass.
+        paint.color = Color.argb(1, 255, 255, 255)
+        paint.setShadowLayer(
+            cssBlurToSkiaRadius(26f, scale),
+            0f,
+            0f,
+            Color.argb(51, Color.red(accent), Color.green(accent), Color.blue(accent))
+        )
+        canvas.drawText(word, drawX, drawBaseline, paint)
         paint.setShadowLayer(cssBlurToSkiaRadius(34f, scale), 0f, 6f * scale, Color.argb(122, 0, 0, 0))
         canvas.drawText(word, drawX, drawBaseline, paint)
         paint.clearShadowLayer()
+        paint.color = Color.WHITE
+        canvas.drawText(word, drawX, drawBaseline, paint)
 
         val texture = IntArray(1)
         GLES30.glGenTextures(1, texture, 0)
@@ -430,7 +451,10 @@ class LrcPerspectiveRenderer(private val context: Context) {
         val status = IntArray(1)
         GLES30.glGetShaderiv(shader, GLES30.GL_COMPILE_STATUS, status, 0)
         val log = GLES30.glGetShaderInfoLog(shader)
-        check(status[0] == GLES30.GL_TRUE) { "T07/W18 shader compile xətası: $log" }
+        if (status[0] != GLES30.GL_TRUE) {
+            GLES30.glDeleteShader(shader)
+            throw IllegalStateException("T07/W18 shader compile xətası: $log")
+        }
         return shader
     }
 
@@ -452,6 +476,7 @@ class LrcPerspectiveRenderer(private val context: Context) {
         private const val ENTER_DUR_SEC = 0.62
         private const val WORD_DUR_SEC = 0.58
         private const val LETTER_SPACING_EM = -0.032f
+        internal const val INNER_PERSPECTIVE_DEPTH_RATIO = 920.0 / 720.0
         private val WHITESPACE = Regex("\\s+")
 
         /** Computes active line wrap count on CPU so PlayerLayout matches HTML flexbox height. */
@@ -469,9 +494,10 @@ class LrcPerspectiveRenderer(private val context: Context) {
             val lyricTime = clipStartSec + if (freezeTransitions) 0.0 else sequenceTimeSec
             val active = lines.indexOfLast { it.timeSec <= lyricTime }
             if (active < 0) return 1
-            val selectedLine = if (active > 0 && lyricTime - lines[active].timeSec < EXIT_DUR_SEC) {
-                lines[active - 1]
-            } else lines[active]
+            val selectedLine = if (shouldUsePreviousLrcLine(
+                    active, lines[active].timeSec, lyricTime, clipStartSec, EXIT_DUR_SEC
+                )
+            ) lines[active - 1] else lines[active]
             val words = selectedLine.text.trim().split(WHITESPACE).filter { it.isNotEmpty() }
             if (words.isEmpty()) return 1
 
