@@ -3,6 +3,7 @@ package com.nova.html2mp4
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.ColorSpace
 import android.graphics.ImageDecoder
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
@@ -309,6 +310,7 @@ class OfflineExportEngine(
     private fun decodeImage(uri: Uri, maxEdge: Int): Bitmap {
         val source = ImageDecoder.createSource(context.contentResolver, uri)
         return ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            decoder.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
             val ratio = min(1.0, maxEdge.toDouble() / max(info.size.width, info.size.height).coerceAtLeast(1))
             decoder.setTargetSize(
                 max(1, (info.size.width * ratio).roundToInt()),
