@@ -1,6 +1,5 @@
 package com.nova.html2mp4
 
-import android.net.Uri
 
 import java.io.File
 import java.nio.charset.Charset
@@ -467,11 +466,9 @@ class NativeEngineTest {
         }.isFailure)
         assertEquals("A B C", trimAndValidateText("A\u0000B\nC", 10, "Sənətçi adı"))
 
-        val audio = Uri.parse("content://media/audio/1")
-        assertEquals("Midnight Echoes", ExportConfig(audioUri = audio, title = "").validated().title)
-        assertTrue(runCatching {
-            ExportConfig(audioUri = audio, clipStartSec = 36_000.01).validated()
-        }.isFailure)
+        assertEquals("Midnight Echoes", defaultExportTitle(""))
+        assertTrue(isValidExportClipStartSec(36_000.0))
+        assertFalse(isValidExportClipStartSec(36_000.01))
     }
 
     @Test
