@@ -86,11 +86,7 @@ def _compare_converted(
         "changed_percent": (changed_pixels / total_pixels) * 100.0,
         "mae": mae,
         "rmse": math.sqrt(mse),
-        "max_channel_error": max(histogram and [
-            max_channel.getpixel((x, y))
-            for y in range(a.height)
-            for x in range(a.width)
-        ] or [0]),
+        "max_channel_error": max_channel.getextrema()[1],
         "psnr_db": psnr,
         "ssim_global": global_ssim,
         "ssim_note": "Global image-level SSIM; not a local/windowed SSIM score.",
