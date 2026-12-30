@@ -364,6 +364,9 @@ class NativeEngineTest {
         assertTrue(!shouldUsePreviousLrcLine(1, 0.0, 0.0, 0.05, 0.0, 2.15, 0.21))
         assertTrue(shouldUsePreviousLrcLine(1, 3.8, 4.0, 4.05, 0.0, 2.15, 0.21))
         assertTrue(shouldUsePreviousLrcLine(1, 9.8, 10.2, 10.5, 10.0, 2.15, 0.21))
+        assertTrue(shouldUsePreviousLrcLine(1, 3.8, 4.0, 4.0, 4.0, 2.15, 0.21))
+        assertTrue(shouldUsePreviousLrcLine(1, 3.8, 4.0, 6.35, 4.0, 2.15, 0.21))
+        assertTrue(!shouldUsePreviousLrcLine(1, 3.8, 4.0, 6.37, 4.0, 2.15, 0.21))
         assertTrue(!shouldUsePreviousLrcLine(0, 0.0, 0.0, 0.05, 0.0, 2.15, 0.21))
     }
 
