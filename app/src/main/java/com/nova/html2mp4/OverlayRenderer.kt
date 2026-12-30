@@ -527,6 +527,8 @@ class OverlayRenderer(context: Context) {
     private val fxRenderer = FxOverlayRenderer(fonts)
     private var fxBitmap: Bitmap? = null
     private var fxCanvas: Canvas? = null
+    private var introDissolveBitmap: Bitmap? = null
+    private var introDissolveCacheKey: Int = 0
     private var overlayBitmap: Bitmap? = null
     private var overlayCanvas: Canvas? = null
     private var accentCacheCover: Bitmap? = null
@@ -566,7 +568,7 @@ class OverlayRenderer(context: Context) {
         val lrc = lyrics.isNotEmpty()
         val isPlaying = if (showLiveIdle) false else !timeline.isSilentTail(timeSec)
         val playMorphOpacity = if (isPlaying) {
-            ExactTimeline.cubicBezier((timeSec / 0.20).coerceIn(0.0, 1.0), 0.25, 0.1, 0.25, 1.0).toFloat()
+            ExactTimeline.cubicBezier((timeSec / 0.24).coerceIn(0.0, 1.0), 0.25, 0.1, 0.25, 1.0).toFloat()
         } else 0f
         val playMorphScale = if (isPlaying) {
             ExactTimeline.cubicBezier(
@@ -579,7 +581,7 @@ class OverlayRenderer(context: Context) {
         val transform = if (showLiveIdle || suppressFx) {
             StageTransform()
         } else {
-            fxRenderer.stageTransformAt(timeSec, config, timeline.sequenceDurationSec)
+            fxRenderer.stageTransformAt(timeSec, config, timeline.sequenceDurationSec, timeline.outroStartAt)
         }
 
         val classicLayout = if (!lrc) PlayerLayout.computeClassic(width, height, config.formatMode) else null
@@ -614,22 +616,45 @@ class OverlayRenderer(context: Context) {
                 fx.eraseColor(Color.TRANSPARENT)
                 val basePortalRect = classicLayout?.cardRect ?: lrcLayout!!.portalRect
                 val basePortalRad = classicLayout?.cardRad ?: lrcLayout!!.portalRad
-                val portalOffsetY = transform.offsetYCss * cssScale
+                val portalScale = if (lrc) 1f else transform.scale
+                val portalOffsetY = if (lrc) 0f else transform.offsetYCss * cssScale
                 val portalRect = RectF(
-                    pivotX + (basePortalRect.left - pivotX) * transform.scale,
-                    pivotY + portalOffsetY + (basePortalRect.top - pivotY) * transform.scale,
-                    pivotX + (basePortalRect.right - pivotX) * transform.scale,
-                    pivotY + portalOffsetY + (basePortalRect.bottom - pivotY) * transform.scale
+                    pivotX + (basePortalRect.left - pivotX) * portalScale,
+                    pivotY + portalOffsetY + (basePortalRect.top - pivotY) * portalScale,
+                    pivotX + (basePortalRect.right - pivotX) * portalScale,
+                    pivotY + portalOffsetY + (basePortalRect.bottom - pivotY) * portalScale
                 )
-                val portalRad = basePortalRad * transform.scale
-                fxRenderer.drawIntro(
-                    (fxCanvas ?: Canvas(fx).also { fxCanvas = it }), width, height, timeSec, config,
-                    accent, accentBright, accentCream, portalRect, portalRad
-                )
-                val dissolve = timeline.introOpacity(timeSec)
-                fxBitmapPaint.alpha = (dissolve.coerceIn(0f, 1f) * 255f).toInt()
-                canvas.drawBitmap(fx, 0f, 0f, fxBitmapPaint)
-                fxBitmapPaint.alpha = 255
+                val portalRad = basePortalRad * portalScale
+                val cacheKey = (((config.hashCode() * 31 + width) * 31 + height) * 31 +
+                    accent * 7 + accentBright * 3 + accentCream) * 31 + portalRect.hashCode()
+                if (timeSec >= ExactTimeline.INTRO_DUR) {
+                    if (introDissolveBitmap == null || introDissolveCacheKey != cacheKey) {
+                        introDissolveBitmap?.recycle()
+                        fx.eraseColor(Color.TRANSPARENT)
+                        fxRenderer.drawIntro(
+                            (fxCanvas ?: Canvas(fx).also { fxCanvas = it }),
+                            width, height, ExactTimeline.INTRO_DUR, config,
+                            accent, accentBright, accentCream, portalRect, portalRad
+                        )
+                        introDissolveBitmap = Bitmap.createBitmap(fx)
+                        introDissolveCacheKey = cacheKey
+                    }
+                    val dissolve = timeline.introOpacity(timeSec)
+                    fxBitmapPaint.alpha = (dissolve.coerceIn(0f, 1f) * 255f).toInt()
+                    introDissolveBitmap?.let { canvas.drawBitmap(it, 0f, 0f, fxBitmapPaint) }
+                    fxBitmapPaint.alpha = 255
+                } else {
+                    fx.eraseColor(Color.TRANSPARENT)
+                    fxRenderer.drawIntro(
+                        (fxCanvas ?: Canvas(fx).also { fxCanvas = it }),
+                        width, height, timeSec, config,
+                        accent, accentBright, accentCream, portalRect, portalRad
+                    )
+                    val dissolve = timeline.introOpacity(timeSec)
+                    fxBitmapPaint.alpha = (dissolve.coerceIn(0f, 1f) * 255f).toInt()
+                    canvas.drawBitmap(fx, 0f, 0f, fxBitmapPaint)
+                    fxBitmapPaint.alpha = 255
+                }
             } else if (config.fxOutroEnabled && timeline.isOutroFrame(timeSec)) {
                 val fx = obtainFxBitmap(width, height)
                 fx.eraseColor(Color.TRANSPARENT)
@@ -645,15 +670,18 @@ class OverlayRenderer(context: Context) {
     }
 
     fun stageTransformAt(timeSec: Double, config: ExportConfig, timeline: ExactTimeline): StageTransform =
-        fxRenderer.stageTransformAt(timeSec, config, timeline.sequenceDurationSec)
+        fxRenderer.stageTransformAt(timeSec, config, timeline.sequenceDurationSec, timeline.outroStartAt)
 
     fun stageScaleAt(timeSec: Double, config: ExportConfig, timeline: ExactTimeline): Float =
-        fxRenderer.stageScaleAt(timeSec, config, timeline.sequenceDurationSec)
+        fxRenderer.stageTransformAt(timeSec, config, timeline.sequenceDurationSec, timeline.outroStartAt).scale
 
     fun release() {
         fxBitmap?.recycle()
         fxBitmap = null
         fxCanvas = null
+        introDissolveBitmap?.recycle()
+        introDissolveBitmap = null
+        introDissolveCacheKey = 0
         overlayBitmap?.recycle()
         overlayBitmap = null
         overlayCanvas = null
@@ -778,7 +806,6 @@ class OverlayRenderer(context: Context) {
             playing = playing,
             playMorphOpacity = playMorphOpacity,
             playMorphScale = playMorphScale,
-            rippleStartSec = 0.0
         )
 
         // Volume pill controls (glass pill body itself is rendered by liquid_glass.frag)
@@ -1104,6 +1131,18 @@ class OverlayRenderer(context: Context) {
         c.drawRect(trackRect, p)
         p.shader = null
 
+        // Clipped rounded inset stroke keeps the shadow wrapped around groove ends.
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = max(1.5f * s, 1f)
+        p.color = Color.argb(1, 0, 0, 0)
+        p.setShadowLayer(max(2f * s, 1f), 0f, 1f * s, Color.argb(150, 0, 0, 0))
+        val shadowInset = p.strokeWidth * 0.5f + s
+        val shadowRect = RectF(trackRect).apply { inset(shadowInset, shadowInset) }
+        val shadowRadius = max(0f, radius - shadowInset)
+        c.drawRoundRect(shadowRect, shadowRadius, shadowRadius, p)
+        p.clearShadowLayer()
+        p.style = Paint.Style.FILL
+
         val pad = 2.5f * s
         val innerLeft = trackRect.left + pad
         val innerTop = trackRect.top + pad
@@ -1152,8 +1191,7 @@ class OverlayRenderer(context: Context) {
         time: Double,
         playing: Boolean,
         playMorphOpacity: Float,
-        playMorphScale: Float,
-        rippleStartSec: Double
+        playMorphScale: Float
     ) {
         val centerOffset = primaryRadius + gap + skipRadius
         val leftX = cx - centerOffset
@@ -1247,18 +1285,14 @@ class OverlayRenderer(context: Context) {
         p.shader = null
 
         // Staggered 2.1s ease-out rippleOut rings
-        if (playing && time >= rippleStartSec) {
-            val rippleTime = time - rippleStartSec
+        if (playing) {
+            val rippleTime = time
             for (delay in doubleArrayOf(0.0, 1.05)) {
                 if (rippleTime < delay) continue
                 val local = ((rippleTime - delay) % 2.1 + 2.1) % 2.1
                 val progress = local / 2.1
                 val eased = ExactTimeline.cubicBezier(progress, 0.0, 0.0, 0.58, 1.0)
-                val alphaFactor = if (progress < 0.12) {
-                    (progress / 0.12) * 0.66
-                } else {
-                    (1.0 - (progress - 0.12) / 0.88) * 0.66
-                }
+                val alphaFactor = (1.0 - eased).coerceIn(0.0, 1.0) * 0.66
                 val finalAlpha = alphaFactor * 0.64
                 if (finalAlpha > 0.004) {
                     p.style = Paint.Style.STROKE
