@@ -921,13 +921,11 @@ class MainActivity : androidx.activity.ComponentActivity() {
         }
 
         fun clearExternalBitmaps() {
+            // UI thread only drops references. A bitmap queued here may still be used
+            // by an in-flight GL frame; recycle it from onDrawFrame/releaseOnGlThread.
             synchronized(mediaLock) {
                 externalCover = null
                 externalBg = null
-                pendingRecycle.forEach { bitmap ->
-                    if (!bitmap.isRecycled) bitmap.recycle()
-                }
-                pendingRecycle.clear()
             }
         }
 
@@ -1041,11 +1039,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 }
                 val activeCover: Bitmap
                 val activeBg: Bitmap
-                val toRecycle: List<Bitmap>
                 synchronized(mediaLock) {
-                    toRecycle = if (pendingRecycle.isNotEmpty()) {
-                        pendingRecycle.toList().also { pendingRecycle.clear() }
-                    } else emptyList()
                     val fallback = ownedFallback
                     activeCover = externalCover?.takeIf { !it.isRecycled }
                         ?: fallback?.takeIf { !it.isRecycled }
@@ -1152,10 +1146,16 @@ class MainActivity : androidx.activity.ComponentActivity() {
                         animationClockSec = SystemClock.elapsedRealtime() / 1000.0
                     )
                 } finally {
-                    // PreviewRenderer's OverlayRenderer owns this reusable bitmap.
-                }
-                toRecycle.forEach { old ->
-                    if (old !== activeCover && old !== activeBg && !old.isRecycled) old.recycle()
+                    // A frame has stopped using its captured textures; only now may old
+                    // external bitmaps be recycled. Keep anything captured by this frame.
+                    val readyToRecycle = synchronized(mediaLock) {
+                        pendingRecycle.filter { it !== activeCover && it !== activeBg }.also { ready ->
+                            if (ready.isNotEmpty()) pendingRecycle.removeAll(ready.toSet())
+                        }
+                    }
+                    readyToRecycle.forEach { old ->
+                        if (!old.isRecycled) old.recycle()
+                    }
                 }
             } catch (error: Throwable) {
                 Log.e("HTML2MP4", "Preview frame failed", error)
