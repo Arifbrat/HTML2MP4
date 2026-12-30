@@ -2,6 +2,7 @@ package com.nova.html2mp4
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -396,18 +397,14 @@ class LrcPerspectiveRenderer(private val context: Context) {
         val drawX = (bitmapW - rawWidth) * 0.5f
         val drawBaseline = bitmapH * 0.5f - (metrics.ascent + metrics.descent) * 0.5f
 
-        // CSS #16 accent glow, dark depth shadow, then one crisp glyph pass.
-        paint.color = Color.argb(1, 255, 255, 255)
-        paint.setShadowLayer(
-            cssBlurToSkiaRadius(26f, scale),
-            0f,
-            0f,
-            Color.argb(51, Color.red(accent), Color.green(accent), Color.blue(accent))
-        )
+        // Draw the blurred glyph masks at visible alpha, then one sharp white glyph pass.
+        paint.color = Color.argb(51, Color.red(accent), Color.green(accent), Color.blue(accent))
+        paint.maskFilter = BlurMaskFilter(cssBlurToSkiaRadius(26f, scale), BlurMaskFilter.Blur.NORMAL)
         canvas.drawText(word, drawX, drawBaseline, paint)
-        paint.setShadowLayer(cssBlurToSkiaRadius(34f, scale), 0f, 6f * scale, Color.argb(122, 0, 0, 0))
-        canvas.drawText(word, drawX, drawBaseline, paint)
-        paint.clearShadowLayer()
+        paint.color = Color.argb(122, 0, 0, 0)
+        paint.maskFilter = BlurMaskFilter(cssBlurToSkiaRadius(34f, scale), BlurMaskFilter.Blur.NORMAL)
+        canvas.drawText(word, drawX, drawBaseline + 6f * scale, paint)
+        paint.maskFilter = null
         paint.color = Color.WHITE
         canvas.drawText(word, drawX, drawBaseline, paint)
 
