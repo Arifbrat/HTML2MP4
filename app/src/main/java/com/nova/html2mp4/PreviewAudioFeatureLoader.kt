@@ -18,7 +18,7 @@ import kotlin.math.min
  * the same 60 FPS Blackman/FFT feature frames used by offline export.
  *
  * Uses MediaExtractor/MediaCodec rather than Android's Visualizer API, so
- * preview does not need RECORD_AUDIO permission.
+ * preview does not request microphone access.
  */
 internal class PreviewAudioFeatureLoader(context: Context) {
     private val appContext = context.applicationContext
