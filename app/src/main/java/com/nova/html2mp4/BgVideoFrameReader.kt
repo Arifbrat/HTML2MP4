@@ -52,7 +52,6 @@ class BgVideoFrameReader(
     private var framebuffer = 0
     private var program = 0
     private var vao = 0
-    private var uVideoLoc = -1
     private var uTransformLoc = -1
     private var uRotationLoc = -1
     private var uToneMapTransferLoc = -1
@@ -75,6 +74,7 @@ class BgVideoFrameReader(
     private var glFailed = false
     private var selectedVideoTrack = -1
     private var decodedUntilUs = -1L
+    private var basePtsUs: Long? = null
     private var cachedSlot = Long.MIN_VALUE
     private var consecutiveFrameFailures = 0
     private var cachedFallbackFrame: Bitmap? = null
@@ -250,7 +250,7 @@ class BgVideoFrameReader(
                 "Fon videosu üçün GLES FBO yaradıla bilmədi."
             }
             program = link(VERTEX_SHADER, FRAGMENT_SHADER)
-            uVideoLoc = GLES30.glGetUniformLocation(program, "uVideo")
+            val uVideoLoc = GLES30.glGetUniformLocation(program, "uVideo")
             uTransformLoc = GLES30.glGetUniformLocation(program, "uTransform")
             uRotationLoc = GLES30.glGetUniformLocation(program, "uRotation")
             uToneMapTransferLoc = GLES30.glGetUniformLocation(program, "uToneMapTransfer")
@@ -286,7 +286,7 @@ class BgVideoFrameReader(
             } else 0
         } catch (error: Throwable) {
             consecutiveFrameFailures++
-            Log.w("HTML2MP4", "Background video frame wait failed ($consecutiveFrameFailures/3); preserving the last decoded frame.", error)
+            Log.w("HTML2MP4", "Background video hardware decode stalled ($consecutiveFrameFailures/3); preserving the last frame before MediaMetadataRetriever fallback.", error)
             if (consecutiveFrameFailures < 3) {
                 if (cachedSlot != Long.MIN_VALUE) fboTexture else 0
             } else {
@@ -316,6 +316,11 @@ class BgVideoFrameReader(
             cachedFallbackSlot = slot
         }
         return result
+    }
+
+    private fun normalizePts(ptsUs: Long): Long {
+        val base = basePtsUs ?: ptsUs.also { basePtsUs = it }
+        return (ptsUs - base).coerceAtLeast(0L)
     }
 
     private fun decodeToFbo(targetUs: Long): Boolean {
@@ -399,7 +404,7 @@ class BgVideoFrameReader(
                         codec.queueInputBuffer(inputIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                         inputEos = true
                     } else {
-                        codec.queueInputBuffer(inputIndex, 0, size, source.sampleTime, 0)
+                        codec.queueInputBuffer(inputIndex, 0, size, source.sampleTime.coerceAtLeast(0L), 0)
                         source.advance()
                     }
                     worked = true
@@ -407,7 +412,7 @@ class BgVideoFrameReader(
             }
             if (pendingOutputIndex >= 0) {
                 if (worked) idle = 0 else idle++
-                if (idle > 30) break
+                if (idle > 180) break
                 continue
             }
             val out = codec.dequeueOutputBuffer(info, 0)
@@ -418,7 +423,7 @@ class BgVideoFrameReader(
                     worked = true
                 }
                 out >= 0 -> {
-                    val pts = info.presentationTimeUs
+                    val pts = normalizePts(info.presentationTimeUs)
                     val eos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
                     if (info.size > 0 && pts <= targetUs) {
                         codec.releaseOutputBuffer(out, true)
@@ -437,7 +442,7 @@ class BgVideoFrameReader(
                 else -> {}
             }
             if (!worked) {
-                if (++idle > 30) break
+                if (++idle > 180) break
                 Thread.sleep(2L)
             } else idle = 0
         }
@@ -487,6 +492,7 @@ class BgVideoFrameReader(
         inputEos = false
         outputEos = false
         decodedUntilUs = -1L
+        basePtsUs = null
         synchronized(frameLock) {
             frameAvailable = false
         }
@@ -538,6 +544,7 @@ class BgVideoFrameReader(
         extractor = null
     }
 
+    @Synchronized
     fun releaseGl() {
         if (glReady || program != 0 || framebuffer != 0 || fboTexture != 0 || externalTexture != 0) {
             runCatching { if (program != 0) GLES30.glDeleteProgram(program) }
@@ -551,7 +558,6 @@ class BgVideoFrameReader(
         framebuffer = 0
         fboTexture = 0
         externalTexture = 0
-        uVideoLoc = -1
         uTransformLoc = -1
         uRotationLoc = -1
         uToneMapTransferLoc = -1
@@ -639,10 +645,9 @@ class BgVideoFrameReader(
                 const float b = 0.28466892;
                 const float c = 0.55991073;
                 float v = clamp(value, 0.0, 1.0);
-                float sceneLinear = v <= 0.5
+                return v <= 0.5
                     ? (v * v) / 3.0
                     : (exp((v - c) / a) + b) / 12.0;
-                return pow(max(sceneLinear, 0.0), 1.2) * 10.0;
             }
 
             float hableCurve(float x) {
@@ -681,9 +686,26 @@ class BgVideoFrameReader(
                     linear100Nit = vec3(
                         hlgEotf(encoded.r), hlgEotf(encoded.g), hlgEotf(encoded.b)
                     );
+                    float hlgLuma = dot(linear100Nit, vec3(0.2627, 0.6780, 0.0593));
+                    linear100Nit *= pow(max(hlgLuma, 1e-6), 0.2) * 10.0;
                 }
                 if (uToneMapStandard == 6) {
                     linear100Nit = rec2020To709(linear100Nit);
+                    float luma709 = dot(linear100Nit, vec3(0.2126, 0.7152, 0.0722));
+                    float minChannel = min(linear100Nit.r, min(linear100Nit.g, linear100Nit.b));
+                    if (minChannel < 0.0) {
+                        float desaturate = clamp(
+                            luma709 / max(luma709 - minChannel, 1e-6), 0.0, 1.0
+                        );
+                        linear100Nit = mix(vec3(luma709), linear100Nit, desaturate);
+                    }
+                    float maxChannel = max(linear100Nit.r, max(linear100Nit.g, linear100Nit.b));
+                    if (maxChannel > 1.0) {
+                        float compress = clamp(
+                            (1.0 - luma709) / max(maxChannel - luma709, 1e-6), 0.0, 1.0
+                        );
+                        linear100Nit = mix(vec3(luma709), linear100Nit, compress);
+                    }
                 }
                 linear100Nit = max(linear100Nit, vec3(0.0));
                 float sourceLuma = dot(linear100Nit, vec3(0.2126, 0.7152, 0.0722));
@@ -695,7 +717,7 @@ class BgVideoFrameReader(
             }
 
             void main() {
-                vec2 uv = (uTransform * vec4(vUv, 0.0, 1.0)).xy;
+                vec2 uv = vUv;
                 vec2 centered = uv - vec2(0.5);
                 if (uRotation > 45.0 && uRotation < 135.0) {
                     uv = vec2(0.5) + vec2(-centered.y, centered.x);
@@ -704,6 +726,7 @@ class BgVideoFrameReader(
                 } else if (uRotation >= 225.0 && uRotation < 315.0) {
                     uv = vec2(0.5) + vec2(centered.y, -centered.x);
                 }
+                uv = (uTransform * vec4(uv, 0.0, 1.0)).xy;
                 vec4 sampleColor = texture(uVideo, uv);
                 if (uToneMapTransfer == 6 || uToneMapTransfer == 7) {
                     sampleColor.rgb = toneMapHdr(sampleColor.rgb);
