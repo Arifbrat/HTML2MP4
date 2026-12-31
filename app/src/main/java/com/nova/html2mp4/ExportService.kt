@@ -199,7 +199,7 @@ class ExportService : Service() {
                 isExporting = false
                 if (!run.stoppedByTimeout) {
                     stopForeground(
-                        if (run.completionSent) STOP_FOREGROUND_DETACH else STOP_FOREGROUND_REMOVE
+                        if (run.terminalStatusSent.get()) STOP_FOREGROUND_DETACH else STOP_FOREGROUND_REMOVE
                     )
                     stopSelf(run.serviceStartId)
                 }
@@ -337,12 +337,19 @@ class ExportService : Service() {
         val run = synchronized(exportLock) {
             activeRun?.also {
                 it.cancelled.set(true)
-                if (it.started) it.future?.cancel(true)
+                it.future?.cancel(true)
                 it.executor.shutdownNow()
+                sendTerminalStatus(
+                    it, STATE_CANCELLED, 0, 0,
+                    "İxrac xidməti dayandırıldı; yarımçıq nəticə saxlanılmadı.",
+                    null
+                )
+                activeRun = null
+                isExporting = false
             }
         }
         if (run != null) {
-            Log.i("HTML2MP4", "Export service destroyed; active worker was signalled to cancel.")
+            Log.i("HTML2MP4", "Export service destroyed; worker cancelled and executor closed.")
         }
         super.onDestroy()
     }
