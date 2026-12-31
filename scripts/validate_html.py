@@ -62,6 +62,12 @@ REQUIRED_MARKERS = {
         "frameIndex * 1_000_000_000L / FPS",
         "totalFrames.toLong()",
     ),
+    "MediaParsers.kt": (
+        "MAX_LRC_LINES",
+        "MAX_LRC_ENTRIES",
+        "MAX_LRC_LINE_CHARS",
+        "MAX_LRC_TIMESTAMPS_PER_LINE",
+    ),
     "AudioTrackProcessor.kt": (
         "MediaExtractor",
         "MediaCodec",

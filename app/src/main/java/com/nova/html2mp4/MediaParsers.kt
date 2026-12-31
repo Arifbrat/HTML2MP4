@@ -118,6 +118,10 @@ data class AccentPalette(
 
 object MediaParsers {
     private const val MAX_LRC_BYTES = 2 * 1024 * 1024
+    private const val MAX_LRC_LINES = 50_000
+    private const val MAX_LRC_ENTRIES = 20_000
+    private const val MAX_LRC_LINE_CHARS = 4_096
+    private const val MAX_LRC_TIMESTAMPS_PER_LINE = 100
     private const val MAX_ID3_BYTES = 5 * 1024 * 1024
     private val timestamp = Regex("""\[(\d{1,3}):(\d{2})(?:([.:,])(\d{1,3}))?]""")
     private val inlineTimestamp = Regex("""<\d{1,3}:\d{2}(?:[.:,]\d{1,3})?>""")
@@ -147,16 +151,32 @@ object MediaParsers {
         val text = decodeText(bytes)
         val offsetMs = offsetTag.find(text)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
         val result = ArrayList<LyricLine>()
+        var lineCount = 0
         for (rawLine in text.lineSequence()) {
+            lineCount++
+            require(lineCount <= MAX_LRC_LINES) {
+                "LRC faylında sətir sayı $MAX_LRC_LINES limitini keçir."
+            }
+            require(rawLine.length <= MAX_LRC_LINE_CHARS) {
+                "LRC faylında bir sətrin uzunluğu $MAX_LRC_LINE_CHARS simvol limitini keçir."
+            }
             val trimmed = rawLine.trim()
             if (trimmed.isEmpty() || metaTag.matches(trimmed)) continue
-            val stamps = timestamp.findAll(rawLine).toList()
+            val stamps = timestamp.findAll(rawLine)
+                .take(MAX_LRC_TIMESTAMPS_PER_LINE + 1)
+                .toList()
+            require(stamps.size <= MAX_LRC_TIMESTAMPS_PER_LINE) {
+                "LRC faylında bir sətir üçün timestamp sayı $MAX_LRC_TIMESTAMPS_PER_LINE limitini keçir."
+            }
             if (stamps.isEmpty()) continue
             val lyric = multiSpace.replace(
                 inlineTimestamp.replace(timestamp.replace(rawLine, ""), ""),
                 " "
             ).trim()
             if (lyric.isEmpty()) continue
+            require(result.size <= MAX_LRC_ENTRIES - stamps.size) {
+                "LRC faylında lyric entry sayı $MAX_LRC_ENTRIES limitini keçir."
+            }
             for (match in stamps) {
                 val minutes = match.groupValues[1].toLongOrNull() ?: continue
                 val seconds = match.groupValues[2].toLongOrNull() ?: continue

@@ -136,6 +136,71 @@ class NativeEngineTest {
     }
 
     @Test
+    fun lrcParserRejectsOverlongLyricLinesBeforeRendererAllocation() {
+        val text = "[00:01.00]" + "x".repeat(4_096)
+        val error = try {
+            MediaParsers.parseLrc(text.toByteArray(StandardCharsets.UTF_8))
+            null
+        } catch (caught: IllegalArgumentException) {
+            caught
+        }
+        assertNotNull(error)
+        assertTrue(error?.message.orEmpty().contains("sətrin uzunluğu"))
+    }
+
+    @Test
+    fun lrcParserBoundsTimestampFanOutFromOneLine() {
+        val text = buildString {
+            repeat(101) { append("[00:01.00]") }
+            append("Repeated lyric")
+        }
+        val error = try {
+            MediaParsers.parseLrc(text.toByteArray(StandardCharsets.UTF_8))
+            null
+        } catch (caught: IllegalArgumentException) {
+            caught
+        }
+        assertNotNull(error)
+        assertTrue(error?.message.orEmpty().contains("timestamp sayı"))
+    }
+
+    @Test
+    fun lrcParserBoundsTotalLyricEntries() {
+        val text = buildString {
+            repeat(20_001) { index ->
+                append("[00:")
+                append((index % 60).toString().padStart(2, '0'))
+                append(".00]Line")
+                append(index)
+                append('\n')
+            }
+        }
+        val error = try {
+            MediaParsers.parseLrc(text.toByteArray(StandardCharsets.UTF_8))
+            null
+        } catch (caught: IllegalArgumentException) {
+            caught
+        }
+        assertNotNull(error)
+        assertTrue(error?.message.orEmpty().contains("lyric entry sayı"))
+    }
+
+    @Test
+    fun lrcParserBoundsPhysicalLineCount() {
+        val text = buildString {
+            repeat(50_001) { append("[ar:x]\n") }
+        }
+        val error = try {
+            MediaParsers.parseLrc(text.toByteArray(StandardCharsets.UTF_8))
+            null
+        } catch (caught: IllegalArgumentException) {
+            caught
+        }
+        assertNotNull(error)
+        assertTrue(error?.message.orEmpty().contains("sətir sayı"))
+    }
+
+    @Test
     fun lrcParserSupportsCommaFractionAndInlineTimestamps() {
         val parsed = MediaParsers.parseLrc(
             "[00:01,25]Birinci <00:01,75>ikinci\n[00:02,5]Üçüncü".toByteArray(StandardCharsets.UTF_8)
