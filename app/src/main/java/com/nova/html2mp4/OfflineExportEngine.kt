@@ -114,7 +114,8 @@ data class ExportReport(
 class OfflineExportEngine(
     private val context: Context,
     private val cancelled: () -> Boolean,
-    private val onProgress: (Int, Int, String) -> Unit
+    private val onProgress: (Int, Int, String) -> Unit,
+    private val publishGuard: ((Uri, () -> Int) -> Boolean)? = null
 ) {
     private data class EncoderChoice(val codec: MediaCodec, val inputSurface: Surface, val profile: String, val bitrate: Int)
     private data class VideoStats(
@@ -840,9 +841,15 @@ class OfflineExportEngine(
                     }
                 }
             } ?: throw IllegalStateException("MP4 faylı yaddaşa yazılmadı.")
-            checkNotCancelled()
             val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
-            check(context.contentResolver.update(uri, done, null, null) == 1) { "MP4 faylı yayımlanmadı." }
+            val makeVisible = { context.contentResolver.update(uri, done, null, null) }
+            val committed = publishGuard?.invoke(uri, makeVisible) ?: run {
+                checkNotCancelled()
+                makeVisible() == 1
+            }
+            if (!committed) {
+                throw CancellationException("İxrac yayımlanmadan əvvəl ləğv edildi.")
+            }
             return uri
         } catch (t: Throwable) {
             runCatching { context.contentResolver.delete(uri, null, null) }

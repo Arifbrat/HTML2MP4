@@ -26,9 +26,9 @@ class ExportService : Service() {
         val cancellingStatusSent = AtomicBoolean(false)
         val executor: ExecutorService = Executors.newSingleThreadExecutor()
         @Volatile var future: Future<*>? = null
-        @Volatile var started = false
-        @Volatile var completionSent = false
         @Volatile var stoppedByTimeout = false
+        @Volatile var publicationCommitted = false
+        @Volatile var publishedUri: Uri? = null
         @Volatile var exportStartedElapsed = 0L
         @Volatile var lastProgressAt = 0L
     }
@@ -78,7 +78,13 @@ class ExportService : Service() {
                     Log.w("HTML2MP4", "ACTION_START ignored: an export is already running")
                 }
             }
-            else -> stopSelf(startId)
+            else -> synchronized(exportLock) {
+                if (activeRun == null && !isExporting) {
+                    stopSelf(startId)
+                } else {
+                    Log.w("HTML2MP4", "Unknown service action ignored while an export remains active.")
+                }
+            }
         }
         return START_NOT_STICKY
     }
@@ -109,7 +115,6 @@ class ExportService : Service() {
 
         try {
             run.future = run.executor.submit {
-                run.started = true
                 try {
                     if (run.cancelled.get()) throw CancellationException("İxrac ləğv edildi.")
                     val report = OfflineExportEngine(
@@ -134,6 +139,23 @@ class ExportService : Service() {
                                 }
                             }
                         }
+                    ,
+                        publishGuard = { uri, makeVisible ->
+                            synchronized(exportLock) {
+                                val mayPublish = activeRun?.runId == run.runId &&
+                                    !run.cancelled.get() && !run.terminalStatusSent.get()
+                                if (!mayPublish) {
+                                    false
+                                } else {
+                                    val published = makeVisible() == 1
+                                    if (published) {
+                                        run.publicationCommitted = true
+                                        run.publishedUri = uri
+                                    }
+                                    published
+                                }
+                            }
+                        }
                     ).export(config)
 
                     if (sendTerminalStatus(
@@ -141,8 +163,7 @@ class ExportService : Service() {
                             report.toDisplayText(), report.uri.toString()
                         )
                     ) {
-                        run.completionSent = true
-                        updateNotification("İxrac tamamlandı", null, finished = true)
+                            updateNotification("İxrac tamamlandı", null, finished = true)
                     }
                 } catch (_: CancellationException) {
                     if (sendTerminalStatus(
@@ -315,20 +336,32 @@ class ExportService : Service() {
     override fun onTimeout(startId: Int, fgsType: Int) {
         val timedOutRun = synchronized(exportLock) {
             activeRun?.also { run ->
-                run.stoppedByTimeout = true
-                run.cancelled.set(true)
-                run.future?.cancel(true)
+                if (run.publicationCommitted) {
+                    sendTerminalStatus(
+                        run, STATE_DONE, 100, 100,
+                        "MP4 MediaStore-da uğurla yayımlandı.",
+                        run.publishedUri
+                    )
+                } else {
+                    run.stoppedByTimeout = true
+                    run.cancelled.set(true)
+                    run.future?.cancel(true)
+                    sendTerminalStatus(
+                        run, STATE_FAILED, 0, 0,
+                        "Android ixrac üçün vaxt limitini tətbiq etdi; natamam fayllar təmizlənəcək.",
+                        null
+                    )
+                }
                 run.executor.shutdownNow()
-                sendTerminalStatus(
-                    run, STATE_FAILED, 0, 0,
-                    "Android ixrac üçün vaxt limitini tətbiq etdi; natamam fayllar təmizlənəcək.",
-                    null
-                )
                 activeRun = null
                 isExporting = false
             }
         }
-        updateNotification("İxrac vaxt limiti ilə dayandırıldı", null, finished = true)
+        updateNotification(
+            if (timedOutRun?.publicationCommitted == true) "İxrac tamamlandı" else "İxrac vaxt limiti ilə dayandırıldı",
+            if (timedOutRun?.publicationCommitted == true) 100 else null,
+            finished = true
+        )
         stopForeground(STOP_FOREGROUND_DETACH)
         stopSelf(timedOutRun?.serviceStartId ?: startId)
     }
