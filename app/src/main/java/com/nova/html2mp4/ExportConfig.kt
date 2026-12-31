@@ -31,6 +31,17 @@ internal fun isCanonicalFileWithinRoot(candidate: File, root: File): Boolean = r
         canonicalCandidate.toFile().isFile
 }.getOrDefault(false)
 
+internal data class SanitizedClipTiming(
+    val clipStartSec: Double,
+    val clipDurationSec: Double
+)
+
+internal fun sanitizeClipTiming(clipStartSec: Double, clipDurationSec: Double): SanitizedClipTiming =
+    SanitizedClipTiming(
+        clipStartSec = clipStartSec.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0,
+        clipDurationSec = clipDurationSec.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
+    )
+
 data class ExportConfig(
     val audioUri: Uri? = null,
     val title: String = "Midnight Echoes",

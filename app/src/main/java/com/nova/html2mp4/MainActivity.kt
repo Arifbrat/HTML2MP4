@@ -2162,8 +2162,9 @@ class MainActivity : androidx.activity.ComponentActivity() {
 
     private fun updatePreviewConfig() {
         val parsedConfig = buildConfig(false)
-        val newClipStart = parsedConfig.clipStartSec.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
-        val clipDuration = parsedConfig.clipDurationSec.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
+        val clipTiming = sanitizeClipTiming(parsedConfig.clipStartSec, parsedConfig.clipDurationSec)
+        val newClipStart = clipTiming.clipStartSec
+        val clipDuration = clipTiming.clipDurationSec
         val updatedConfig = parsedConfig.copy(
             clipStartSec = newClipStart,
             clipDurationSec = clipDuration

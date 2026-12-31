@@ -1064,6 +1064,47 @@ class NativeEngineTest {
     }
 
     @Test
+    fun nonFiniteClipValuesAreSanitizedBeforePreviewConfigCreation() {
+        val nan = sanitizeClipTiming(Double.NaN, Double.NaN)
+        assertEquals(0.0, nan.clipStartSec, 0.0)
+        assertEquals(0.0, nan.clipDurationSec, 0.0)
+        val infinite = sanitizeClipTiming(Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY)
+        assertEquals(0.0, infinite.clipStartSec, 0.0)
+        assertEquals(0.0, infinite.clipDurationSec, 0.0)
+        val finite = sanitizeClipTiming(-5.0, 30.0)
+        assertEquals(0.0, finite.clipStartSec, 0.0)
+        assertEquals(30.0, finite.clipDurationSec, 0.0)
+    }
+
+    @Test
+    fun backgroundVideoMaxEdgeKeepsExportQualityAndOptionalHtmlParitySize() {
+        assertEquals(768, BackgroundVideoDecodeConfig.resolveOfflineMaxEdge(false, true))
+        assertEquals(768, BackgroundVideoDecodeConfig.resolveOfflineMaxEdge(true, false))
+        assertEquals(384, BackgroundVideoDecodeConfig.resolveOfflineMaxEdge(true, true))
+    }
+
+    @Test
+    fun lrcShadowRasterCanBeForcedToFullResolutionForParityCapture() {
+        assertEquals(0.5f, lrcShadowRasterScale(3f), 0f)
+        assertEquals(1f, lrcShadowRasterScale(3f, parityCaptureFullResolution = true), 0f)
+        assertEquals(1f, lrcShadowRasterScale(2f, parityCaptureFullResolution = true), 0f)
+    }
+
+    @Test
+    fun sharedPcmDecodeGuardDetectsInactivityAndTotalTimeout() {
+        val guard = PcmDecodeTimeoutGuard(
+            totalTimeoutMs = 20_000L,
+            inactivityTimeoutMs = 5_000L,
+            startedAtMs = 1_000L
+        )
+        assertEquals(null, guard.failureMessage(2_000L))
+        assertTrue(guard.failureMessage(6_001L)?.contains("no progress") == true)
+        guard.markProgress(6_001L)
+        assertEquals(null, guard.failureMessage(6_002L))
+        assertTrue(guard.failureMessage(21_001L)?.contains("total processing time") == true)
+    }
+
+    @Test
     fun playerLayoutComputesClassicAndLrcForAllRequiredOutputDimensions() {
         val outputs = listOf(
             Triple(720, 1280, VideoFormatMode.PORTRAIT_916),

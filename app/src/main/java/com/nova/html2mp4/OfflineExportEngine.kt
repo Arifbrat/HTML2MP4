@@ -317,7 +317,11 @@ class OfflineExportEngine(
             val joinedOutput = File.createTempFile("offline-joined-", ".mp4", context.cacheDir)
                 .also { joinedFile = it }
             if (config.bgIsVideo && config.bgUri != null) {
-                bgReader = BgVideoFrameReader(context, config.bgUri, BackgroundVideoDecodeConfig.OFFLINE_EXPORT_MAX_EDGE, isOfflineExport = true)
+                val isDebuggable = (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+                val useHtmlParityEdge = isDebuggable && context.getSharedPreferences("html2mp4_debug", Context.MODE_PRIVATE)
+                    .getBoolean("precodec_html_bg_max_edge", false)
+                val maxEdge = BackgroundVideoDecodeConfig.resolveOfflineMaxEdge(isDebuggable, useHtmlParityEdge)
+                bgReader = BgVideoFrameReader(context, config.bgUri, maxEdge, isOfflineExport = true)
             }
 
             val audioUri = config.audioUri ?: throw IllegalArgumentException("Musiqi faylı seçilməyib.")

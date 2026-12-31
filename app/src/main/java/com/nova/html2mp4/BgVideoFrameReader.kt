@@ -62,6 +62,9 @@ internal fun backgroundVideoFrameSlotUs(
 internal object BackgroundVideoDecodeConfig {
     const val HTML_PARITY_MAX_EDGE = 384
     const val OFFLINE_EXPORT_MAX_EDGE = 768
+
+    fun resolveOfflineMaxEdge(isDebuggable: Boolean, useHtmlParityEdge: Boolean): Int =
+        if (isDebuggable && useHtmlParityEdge) HTML_PARITY_MAX_EDGE else OFFLINE_EXPORT_MAX_EDGE
 }
 
 internal fun isEmptyVideoEosBuffer(size: Int, eos: Boolean): Boolean = size == 0 && eos
