@@ -18,6 +18,7 @@ REQUIRED_FILES = (
     "MediaParsers.kt",
     "ExactTimeline.kt",
     "AudioTrackProcessor.kt",
+    "PcmDecoderStream.kt",
     "BgVideoFrameReader.kt",
     "LiquidGlassShader.kt",
     "LrcPerspectiveRenderer.kt",
@@ -159,6 +160,18 @@ def main() -> int:
         missing = [marker for marker in markers if marker not in source]
         if missing:
             fail(name + " daxilində tələblər çatışmır: " + ", ".join(missing))
+
+    reference = (ROOT / "Referans.html").read_text(encoding="utf-8")
+    timeline = (JAVA / "ExactTimeline.kt").read_text(encoding="utf-8")
+    timing_constants = ("INTRO_DUR", "OUTRO_DUR", "AUDIO_FADE_OUT", "INTRO_GATHER_T", "INTRO_OPEN_T")
+    for name in timing_constants:
+        number = r"(-?(?:\\d+(?:\\.\\d*)?|\\.\\d+))"
+        html_match = re.search(r"\\bconst\\s+" + re.escape(name) + r"\\s*=\\s*" + number, reference)
+        kotlin_match = re.search(r"\\bconst\\s+val\\s+" + re.escape(name) + r"\\s*=\\s*" + number, timeline)
+        if html_match is None or kotlin_match is None:
+            fail(name + " sabiti Referans.html və ya ExactTimeline.kt daxilində tapılmadı.")
+        if abs(float(html_match.group(1)) - float(kotlin_match.group(1))) > 1e-9:
+            fail(name + " sabiti Referans.html ilə ExactTimeline.kt arasında fərqlənir.")
 
     picker_source = (JAVA / "MainActivity.kt").read_text(encoding="utf-8")
     if 'audioPickerLauncher?.launch(arrayOf("audio/*"))' not in picker_source:

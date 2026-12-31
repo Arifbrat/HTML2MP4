@@ -498,14 +498,97 @@ class NativeEngineTest {
     }
 
     @Test
-    fun backgroundVideoMagicBytesRecognizeMp4EbmlAndAviContainers() {
-        assertTrue(isVideoMagicBytes(byteArrayOf(0, 0, 0, 24, 102, 116, 121, 112)))
+    fun backgroundVideoMagicBytesUseFtypBrandsAndRejectImageContainers() {
+        fun ftyp(major: String, compatible: List<String> = emptyList()): ByteArray {
+            require(major.length == 4 && compatible.all { it.length == 4 })
+            val size = 16 + compatible.size * 4
+            return byteArrayOf(0, 0, 0, size.toByte()) +
+                "ftyp".toByteArray(StandardCharsets.US_ASCII) +
+                major.toByteArray(StandardCharsets.US_ASCII) +
+                byteArrayOf(0, 0, 0, 0) +
+                compatible.joinToString("").toByteArray(StandardCharsets.US_ASCII)
+        }
+        listOf("avif", "avis", "heic", "heix", "hevc", "hevx", "mif1", "msf1", "heif")
+            .forEach { assertFalse("$it is an image format", isVideoMagicBytes(ftyp(it))) }
+        assertTrue(isVideoMagicBytes(ftyp("isom", listOf("mp42"))))
+        assertTrue(isVideoMagicBytes(ftyp("qt  ")))
+        assertTrue(isVideoMagicBytes(ftyp("M4V ")))
         assertTrue(isVideoMagicBytes(byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte())))
         assertTrue(isVideoMagicBytes(byteArrayOf(
             'R'.code.toByte(), 'I'.code.toByte(), 'F'.code.toByte(), 'F'.code.toByte(),
             0, 0, 0, 0, 'A'.code.toByte(), 'V'.code.toByte(), 'I'.code.toByte(), ' '.code.toByte()
         )))
         assertFalse(isVideoMagicBytes(byteArrayOf(0, 0, 0, 0, 1, 2, 3, 4)))
+    }
+
+    @Test
+    fun exactTimelineNormalizesNaNAndInfinityInputsToFiniteValues() {
+        val timeline = ExactTimeline(
+            ExportConfig(
+                clipStartSec = Double.NaN,
+                clipDurationSec = Double.POSITIVE_INFINITY
+            ),
+            Double.NEGATIVE_INFINITY
+        )
+        assertEquals(0.0, timeline.config.clipStartSec, 0.0)
+        assertEquals(0.0, timeline.config.clipDurationSec, 0.0)
+        assertEquals(0.0, timeline.trackDurationSec, 0.0)
+        assertTrue(timeline.safeClipStartSec.isFinite())
+        assertTrue(timeline.availableMusicSec.isFinite())
+        assertTrue(timeline.sequenceDurationSec.isFinite())
+    }
+
+    @Test
+    fun interFontOpticalSizeIsRoundedAndCacheRemainsBoundedLru() {
+        assertEquals(14, InterFonts.cacheKey(14.01f))
+        assertEquals(14, InterFonts.cacheKey(14.49f))
+        assertEquals(15, InterFonts.cacheKey(14.50f))
+        assertEquals(32, InterFonts.cacheKey(60f))
+        assertEquals(14, InterFonts.cacheKey(Float.NaN))
+
+        val cache = InterFontLruCache<String>(2)
+        assertEquals("one", cache.getOrPut(1) { "one" })
+        assertEquals("two", cache.getOrPut(2) { "two" })
+        assertEquals("one", cache.getOrPut(1) { "unused" })
+        cache.getOrPut(3) { "three" }
+        assertEquals(2, cache.size())
+        assertEquals("one", cache.getOrPut(1) { "unused" })
+        assertEquals("three", cache.getOrPut(3) { "unused" })
+    }
+
+    @Test
+    fun cfrTimestampValidationAcceptsConstantOffsetButRejectsStepJitter() {
+        val cfrWithOffset = LongArray(120) { it * 1_000_000L / 60L + 8_000_000L }
+        assertTrue(validateCfrFrameTimestampSteps(cfrWithOffset, cfrWithOffset.size))
+        val jittered = cfrWithOffset.copyOf()
+        jittered[60] += 8_000L
+        assertFalse(validateCfrFrameTimestampSteps(jittered, jittered.size))
+        assertFalse(validateCfrFrameTimestampSteps(longArrayOf(0L, 16_667L, 16_667L), 3))
+    }
+
+    @Test
+    fun rippleOutOpacityMatchesCssFadeInAndFadeOutWaypoints() {
+        assertEquals(0f, rippleOutAlpha(0.0), 0.0001f)
+        assertEquals(0.66f, rippleOutAlpha(0.12), 0.0001f)
+        assertTrue(rippleOutAlpha(0.50) in 0f..0.66f)
+        assertEquals(0f, rippleOutAlpha(1.0), 0.0001f)
+    }
+
+    @Test
+    fun pcmBuffersBeforeClipStillCaptureHistoryAndTimestampGapsAreInactive() {
+        assertTrue(shouldSkipPcmBufferBeforeClip(100_000.0, 200_000L))
+        assertFalse(shouldSkipPcmBufferBeforeClip(250_000.0, 200_000L))
+
+        val history = PcmSampleHistory()
+        val bufferEndsBeforeClip = shouldSkipPcmBufferBeforeClip(100_000.0, 200_000L)
+        if (bufferEndsBeforeClip) {
+            history.capture(10) { frame, _ -> (frame + 1).toFloat() }
+        }
+        assertEquals((3..10).map { it.toFloat() }, history.samplesForChannel(0).toList())
+
+        assertFalse(isPcmSampleActive(timestampGap = true, silentTail = false))
+        assertFalse(isPcmSampleActive(timestampGap = false, silentTail = true))
+        assertTrue(isPcmSampleActive(timestampGap = false, silentTail = false))
     }
 
     @Test
@@ -633,6 +716,37 @@ class NativeEngineTest {
     }
 
     @Test
+    fun manualQuarterTurnsRespectSurfaceTextureRotationAndYFlip() {
+        assertEquals(90f, resolveManualVideoRotation(90, false), 0f)
+        assertEquals(180f, resolveManualVideoRotation(180, false), 0f)
+        assertEquals(270f, resolveManualVideoRotation(270, false), 0f)
+
+        val surfaceYFlip = floatArrayOf(
+            1f, 0f, 0f, 0f,
+            0f, -1f, 0f, 0f,
+            0f, 0f, 1f, 0f,
+            0f, 1f, 0f, 1f
+        )
+        assertEquals(90f, resolveManualVideoRotation(90, surfaceYFlip), 0f)
+        assertEquals(270f, resolveManualVideoRotation(270, surfaceYFlip), 0f)
+
+        val surface90WithYFlip = floatArrayOf(
+            0f, 1f, 0f, 0f,
+            1f, 0f, 0f, 0f,
+            0f, 0f, 1f, 0f,
+            0f, 1f, 0f, 1f
+        )
+        val surface270WithYFlip = floatArrayOf(
+            0f, -1f, 0f, 0f,
+            -1f, 0f, 0f, 0f,
+            0f, 0f, 1f, 0f,
+            1f, 0f, 0f, 1f
+        )
+        assertEquals(0f, resolveManualVideoRotation(90, surface90WithYFlip), 0f)
+        assertEquals(0f, resolveManualVideoRotation(270, surface270WithYFlip), 0f)
+    }
+
+    @Test
     fun hdrMissingOutputTransferUsesDecoderSdrRequestAsFallback() {
         assertEquals(
             HdrToneMapping.TRANSFER_SDR,
@@ -672,9 +786,9 @@ class NativeEngineTest {
     fun lrcBlurFastPathThresholdAndInterOpticalSizeCacheKeysAreStable() {
         assertTrue(0.049f < LrcPerspectiveRenderer.BLUR_FAST_PATH_THRESHOLD)
         assertTrue(0.05f >= LrcPerspectiveRenderer.BLUR_FAST_PATH_THRESHOLD)
-        assertEquals(140, InterFonts.cacheKey(14.01f))
-        assertEquals(140, InterFonts.cacheKey(14.04f))
-        assertEquals(141, InterFonts.cacheKey(14.06f))
+        assertEquals(14, InterFonts.cacheKey(14.01f))
+        assertEquals(14, InterFonts.cacheKey(14.04f))
+        assertEquals(14, InterFonts.cacheKey(14.06f))
     }
 
     @Test

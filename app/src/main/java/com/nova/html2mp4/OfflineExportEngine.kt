@@ -37,6 +37,21 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
+internal fun validateCfrFrameTimestampSteps(
+    pts: LongArray,
+    expectedFrames: Int,
+    fps: Int = ExactTimeline.FPS,
+    toleranceUs: Long = 1_500L
+): Boolean {
+    if (pts.size != expectedFrames || pts.isEmpty() || fps <= 0 || toleranceUs < 0L) return false
+    val targetStepUs = 1_000_000.0 / fps
+    for (index in 1 until pts.size) {
+        val step = pts[index] - pts[index - 1]
+        if (step <= 0L || kotlin.math.abs(step.toDouble() - targetStepUs) > toleranceUs) return false
+    }
+    return true
+}
+
 data class ExportReport(
     val uri: Uri,
     val frames: Int,
@@ -160,22 +175,25 @@ class OfflineExportEngine(
         val estimatedTempBytes = (
             timeline.sequenceDurationSec * (expectedVideoBitrate * 2.0 + expectedAudioBitrate) / 8.0 * 1.15
         ).toLong().coerceAtLeast(0L)
-        val minimumReserve = 128L * 1024L * 1024L
-        val requiredSpace = (estimatedTempBytes + minimumReserve).coerceAtLeast(minimumReserve)
+        val reserveBytes = 64L * 1024L * 1024L
+        val mediaStoreRequiredSpace = estimatedTempBytes + reserveBytes
+        val cacheRequiredSpace = estimatedTempBytes * 2L + reserveBytes
         val availableSpace = context.cacheDir.usableSpace
         val mediaStoreAvailableSpace = runCatching {
             StatFs(Environment.getExternalStorageDirectory().path).availableBytes
+        }.onFailure {
+            Log.w("HTML2MP4", "MediaStore free-space probe failed; continuing without its advisory check.", it)
         }.getOrDefault(0L)
-        if (mediaStoreAvailableSpace < requiredSpace) {
-            val needMb = requiredSpace / (1024L * 1024L)
+        if (mediaStoreAvailableSpace > 0L && mediaStoreAvailableSpace < mediaStoreRequiredSpace) {
+            val needMb = mediaStoreRequiredSpace / (1024L * 1024L)
             val freeMb = mediaStoreAvailableSpace / (1024L * 1024L)
             throw IOException(
                 "MediaStore hədəf yaddaşında ixrac üçün kifayət qədər boş yer yoxdur. " +
                     "Təxminən $needMb MB tələb olunur, $freeMb MB boşdur."
             )
         }
-        if (availableSpace < requiredSpace) {
-            val needMb = requiredSpace / (1024L * 1024L)
+        if (availableSpace > 0L && availableSpace < cacheRequiredSpace) {
+            val needMb = cacheRequiredSpace / (1024L * 1024L)
             val freeMb = availableSpace / (1024L * 1024L)
             throw IOException(
                 "İxrac üçün keş yaddaşında kifayət qədər boş yer yoxdur. " +
@@ -283,10 +301,18 @@ class OfflineExportEngine(
     }
 
     private fun durationOf(uri: Uri): Double {
+        require(isAllowedMediaUriScheme(uri.scheme)) {
+            "Dəstəklənməyən media URI sxemi: ${uri.scheme}"
+        }
         val retriever = MediaMetadataRetriever()
         return try {
             if (uri.scheme == "file") {
-                retriever.setDataSource(uri.path ?: throw IOException("Media faylının yolu tapılmadı."))
+                val selectedRoot = File(context.filesDir, "selected-media")
+                val selectedFile = File(uri.path ?: throw IOException("Media faylının yolu tapılmadı."))
+                require(isCanonicalFileWithinRoot(selectedFile, selectedRoot)) {
+                    "file:// media URI-si yalnız tətbiqin selected-media qovluğundakı mövcud fayla aid ola bilər."
+                }
+                retriever.setDataSource(selectedFile.absolutePath)
             } else {
                 retriever.setDataSource(context, uri)
             }
@@ -586,32 +612,13 @@ class OfflineExportEngine(
     }
 
     private fun validateFrameTimestamps(pts: LongArray, timeline: ExactTimeline): Boolean {
-        if (pts.size != timeline.totalFrames || pts.isEmpty()) return false
-        var jitterWarned = false
-        for (i in pts.indices) {
-            val expected = timeline.framePresentationTimeNs(i) / 1000L
-            val frameJitter = abs(pts[i] - expected)
-            if (frameJitter > 1_500L) return false
-            if (frameJitter > 0L && !jitterWarned) {
-                Log.w(
-                    "HTML2MP4",
-                    "Encoder PTS has minor vendor jitter (" + frameJitter + "us); CFR timestamps remain within tolerance."
-                )
-                jitterWarned = true
-            }
-            if (i > 0) {
-                val step = pts[i] - pts[i - 1]
-                if (step <= 0L) return false
-                val stepJitter = abs(step.toDouble() - 1_000_000.0 / ExactTimeline.FPS)
-                if (stepJitter > 1_500.0) return false
-                if (stepJitter > 0.0 && !jitterWarned) {
-                    Log.w(
-                        "HTML2MP4",
-                        "Encoder CFR frame step has minor vendor jitter (" + stepJitter.toLong() + "us); timestamps remain strictly increasing."
-                    )
-                    jitterWarned = true
-                }
-            }
+        if (!validateCfrFrameTimestampSteps(pts, timeline.totalFrames)) return false
+        val offsetUs = pts.first()
+        if (offsetUs != 0L) {
+            Log.w(
+                "HTML2MP4",
+                "Encoder PTS uses a constant vendor origin offset (${offsetUs}us); validating CFR relative to the first frame."
+            )
         }
         return true
     }

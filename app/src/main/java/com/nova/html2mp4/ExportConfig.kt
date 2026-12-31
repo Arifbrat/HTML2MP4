@@ -71,6 +71,11 @@ data class ExportConfig(
         val cleanButton = trimAndValidateText(outroBtn, 16, "Düymə mətni")
         val cleanDoneButton = trimAndValidateText(outroDoneBtn, 18, "Düymə mətni")
         val cleanCta = trimAndValidateText(outroCta, 80, "Alt yazı")
+        listOfNotNull(audioUri, coverUri, bgUri, lrcUri).forEach { uri ->
+            require(isAllowedMediaUriScheme(uri.scheme)) {
+                "Yalnız content:// və tətbiqin selected-media file:// URI-ləri qəbul edilir."
+            }
+        }
         require(audioUri != null) { "Tam ixrac üçün musiqi faylı seçilməlidir." }
         require(isValidExportClipStartSec(clipStartSec)) {
             "Başlanğıc vaxtı 0–36000 saniyə aralığında olmalıdır."

@@ -112,15 +112,29 @@ class BgVideoFrameReader(
 
     init {
         try {
-            if (uri.scheme == "file") retriever.setDataSource(uri.path ?: throw IllegalArgumentException("Fon videosunun yolu tapılmadı."))
-            else retriever.setDataSource(appContext, uri)
+            require(isAllowedMediaUriScheme(uri.scheme)) {
+                "Dəstəklənməyən video URI sxemi: ${uri.scheme}"
+            }
+            if (uri.scheme == "file") {
+                val selectedRoot = java.io.File(appContext.filesDir, "selected-media")
+                val selectedFile = java.io.File(uri.path ?: throw IllegalArgumentException("Fon videosunun yolu tapılmadı."))
+                require(isCanonicalFileWithinRoot(selectedFile, selectedRoot)) {
+                    "file:// video URI-si yalnız tətbiqin selected-media qovluğundakı mövcud fayla aid ola bilər."
+                }
+                retriever.setDataSource(selectedFile.absolutePath)
+            } else retriever.setDataSource(appContext, uri)
             val metadataDuration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                 ?.toDoubleOrNull()?.div(1000.0) ?: 0.0
             durationSec = if (metadataDuration > 0.0) metadataDuration else runCatching {
                 val durationExtractor = MediaExtractor()
                 try {
                     if (uri.scheme == "file") {
-                        durationExtractor.setDataSource(uri.path ?: throw IllegalArgumentException("Video yolu tapılmadı."))
+                        val selectedRoot = java.io.File(appContext.filesDir, "selected-media")
+                        val selectedFile = java.io.File(uri.path ?: throw IllegalArgumentException("Video yolu tapılmadı."))
+                        require(isCanonicalFileWithinRoot(selectedFile, selectedRoot)) {
+                            "file:// video URI-si yalnız tətbiqin selected-media qovluğundakı mövcud fayla aid ola bilər."
+                        }
+                        durationExtractor.setDataSource(selectedFile.absolutePath)
                     } else {
                         durationExtractor.setDataSource(appContext, uri, null)
                     }
@@ -159,8 +173,14 @@ class BgVideoFrameReader(
         try {
             val metadataExtractor = MediaExtractor()
             extractor = metadataExtractor
-            if (uri.scheme == "file") metadataExtractor.setDataSource(uri.path ?: throw IllegalArgumentException("Fon videosunun yolu tapılmadı."))
-            else metadataExtractor.setDataSource(appContext, uri, null)
+            if (uri.scheme == "file") {
+                val selectedRoot = java.io.File(appContext.filesDir, "selected-media")
+                val selectedFile = java.io.File(uri.path ?: throw IllegalArgumentException("Fon videosunun yolu tapılmadı."))
+                require(isCanonicalFileWithinRoot(selectedFile, selectedRoot)) {
+                    "file:// video URI-si yalnız tətbiqin selected-media qovluğundakı mövcud fayla aid ola bilər."
+                }
+                metadataExtractor.setDataSource(selectedFile.absolutePath)
+            } else metadataExtractor.setDataSource(appContext, uri, null)
             for (i in 0 until metadataExtractor.trackCount) {
                 val format = metadataExtractor.getTrackFormat(i)
                 if (format.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true) {

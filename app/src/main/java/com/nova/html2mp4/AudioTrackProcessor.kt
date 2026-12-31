@@ -436,7 +436,7 @@ class AudioTrackProcessor(
                             val value = (raw * gain).coerceIn(-1f, 1f)
                             chunkPcm[written++] = (value * 32767f).roundToInt().toShort()
                         }
-                        analyser.accept(mono * 0.5f, active = !timeline.isSilentTail(sequenceTime))
+                        analyser.accept(mono * 0.5f, active = isPcmSampleActive(timestampGap = false, silentTail = timeline.isSilentTail(sequenceTime)))
                     }
                     nextOutputSampleFrame++
                     if (written >= chunkPcm.size) flushChunk()
@@ -502,7 +502,7 @@ class AudioTrackProcessor(
                 val countFrames = min(PCM_CHUNK_FRAMES.toLong(), timeline.totalAudioSamples - samplesQueued).toInt()
                 val sampleCount = countFrames * ExactTimeline.AUDIO_CHANNELS
                 java.util.Arrays.fill(chunkPcm, 0, sampleCount, 0.toShort())
-                repeat(countFrames) { analyser.accept(0f, active = false) }
+                repeat(countFrames) { analyser.accept(0f, active = isPcmSampleActive(timestampGap = true, silentTail = false)) }
                 queuePcm(chunkPcm, sampleCount)
                 features.addAll(analyser.drainFrames())
                 onProgress(samplesQueued, timeline.totalAudioSamples)

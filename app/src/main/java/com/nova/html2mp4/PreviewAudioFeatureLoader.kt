@@ -147,7 +147,7 @@ internal class PreviewAudioFeatureLoader(context: Context) {
                         1_000_000.0 / ExactTimeline.AUDIO_SAMPLE_RATE
                     if (targetUs >= endUs) break
                     if (targetUs < startUs) {
-                        analyser.accept(0f, active = false)
+                        analyser.accept(0f, active = isPcmSampleActive(timestampGap = true, silentTail = false))
                     } else {
                         val sourcePosition = (targetUs - startUs) * sourceRate / 1_000_000.0
                         val left = AudioPcmMath.resample(
@@ -156,7 +156,7 @@ internal class PreviewAudioFeatureLoader(context: Context) {
                         val right = AudioPcmMath.resample(
                             sourcePosition, framesInBuffer, sourceRate, pcmHistory.samplesForChannel(1)
                         ) { frame -> stereo(frame, true) }
-                        analyser.accept((left + right) * 0.5f, active = true)
+                        analyser.accept((left + right) * 0.5f, active = isPcmSampleActive(timestampGap = false, silentTail = false))
                     }
                     nextSampleFrame++
                     if (nextSampleFrame % (ExactTimeline.AUDIO_SAMPLE_RATE / ExactTimeline.FPS) == 0L) {

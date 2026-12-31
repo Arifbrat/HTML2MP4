@@ -56,9 +56,35 @@ fun openMediaInputStream(
 }
 
 internal fun isVideoMagicBytes(header: ByteArray): Boolean {
-    val mp4 = header.size >= 8 &&
+    val hasFtyp = header.size >= 16 &&
         header[4] == 'f'.code.toByte() && header[5] == 't'.code.toByte() &&
         header[6] == 'y'.code.toByte() && header[7] == 'p'.code.toByte()
+    val imageBrands = setOf(
+        "avif", "avis", "heic", "heix", "hevc", "hevx", "mif1", "msf1", "heif"
+    )
+    val videoBrands = setOf(
+        "isom", "iso2", "iso3", "iso4", "iso5", "iso6", "mp41", "mp42",
+        "avc1", "M4V ", "qt  ", "3gp4", "3gp5", "3gp6", "3g2a", "3g2b",
+        "dash", "MSNV", "M4VP", "F4V ", "mp71", "cmfc", "cmfs"
+    )
+    val mp4 = if (hasFtyp) {
+        fun brandAt(offset: Int): String =
+            String(header, offset, 4, StandardCharsets.US_ASCII)
+        val majorBrand = brandAt(8)
+        if (majorBrand in imageBrands) {
+            false
+        } else {
+            val brands = buildList {
+                add(majorBrand)
+                var offset = 16
+                while (offset + 4 <= header.size) {
+                    add(brandAt(offset))
+                    offset += 4
+                }
+            }
+            brands.any { it in videoBrands }
+        }
+    } else false
     val ebml = header.size >= 4 &&
         (header[0].toInt() and 0xFF) == 0x1A &&
         (header[1].toInt() and 0xFF) == 0x45 &&

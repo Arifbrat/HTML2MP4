@@ -53,6 +53,7 @@ class ExportService : Service() {
                         }
                     } else {
                         Log.i("HTML2MP4", "ACTION_CANCEL ignored: no export is active")
+                        stopSelf(startId)
                     }
                 }
             }
@@ -245,7 +246,9 @@ class ExportService : Service() {
             .setContentIntent(
                 PendingIntent.getActivity(
                     this, 2, Intent(this, MainActivity::class.java),
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    PendingIntent.FLAG_UPDATE_CURRENT or
+                        PendingIntent.FLAG_IMMUTABLE or
+                        PendingIntent.FLAG_ACTIVITY_SINGLE_TOP
                 )
             )
             .setOngoing(!finished)

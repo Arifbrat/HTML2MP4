@@ -1,5 +1,14 @@
 package com.nova.html2mp4
 
+internal fun rippleOutAlpha(progress: Double): Float {
+    val p = progress.takeIf { it.isFinite() }?.coerceIn(0.0, 1.0) ?: 0.0
+    val eased = if (p <= 0.12) {
+        ExactTimeline.cubicBezier(p / 0.12, 0.0, 0.0, 0.58, 1.0)
+    } else {
+        1.0 - ExactTimeline.cubicBezier((p - 0.12) / 0.88, 0.0, 0.0, 0.58, 1.0)
+    }
+    return (0.66 * eased).toFloat().coerceIn(0f, 0.66f)
+}
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -1211,9 +1220,13 @@ class OverlayRenderer(context: Context) {
         p.setShadowLayer(
             cssBlurToSkiaRadius(4f, s), 0f, 1.5f * s, Color.argb(173, 0, 0, 0)
         )
-        // Draw across the clip boundary: the clip removes the outer half of the thick
-        // opaque stroke, leaving its blurred inner edge as a CSS inset shadow.
-        c.drawRoundRect(trackRect, radius, radius, p)
+        // Keep the opaque stroke outside the groove. The clip admits only its soft
+        // blurred edge, matching the CSS inset shadow without a solid black inner ring.
+        val strokeHalf = p.strokeWidth * 0.5f
+        val outsideStrokeRect = RectF(trackRect).apply { inset(-strokeHalf, -strokeHalf) }
+        c.drawRoundRect(
+            outsideStrokeRect, radius + strokeHalf, radius + strokeHalf, p
+        )
         p.clearShadowLayer()
         p.style = Paint.Style.FILL
 
@@ -1396,7 +1409,7 @@ class OverlayRenderer(context: Context) {
                 val local = ((rippleTime - delay) % 2.1 + 2.1) % 2.1
                 val progress = local / 2.1
                 val eased = ExactTimeline.cubicBezier(progress, 0.0, 0.0, 0.58, 1.0)
-                val alphaFactor = (1.0 - eased).coerceIn(0.0, 1.0) * 0.66
+                val alphaFactor = rippleOutAlpha(progress).toDouble()
                 val finalAlpha = alphaFactor * 0.64 * primaryFillMix
                 if (finalAlpha > 0.004) {
                     p.style = Paint.Style.STROKE
