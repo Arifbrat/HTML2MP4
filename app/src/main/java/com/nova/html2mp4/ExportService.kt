@@ -245,10 +245,9 @@ class ExportService : Service() {
             .setContentText(text)
             .setContentIntent(
                 PendingIntent.getActivity(
-                    this, 2, Intent(this, MainActivity::class.java),
-                    PendingIntent.FLAG_UPDATE_CURRENT or
-                        PendingIntent.FLAG_IMMUTABLE or
-                        PendingIntent.FLAG_ACTIVITY_SINGLE_TOP
+                    this, 2,
+                    Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
             )
             .setOngoing(!finished)

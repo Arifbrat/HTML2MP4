@@ -1203,6 +1203,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
                         hasLrc = hasLrc,
                         lrcLines = activeLyrics,
                         clipStartSec = timeline.safeClipStartSec,
+                        availableMusicSec = timeline.availableMusicSec,
                         lyricsVisible = if (showLiveIdle) true else timeline.lyricsAllowed(t),
                         stageScale = transform.scale,
                         stageOffsetYCss = transform.offsetYCss,

@@ -522,6 +522,15 @@ class NativeEngineTest {
     }
 
     @Test
+    fun lrcZoomProgressIsPurelyDerivedFromTimeAndAvailableMusic() {
+        assertEquals(0f, lrcZoomProgressAt(0.0, 20.0), 0.0001f)
+        assertEquals(1f, lrcZoomProgressAt(1.1, 20.0), 0.0001f)
+        assertEquals(1f, lrcZoomProgressAt(10.0, 20.0), 0.0001f)
+        assertEquals(0f, lrcZoomProgressAt(20.26, 20.0), 0.0001f)
+        assertEquals(0f, lrcZoomProgressAt(5.0, 0.0), 0.0001f)
+    }
+
+    @Test
     fun lrcLongSingleWordBreaksToMultipleMeasuredChunks() {
         val chunks = breakLongLrcWord("supercalifragilistic", 40f) { it.length * 10f }
         assertTrue(chunks.size > 1)

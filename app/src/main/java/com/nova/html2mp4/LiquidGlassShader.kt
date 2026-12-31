@@ -11,6 +11,19 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
+internal fun lrcZoomProgressAt(timeSec: Double, availableMusicSec: Double): Float {
+    val time = timeSec.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
+    val musicEnd = availableMusicSec.takeIf { it.isFinite() }?.coerceAtLeast(0.0)
+        ?: Double.POSITIVE_INFINITY
+    fun ease(progress: Double): Float = ExactTimeline.cubicBezier(
+        progress.coerceIn(0.0, 1.0), 0.2, 0.75, 0.2, 1.0
+    ).toFloat()
+    if (musicEnd <= 0.0) return 0f
+    if (time < 1.1) return ease(time / 1.1)
+    if (time < musicEnd) return 1f
+    return 1f - ease((time - musicEnd) / 0.26)
+}
+
 internal fun overlayBlurDownsampleFactor(blurPixels: Float): Int =
     if (blurPixels >= 12f) 2 else 1
 
@@ -53,13 +66,6 @@ class LiquidGlassShader {
     private var lrcRenderer: LrcPerspectiveRenderer? = null
     private var initialized = false
     private var debugBuild = false
-    private var lrcZoomInitialized = false
-    private var lrcZoomLastPlaying = false
-    private var lrcZoomFrom = 0f
-    private var lrcZoomTarget = 0f
-    private var lrcZoomValue = 0f
-    private var lrcZoomStartClockSec = 0.0
-    private var lastAnimationClockSec = -1.0
 
     fun initialize(context: Context) {
         if (initialized) return
@@ -136,7 +142,7 @@ class LiquidGlassShader {
         backgroundTextureId: Int = 0,
         backgroundTextureWidth: Int = 0,
         backgroundTextureHeight: Int = 0,
-        animationClockSec: Double = timeSec
+        availableMusicSec: Double = Double.POSITIVE_INFINITY
     ) {
         check(initialized) { "LiquidGlassShader.initialize(context) çağırılmayıb." }
         GLES30.glViewport(0, 0, width, height)
@@ -186,27 +192,8 @@ class LiquidGlassShader {
         val cssScale = classic?.cssScale ?: lrcLayout!!.cssScale
         val stageCenterX = classic?.stageCenterX ?: lrcLayout!!.stageCenterX
         val stageCenterY = classic?.stageCenterY ?: lrcLayout!!.stageCenterY
-        val animationClockReversed = lrcZoomInitialized && animationClockSec < lastAnimationClockSec
-        val smoothPlay = if (animationClockReversed && !playing) 0f else playingSmooth.coerceIn(0f, 1f)
-        if (!lrcZoomInitialized || animationClockReversed) {
-            lrcZoomInitialized = true
-            lrcZoomLastPlaying = playing
-            val reversePlaying = animationClockReversed && playing
-            lrcZoomFrom = if (reversePlaying) 1f else 0f
-            lrcZoomTarget = if (playing) 1f else 0f
-            lrcZoomValue = if (reversePlaying) 1f else 0f
-            lrcZoomStartClockSec = animationClockSec
-        } else if (playing != lrcZoomLastPlaying) {
-            lrcZoomLastPlaying = playing
-            lrcZoomFrom = lrcZoomValue
-            lrcZoomTarget = if (playing) 1f else 0f
-            lrcZoomStartClockSec = animationClockSec
-        }
-        val zoomProgress = ((animationClockSec - lrcZoomStartClockSec) / 1.1).coerceIn(0.0, 1.0)
-        val zoomEase = ExactTimeline.cubicBezier(zoomProgress, 0.2, 0.75, 0.2, 1.0).toFloat()
-        lrcZoomValue = lrcZoomFrom + (lrcZoomTarget - lrcZoomFrom) * zoomEase
-        lastAnimationClockSec = animationClockSec
-        val lrcZoomProgress = lrcZoomValue
+        val smoothPlay = playingSmooth.coerceIn(0f, 1f)
+        val lrcZoomProgress = lrcZoomProgressAt(timeSec, availableMusicSec)
 
         GLES30.glUseProgram(sceneProgram)
         GLES30.glBindVertexArray(vao)
@@ -504,10 +491,6 @@ class LiquidGlassShader {
         lastBgMaxEdge = 0
         cachedAdaptivePalette = null
         initialized = false
-        lrcZoomInitialized = false
-        lrcZoomLastPlaying = false
-        lrcZoomValue = 0f
-        lastAnimationClockSec = -1.0
         sceneProgram = 0
         overlayProgram = 0
         uOverlayLoc = -1

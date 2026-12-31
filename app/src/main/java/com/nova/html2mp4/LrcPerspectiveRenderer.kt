@@ -1,27 +1,5 @@
 package com.nova.html2mp4
 
-internal fun breakLongLrcWord(
-    word: String,
-    maxWidth: Float,
-    measure: (String) -> Float
-): List<String> {
-    if (word.isEmpty() || maxWidth <= 0f || measure(word) <= maxWidth) return listOf(word)
-    val result = ArrayList<String>()
-    var chunk = StringBuilder()
-    word.codePoints().toArray().forEach { codePoint ->
-        val glyph = String(Character.toChars(codePoint))
-        val candidate = chunk.toString() + glyph
-        if (chunk.isNotEmpty() && measure(candidate) > maxWidth) {
-            result += chunk.toString()
-            chunk = StringBuilder(glyph)
-        } else {
-            chunk.append(glyph)
-        }
-    }
-    if (chunk.isNotEmpty()) result += chunk.toString()
-    return result.ifEmpty { listOf(word) }
-}
-
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BlurMaskFilter
@@ -41,6 +19,31 @@ import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+
+internal fun breakLongLrcWord(
+    word: String,
+    maxWidth: Float,
+    measure: (String) -> Float
+): List<String> {
+    if (word.isEmpty() || maxWidth <= 0f || measure(word) <= maxWidth) return listOf(word)
+    val result = ArrayList<String>()
+    var chunk = StringBuilder()
+    var index = 0
+    while (index < word.length) {
+        val codePoint = word.codePointAt(index)
+        val glyph = String(Character.toChars(codePoint))
+        val candidate = chunk.toString() + glyph
+        if (chunk.isNotEmpty() && measure(candidate) > maxWidth) {
+            result += chunk.toString()
+            chunk = StringBuilder(glyph)
+        } else {
+            chunk.append(glyph)
+        }
+        index += Character.charCount(codePoint)
+    }
+    if (chunk.isNotEmpty()) result += chunk.toString()
+    return result.ifEmpty { listOf(word) }
+}
 
 internal object LrcTextShadowStyle {
     const val ACCENT_GLOW_BLUR_CSS_PX = 26f

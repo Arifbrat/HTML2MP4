@@ -77,6 +77,22 @@ class FxOverlayRenderer(private val context: Context) {
         xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
     }
     private val screenXfer = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
+    private var activeCssScale = 1f
+
+    private fun setCssShadow(
+        paint: Paint,
+        radiusCss: Float,
+        dxCss: Float,
+        dyCss: Float,
+        color: Int
+    ) {
+        paint.setShadowLayer(
+            cssBlurToSkiaRadius(radiusCss, activeCssScale),
+            dxCss * activeCssScale,
+            dyCss * activeCssScale,
+            color
+        )
+    }
 
     private data class Particle(
         val x: Double,
@@ -180,6 +196,7 @@ class FxOverlayRenderer(private val context: Context) {
     ) {
         val cssScale = min(width, height) / 360f
         if (cssScale <= 0f) return
+        activeCssScale = cssScale
         val fxW = width / cssScale
         val fxH = height / cssScale
         // During dissolve (2.15..2.41s), hold the final rendered intro frame at 2.15s.
@@ -285,6 +302,7 @@ class FxOverlayRenderer(private val context: Context) {
     ) {
         val cssScale = min(width, height) / 360f
         if (cssScale <= 0f) return
+        activeCssScale = cssScale
         val fxW = width / cssScale
         val fxH = height / cssScale
         val t = localTime.coerceIn(0.0, ExactTimeline.OUTRO_DUR)
@@ -309,7 +327,7 @@ class FxOverlayRenderer(private val context: Context) {
                     line.style = Paint.Style.STROKE
                     line.color = withAlpha(bright, rimAlpha)
                     line.strokeWidth = 2.4f
-                    line.setShadowLayer(cssBlurToSkiaRadius(16f), 0f, 0f, withAlpha(accent, 0.85 * rimAlpha))
+                    setCssShadow(line, 16f, 0f, 0f, withAlpha(accent, 0.85 * rimAlpha))
                     canvas.drawCircle(cx, cy, r, line)
                     line.clearShadowLayer()
                 }
@@ -451,7 +469,7 @@ class FxOverlayRenderer(private val context: Context) {
             floatArrayOf(0f, 0.55f, 1f),
             Shader.TileMode.CLAMP
         )
-        fill.setShadowLayer(cssBlurToSkiaRadius(34f), 0f, 14f, withAlpha(Color.BLACK, 0.62 * capAl))
+        setCssShadow(fill, 34f, 0f, 14f, withAlpha(Color.BLACK, 0.62 * capAl))
         canvas.drawRoundRect(r, capRad, capRad, fill)
         fill.shader = null
         fill.clearShadowLayer()
@@ -516,8 +534,8 @@ class FxOverlayRenderer(private val context: Context) {
         if (t >= 0.70) {
             val chH = hPx * 1.02f
             fill.color = withAlpha(if (typingFlash) Color.WHITE else bright, capAl * caretGlow)
-            fill.setShadowLayer(
-                if (typingFlash) cssBlurToSkiaRadius(14f) else cssBlurToSkiaRadius(8f), 0f, 0f,
+            setCssShadow(
+                fill, if (typingFlash) 14f else 8f, 0f, 0f,
                 withAlpha(accent, 0.95 * capAl * caretGlow)
             )
             canvas.drawRoundRect(
@@ -547,8 +565,8 @@ class FxOverlayRenderer(private val context: Context) {
                 ),
                 null, Shader.TileMode.CLAMP
             )
-            fill.setShadowLayer(
-                cssBlurToSkiaRadius(18f), 0f, 0f,
+            setCssShadow(
+                fill, 18f, 0f, 0f,
                 withAlpha(accent, capAl * (0.45 + hoverP * 0.25) * (1.0 - btnMorph))
             )
             canvas.drawRoundRect(bRect, bRad, bRad, fill)
@@ -560,7 +578,7 @@ class FxOverlayRenderer(private val context: Context) {
             canvas.drawRoundRect(bRect, bRad, bRad, fill)
             line.strokeWidth = 1.55f
             line.color = withAlpha(bright, capAl * 0.92 * btnMorph)
-            line.setShadowLayer(cssBlurToSkiaRadius(12f), 0f, 0f, withAlpha(bright, capAl * 0.45 * btnMorph))
+            setCssShadow(line, 12f, 0f, 0f, withAlpha(bright, capAl * 0.45 * btnMorph))
             canvas.drawRoundRect(bRect, bRad, bRad, line)
             line.clearShadowLayer()
         }
@@ -705,7 +723,7 @@ class FxOverlayRenderer(private val context: Context) {
                 else -> accent
             }
             fill.color = withAlpha(color, al)
-            fill.setShadowLayer(cssBlurToSkiaRadius(7f), 0f, 0f, withAlpha(color, al * 0.75))
+            setCssShadow(fill, 7f, 0f, 0f, withAlpha(color, al * 0.75))
             canvas.drawCircle(x, y, rad, fill)
             fill.clearShadowLayer()
         }
@@ -758,7 +776,7 @@ class FxOverlayRenderer(private val context: Context) {
         val fm = fill.fontMetrics
         val middleOffset = -(fm.ascent + fm.descent) * 0.5f
         fill.color = withAlpha(Color.rgb(234, 244, 254), 0.92 * cAl)
-        fill.setShadowLayer(cssBlurToSkiaRadius(12f), 0f, 0f, withAlpha(Color.BLACK, 0.65 * cAl))
+        setCssShadow(fill, 12f, 0f, 0f, withAlpha(Color.BLACK, 0.65 * cAl))
         lines.forEachIndexed { idx, row ->
             canvas.drawText(row, cx, baseY + idx * (fPx * 1.42f) + middleOffset, fill)
         }
@@ -801,7 +819,7 @@ class FxOverlayRenderer(private val context: Context) {
         }
         fill.shader = null
         fill.color = withAlpha(Color.rgb(248, 252, 255), curAl)
-        fill.setShadowLayer(cssBlurToSkiaRadius(12f), 0f, 4f, withAlpha(Color.BLACK, 0.58 * curAl))
+        setCssShadow(fill, 12f, 0f, 4f, withAlpha(Color.BLACK, 0.58 * curAl))
         canvas.drawPath(path, fill)
         fill.clearShadowLayer()
         line.shader = null
@@ -929,7 +947,7 @@ class FxOverlayRenderer(private val context: Context) {
                 line.color = withAlpha(w.col, alpha)
             }
             line.strokeWidth = max(0.7f, (w.lw * (1.0 - p * 0.55)).toFloat())
-            if (!w.soft) line.setShadowLayer(cssBlurToSkiaRadius(16f), 0f, 0f, withAlpha(accent, alpha * 0.85))
+            if (!w.soft) setCssShadow(line, 16f, 0f, 0f, withAlpha(accent, alpha * 0.85))
             canvas.drawCircle(cx, cy, radius, line)
             line.clearShadowLayer()
             line.shader = null
@@ -1001,7 +1019,7 @@ class FxOverlayRenderer(private val context: Context) {
             Shader.TileMode.CLAMP
         )
         line.strokeWidth = 2.1f
-        line.setShadowLayer(cssBlurToSkiaRadius(16f), 0f, 0f, withAlpha(accent, 0.78 * alpha))
+        setCssShadow(line, 16f, 0f, 0f, withAlpha(accent, 0.78 * alpha))
         canvas.drawRoundRect(rect, radius, radius, line)
         line.clearShadowLayer()
         line.shader = null

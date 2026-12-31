@@ -476,6 +476,7 @@ class OfflineExportEngine(
                     hasLrc = hasLrc,
                     lrcLines = lyrics,
                     clipStartSec = timeline.safeClipStartSec,
+                    availableMusicSec = timeline.availableMusicSec,
                     lyricsVisible = timeline.lyricsAllowed(time),
                     stageScale = transform.scale,
                     stageOffsetYCss = transform.offsetYCss,

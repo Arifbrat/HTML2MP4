@@ -1,14 +1,5 @@
 package com.nova.html2mp4
 
-internal fun rippleOutAlpha(progress: Double): Float {
-    val p = progress.takeIf { it.isFinite() }?.coerceIn(0.0, 1.0) ?: 0.0
-    val eased = if (p <= 0.12) {
-        ExactTimeline.cubicBezier(p / 0.12, 0.0, 0.0, 0.58, 1.0)
-    } else {
-        1.0 - ExactTimeline.cubicBezier((p - 0.12) / 0.88, 0.0, 0.0, 0.58, 1.0)
-    }
-    return (0.66 * eased).toFloat().coerceIn(0f, 0.66f)
-}
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -25,6 +16,16 @@ import android.text.TextUtils
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
+
+internal fun rippleOutAlpha(progress: Double): Float {
+    val p = progress.takeIf { it.isFinite() }?.coerceIn(0.0, 1.0) ?: 0.0
+    val eased = if (p <= 0.12) {
+        ExactTimeline.cubicBezier(p / 0.12, 0.0, 0.0, 0.58, 1.0)
+    } else {
+        1.0 - ExactTimeline.cubicBezier((p - 0.12) / 0.88, 0.0, 0.0, 0.58, 1.0)
+    }
+    return (0.66 * eased).toFloat().coerceIn(0f, 0.66f)
+}
 
 internal fun cssBlurToSkiaRadius(cssBlur: Float, scale: Float = 1f): Float =
     max(0.1f, (0.5f * cssBlur * scale - 0.5f) / 0.57735f)
@@ -710,6 +711,12 @@ class OverlayRenderer(context: Context) {
                 )
             }
             canvas.restoreToCount(savedLayer)
+        }
+
+        if (timeSec >= ExactTimeline.INTRO_DUR + ExactTimeline.INTRO_DISSOLVE_DUR) {
+            introDissolveBitmap?.recycle()
+            introDissolveBitmap = null
+            introDissolveCacheKey = 0
         }
 
         if (!showLiveIdle && !suppressFx) {
