@@ -1094,14 +1094,11 @@ class FxOverlayRenderer(private val context: Context) {
     }
 
     private fun inv(a: Double, b: Double, t: Double) = ((t - a) / max(1e-5, b - a)).coerceIn(0.0, 1.0)
-    private fun smooth(a: Double, b: Double, t: Double): Double {
-        val x = inv(a, b, t)
-        return x * x * (3.0 - 2.0 * x)
-    }
-    private fun smoother(a: Double, b: Double, t: Double): Double {
-        val x = inv(a, b, t)
-        return x * x * x * (x * (x * 6.0 - 15.0) + 10.0)
-    }
+    private fun smooth(a: Double, b: Double, t: Double): Double =
+        MotionMath.smoothStep(a, b, t)
+
+    private fun smoother(a: Double, b: Double, t: Double): Double =
+        MotionMath.smootherStep(a, b, t)
     private fun pulse(a: Double, b: Double, t: Double): Double {
         val x = inv(a, b, t)
         return if (x <= 0.0 || x >= 1.0) 0.0 else sin(x * PI)
@@ -1123,7 +1120,7 @@ class FxOverlayRenderer(private val context: Context) {
         if (x == 0.0 || x == 1.0) return x
         return 2.0.pow(-9.2 * x) * sin((x * 9.2 - 0.75) * (FX_TAU / 3.0)) * (1.0 - x * x) + 1.0
     }
-    private fun lerp(a: Double, b: Double, t: Double) = a + (b - a) * t
+    private fun lerp(a: Double, b: Double, t: Double) = MotionMath.lerp(a, b, t)
     private fun withAlpha(color: Int, alpha: Double) =
         Color.argb((alpha.coerceIn(0.0, 1.0) * 255.0).toInt(), Color.red(color), Color.green(color), Color.blue(color))
 }

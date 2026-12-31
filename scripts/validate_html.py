@@ -19,6 +19,7 @@ REQUIRED_FILES = (
     "ExactTimeline.kt",
     "AudioTrackProcessor.kt",
     "PcmDecoderStream.kt",
+    "MotionMath.kt",
     "BgVideoFrameReader.kt",
     "LiquidGlassShader.kt",
     "LrcPerspectiveRenderer.kt",

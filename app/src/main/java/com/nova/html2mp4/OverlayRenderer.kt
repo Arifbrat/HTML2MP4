@@ -37,7 +37,7 @@ internal object TransportGlyphScale {
 
 internal object TransportGlyphTransition {
     private fun ease(progress: Double): Float =
-        ExactTimeline.cubicBezier(progress.coerceIn(0.0, 1.0), 0.25, 0.1, 0.25, 1.0).toFloat()
+        MotionMath.cubicBezier(progress, 0.25, 0.1, 0.25, 1.0)
 
     private fun reverseTail(silentTailElapsedSec: Double, durationSec: Double): Float =
         1f - ease(silentTailElapsedSec.coerceAtLeast(0.0) / durationSec)

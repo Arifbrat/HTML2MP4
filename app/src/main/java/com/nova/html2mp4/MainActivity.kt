@@ -2623,7 +2623,6 @@ class MainActivity : androidx.activity.ComponentActivity() {
 
     private fun formatTime(seconds: Double): String = TimeFormat.formatCentiseconds(seconds)
 
-    private fun formatTimeCentiseconds(seconds: Double): String = TimeFormat.formatCentiseconds(seconds)
     private fun readVolume(): Float = volumeBar?.let { it.progress / 100f } ?: preferences.getFloat("volume", 0.72f)
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()

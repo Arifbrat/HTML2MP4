@@ -638,7 +638,8 @@ object MediaParsers {
         paint.textAlign = Paint.Align.LEFT
         paint.textSize = 44f * k
         paint.typeface = lightTypeface
-        paint.setShadowLayer(cssBlurToSkiaRadius(18f, k), 0f, 0f, Color.argb(115, 0, 0, 0))
+        val titleShadowRadius = cssBlurToSkiaRadius(18f, k)
+        paint.setShadowLayer(titleShadowRadius, 0f, 0f, Color.argb(115, 0, 0, 0))
         drawSpacedText(canvas, paint, "MIDNIGHT", edge * .815f, 19f * k, edge * .5f)
         paint.color = Color.argb(214, 232, 240, 248)
         paint.textSize = 24f * k

@@ -5,7 +5,7 @@ import android.net.Uri
 import java.io.File
 import kotlin.math.roundToLong
 
-enum class ThemeMode(val label: String) { ARCTIC("Arktik Mavi"), ADAPTIVE("Albom Rəngi") }
+enum class ThemeMode { ARCTIC, ADAPTIVE }
 enum class VideoFormatMode { PORTRAIT_916, LANDSCAPE_169 }
 enum class ExportResolution { HD_720, FHD_1080 }
 

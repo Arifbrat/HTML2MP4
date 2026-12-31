@@ -37,6 +37,9 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
+private const val EGL_OPENGL_ES3_BIT_KHR = 0x0040
+private const val EGL_RECORDABLE_ANDROID = 0x3142
+
 internal fun validateCfrFrameTimestampSteps(
     pts: LongArray,
     expectedFrames: Int,
@@ -65,8 +68,7 @@ data class ExportReport(
     val bitrate: Int,
     val fileSizeBytes: Long,
     val elapsedMs: Long,
-    val timestampSpacingValid: Boolean
-) {
+    ) {
     fun toDisplayText(): String {
         return buildString {
             append(width).append("×").append(height).append(" · ")
@@ -112,8 +114,8 @@ class OfflineExportEngine(
                 val attrs = intArrayOf(
                     EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8,
                     EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_ALPHA_SIZE, 8,
-                    EGL14.EGL_RENDERABLE_TYPE, 0x0040,
-                    0x3142, 1,
+                    EGL14.EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT_KHR,
+                    EGL_RECORDABLE_ANDROID, 1,
                     EGL14.EGL_NONE
                 )
                 val configs = arrayOfNulls<EGLConfig>(1)
@@ -272,7 +274,7 @@ class OfflineExportEngine(
                 publishedUri, stats.encodedFrames, timeline.totalFrames, fps,
                 config.outputWidth, config.outputHeight, timeline.sequenceDurationSec,
                 stats.codecName, stats.profile, stats.bitrate, joinedOutput.length(),
-                elapsed, true
+                elapsed
             )
         } catch (t: Throwable) {
             published?.let { runCatching { context.contentResolver.delete(it, null, null) } }

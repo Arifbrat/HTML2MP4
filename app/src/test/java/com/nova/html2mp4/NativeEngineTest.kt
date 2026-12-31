@@ -5,7 +5,6 @@ import java.io.File
 import java.nio.charset.Charset
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
-import java.util.concurrent.ConcurrentHashMap
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
@@ -83,19 +82,19 @@ class NativeEngineTest {
 
     @Test
     fun interFontsCacheReusesRoundedOpticalSizeEntry() {
-        val cache = ConcurrentHashMap<Int, Any>()
+        val cache = InterFontLruCache<Any>(16)
         var created = 0
-        val first = cachedInterFontSet(cache, InterFonts.cacheKey(22.31f)) {
+        val first = cache.getOrPut(InterFonts.cacheKey(22.31f)) {
             created++
             Any()
         }
-        val second = cachedInterFontSet(cache, InterFonts.cacheKey(22.34f)) {
+        val second = cache.getOrPut(InterFonts.cacheKey(22.34f)) {
             created++
             Any()
         }
         assertSame(first, second)
         assertEquals(1, created)
-        assertEquals(1, cache.size)
+        assertEquals(1, cache.size())
     }
 
     @Test
@@ -528,6 +527,8 @@ class NativeEngineTest {
         assertEquals(1f, lrcZoomProgressAt(10.0, 20.0), 0.0001f)
         assertEquals(0f, lrcZoomProgressAt(20.26, 20.0), 0.0001f)
         assertEquals(0f, lrcZoomProgressAt(5.0, 0.0), 0.0001f)
+        assertEquals(lrcZoomProgressAt(0.5, 0.5), lrcZoomProgressAt(0.5, 0.5), 0.0001f)
+        assertEquals(0f, lrcZoomProgressAt(0.76, 0.5), 0.0001f)
     }
 
     @Test
@@ -607,7 +608,8 @@ class NativeEngineTest {
     fun rippleOutOpacityMatchesCssFadeInAndFadeOutWaypoints() {
         assertEquals(0f, rippleOutAlpha(0.0), 0.0001f)
         assertEquals(0.66f, rippleOutAlpha(0.12), 0.0001f)
-        assertTrue(rippleOutAlpha(0.50) in 0f..0.66f)
+        val halfwayFade = ExactTimeline.cubicBezier((0.50 - 0.12) / 0.88, 0.0, 0.0, 0.58, 1.0)
+        assertEquals((0.66 * (1.0 - halfwayFade)).toFloat(), rippleOutAlpha(0.50), 0.0001f)
         assertEquals(0f, rippleOutAlpha(1.0), 0.0001f)
     }
 
