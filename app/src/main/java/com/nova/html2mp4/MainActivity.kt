@@ -110,10 +110,10 @@ class MainActivity : androidx.activity.ComponentActivity() {
     private var introSwitch: Switch? = null
     private var outroSwitch: Switch? = null
 
-    private var audioUri: Uri? = null
-    private var coverUri: Uri? = null
-    private var bgUri: Uri? = null
-    private var lrcUri: Uri? = null
+    @Volatile private var audioUri: Uri? = null
+    @Volatile private var coverUri: Uri? = null
+    @Volatile private var bgUri: Uri? = null
+    @Volatile private var lrcUri: Uri? = null
     private var bgIsVideo = false
     private var selectedDuration = 30.0
     private var themeMode = ThemeMode.ARCTIC
@@ -144,6 +144,9 @@ class MainActivity : androidx.activity.ComponentActivity() {
     private var activeTab = TAB_HOME
     private var mediaPlayer: MediaPlayer? = null
     @Volatile private var previewTrackDurationSec = 0.0
+    @Volatile private var previewDurationCacheSec = Double.NaN
+    @Volatile private var previewClipStartCacheSec = 0.0
+    @Volatile private var previewTickConfig: ExportConfig? = null
     private var previewStartRealtime = 0L
     private var previewStartOffset = 0.0
     private var previewTrackStartOffsetSec = 0.0
@@ -183,8 +186,8 @@ class MainActivity : androidx.activity.ComponentActivity() {
     private val audioFeatureDebounceRunnable = Runnable {
         val request = pendingAudioFeatureRequest ?: return@Runnable
         val renderer = previewRenderer ?: return@Runnable
-        if (renderer.needsAudioFeatures(request.first, request.second, request.third)) {
-            renderer.loadAudioFeatures(request.first, request.second, request.third)
+        if (renderer.needsAudioFeatures(request.first, request.second, request.third, previewTrackDurationSec)) {
+            renderer.loadAudioFeatures(request.first, request.second, request.third, previewTrackDurationSec)
         }
     }
     private var visualPickerLauncher: ActivityResultLauncher<PickVisualMediaRequest>? = null
@@ -225,10 +228,12 @@ class MainActivity : androidx.activity.ComponentActivity() {
                     previewTimeSec = previewStartOffset + (now - previewStartRealtime) / 1000.0
                 }
             }
-            val previewDuration = computePreviewDurationSec()
+            val previewDuration = previewDurationCacheSec.takeIf { it.isFinite() }
+                ?: computePreviewDurationSec()
             if (previewAudioPrepared && previewTrackDurationSec > 0.0) {
                 val gain = runCatching {
-                    ExactTimeline(buildConfig(false), previewTrackDurationSec).audioGainAt(previewTimeSec)
+                    val tickConfig = previewTickConfig ?: buildConfig(false).also { previewTickConfig = it }
+                    ExactTimeline(tickConfig, previewTrackDurationSec).audioGainAt(previewTimeSec)
                 }.getOrDefault(readVolume())
                 runCatching { mediaPlayer?.setVolume(gain, gain) }
             }
@@ -238,7 +243,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 seek.progress = (previewTimeSec * 100.0).toInt().coerceIn(0, seek.max)
             }
             val trackEndReached = previewTrackDurationSec > 0.0 &&
-                readClipStart() + previewTimeSec >= previewTrackDurationSec - 0.001
+                previewClipStartCacheSec + previewTimeSec >= previewTrackDurationSec - 0.001
             if (trackEndReached) {
                 runCatching { mediaPlayer?.setVolume(0f, 0f) }
                 runCatching { mediaPlayer?.pause() }
@@ -445,20 +450,53 @@ class MainActivity : androidx.activity.ComponentActivity() {
         super.onDestroy()
     }
 
-    private fun releasePreviewGlResources() {
+    private fun releasePreviewGlResources(): Boolean {
+        val surface = previewSurface ?: return true
+        val renderer = previewRenderer ?: return true
+        if (!previewSurfaceActive) return true
+        val latch = java.util.concurrent.CountDownLatch(1)
+        return runCatching {
+            surface.queueEvent {
+                try {
+                    renderer.releaseOnGlThread()
+                } finally {
+                    latch.countDown()
+                }
+            }
+            surface.requestRender()
+            latch.await(500L, java.util.concurrent.TimeUnit.MILLISECONDS)
+        }.onFailure {
+            Log.w("HTML2MP4", "Could not synchronously release preview GL resources", it)
+        }.getOrDefault(false)
+    }
+
+    private fun releasePreviewVideoReaderForExport() {
         val surface = previewSurface ?: return
         val renderer = previewRenderer ?: return
         if (!previewSurfaceActive) return
-        runCatching {
-            surface.queueEvent { renderer.releaseOnGlThread() }
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val released = runCatching {
+            surface.queueEvent {
+                try {
+                    renderer.releaseVideoReaderOnGlThread()
+                } finally {
+                    latch.countDown()
+                }
+            }
             surface.requestRender()
-        }.onFailure { Log.w("HTML2MP4", "Could not queue preview GL resource release", it) }
+            latch.await(500L, java.util.concurrent.TimeUnit.MILLISECONDS)
+        }.onFailure {
+            Log.w("HTML2MP4", "Could not release preview video decoder before export", it)
+        }.getOrDefault(false)
+        if (!released) Log.w("HTML2MP4", "Preview video decoder release timed out before export.")
     }
 
     private fun pausePreviewSurface() {
         val surface = previewSurface
         if (surface != null && previewSurfaceActive) {
-            releasePreviewGlResources()
+            if (!releasePreviewGlResources()) {
+                Log.w("HTML2MP4", "Preview GL release did not finish within 500 ms before surface pause.")
+            }
             runCatching { surface.onPause() }
             previewSurfaceActive = false
         }
@@ -871,7 +909,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
         }
         seekPreview = seek
         tools.addView(curPos)
-        tools.addView(seek, LinearLayout.LayoutParams(0, dp(36), 1f).apply { marginStart = dp(8) })
+        tools.addView(seek, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(8) })
         tools.addView(pillButton("▶ / Ⅱ") { togglePreview() })
         parent.addView(tools)
     }
@@ -906,27 +944,31 @@ class MainActivity : androidx.activity.ComponentActivity() {
 
         fun setSuppressFx(value: Boolean) { suppressFx = value }
 
-        fun needsAudioFeatures(uri: Uri, clipStartSec: Double, durationSec: Double): Boolean {
+        fun needsAudioFeatures(
+            uri: Uri,
+            clipStartSec: Double,
+            durationSec: Double,
+            trackDurationSec: Double
+        ): Boolean {
             val start = clipStartSec.takeIf { it.isFinite() } ?: 0.0
-            val duration = durationSec.takeIf { it.isFinite() && it > 0.0 }?.coerceAtMost(3_600.0) ?: 3_600.0
-            return audioFeaturesUri != uri || audioFeatures.isEmpty() ||
+            val duration = effectivePreviewAnalysisDurationSec(durationSec, trackDurationSec, start)
+            return audioFeaturesUri != uri ||
                 kotlin.math.abs(audioFeaturesClipStartSec - start) > 0.005 ||
                 !audioFeaturesDurationSec.isFinite() ||
-                audioFeaturesDurationSec + 0.01 < duration
+                kotlin.math.abs(audioFeaturesDurationSec - duration) > 0.01
         }
 
         fun loadAudioFeatures(
             uri: Uri,
             clipStartSec: Double = 0.0,
-            durationSec: Double = 3_600.0
+            durationSec: Double = 3_600.0,
+            trackDurationSec: Double = 0.0
         ) {
             val safeStart = clipStartSec.takeIf { it.isFinite() }?.coerceIn(0.0, MAX_PREVIEW_CLIP_START_SEC) ?: 0.0
-            val safeDuration = durationSec.takeIf { it.isFinite() && it > 0.0 }
-                ?.coerceAtMost(3_600.0) ?: 3_600.0
+            val safeDuration = effectivePreviewAnalysisDurationSec(durationSec, trackDurationSec, safeStart)
             if (audioFeaturesUri == uri &&
                 kotlin.math.abs(audioFeaturesClipStartSec - safeStart) < 0.005 &&
-                kotlin.math.abs(audioFeaturesDurationSec - safeDuration) < 0.005 &&
-                (audioFeatures.isNotEmpty() || audioFeatureFuture?.isDone == false)
+                kotlin.math.abs(audioFeaturesDurationSec - safeDuration) < 0.005
             ) return
             audioFeatureGeneration++
             val generation = audioFeatureGeneration
@@ -1028,7 +1070,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
             }
         }
 
-        fun releaseOnGlThread() {
+        fun releaseVideoReaderOnGlThread() {
             videoReader?.let {
                 runCatching { it.releaseGl() }
                 runCatching { it.close() }
@@ -1036,6 +1078,10 @@ class MainActivity : androidx.activity.ComponentActivity() {
             videoReader = null
             videoReaderUri = null
             failedVideoReaderUri = null
+        }
+
+        fun releaseOnGlThread() {
+            releaseVideoReaderOnGlThread()
             runCatching { overlays.release() }
             runCatching { shader?.release() }
             shader = null
@@ -1807,6 +1853,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
     }
 
     private fun updateSeekBounds(durationSec: Double) {
+        previewDurationCacheSec = durationSec
         val seek = seekPreview ?: return
         val newMax = if (durationSec > 0.0) (durationSec * 100.0).toInt().coerceAtLeast(100) else 3000
         if (seek.max != newMax) seek.max = newMax
@@ -2077,7 +2124,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 ?: preferences.getString("cta", "Yeni musiqilər üçün izləmədə qal") ?: "Yeni musiqilər üçün izləmədə qal",
             volume = readVolume()
         )
-        return if (validate) config.validated() else config
+        return if (validate) config.validated(filesDir) else config
     }
 
     private fun beginExport() {
@@ -2094,10 +2141,22 @@ class MainActivity : androidx.activity.ComponentActivity() {
             return
         }
         stopPreview()
+        releasePreviewVideoReaderForExport()
         persistStateNow()
         val intent = config.putInto(Intent(this, ExportService::class.java).setAction(ExportService.ACTION_START))
         try {
-            ContextCompat.startForegroundService(this, intent)
+            var alreadyRunning = false
+            synchronized(ExportService.exportLock) {
+                if (ExportService.isExporting) {
+                    alreadyRunning = true
+                } else {
+                    ContextCompat.startForegroundService(this, intent)
+                }
+            }
+            if (alreadyRunning) {
+                restoreExportStatus()
+                return
+            }
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             showProgress(true)
             progressText.text = "0%"
@@ -2142,24 +2201,41 @@ class MainActivity : androidx.activity.ComponentActivity() {
     }.getOrDefault(false)
 
     private fun updatePreviewConfig() {
-        if (previewPlaying) {
-            val clipStart = snappedClipStartSec()
-            if (kotlin.math.abs(clipStart - previewTrackStartOffsetSec) >= 0.005) {
+        val updatedConfig = buildConfig(false)
+        val oldClipStart = previewClipStartCacheSec
+        val newClipStart = updatedConfig.clipStartSec.coerceAtLeast(0.0)
+        val clipStartChanged = kotlin.math.abs(newClipStart - oldClipStart) >= 0.005
+        if (clipStartChanged) {
+            val maxPreviewTime = if (previewTrackDurationSec > 0.0) {
+                (previewTrackDurationSec - newClipStart).coerceAtLeast(0.0)
+            } else {
+                computePreviewDurationSec()
+            }
+            previewTimeSec = previewTimeSec.coerceIn(0.0, maxPreviewTime)
+            previewAudioComplete = false
+            if (previewPlaying) {
                 val now = SystemClock.elapsedRealtime()
-                previewTrackStartOffsetSec = clipStart
+                previewTrackStartOffsetSec = newClipStart
                 previewStartOffset = previewTimeSec
                 previewStartRealtime = now
                 previewSeekOverrideUntilRealtime = now + 250L
                 runCatching {
                     mediaPlayer?.seekTo(
-                        ((clipStart + previewTimeSec) * 1000.0).toLong().coerceAtLeast(0L),
+                        ((newClipStart + previewTimeSec) * 1000.0).toLong().coerceAtLeast(0L),
                         MediaPlayer.SEEK_CLOSEST
                     )
                 }
             }
         }
-        previewRenderer?.updateConfig(buildConfig(false), lyrics)
-        audioUri?.let { uri -> scheduleAudioFeatureLoad(uri, readClipStart(), readDurationSec()) }
+        previewClipStartCacheSec = newClipStart
+        previewTickConfig = updatedConfig
+        previewRenderer?.updateConfig(updatedConfig, lyrics)
+        val requestedDuration = readDurationSec()
+        if (requestedDuration.isFinite()) {
+            audioUri?.let { uri ->
+                scheduleAudioFeatureLoad(uri, newClipStart, requestedDuration)
+            }
+        }
         updateSeekBounds(computePreviewDurationSec())
         previewSurface?.requestRender()
         saveState()
@@ -2265,10 +2341,11 @@ class MainActivity : androidx.activity.ComponentActivity() {
         val root = File(filesDir, "selected-media")
         if (!isCanonicalFileWithinRoot(file, root)) return
         val canonicalPath = runCatching { file.canonicalPath }.getOrNull() ?: return
+        val selectedUriSnapshot = listOfNotNull(audioUri, coverUri, bgUri, lrcUri)
         cleanupExecutor.execute {
             synchronized(ExportService.exportLock) {
                 if (ExportService.isExporting) return@synchronized
-                val stillReferenced = listOfNotNull(audioUri, coverUri, bgUri, lrcUri).any { active ->
+                val stillReferenced = selectedUriSnapshot.any { active ->
                     active.scheme == "file" &&
                         active.path?.let { runCatching { File(it).canonicalPath }.getOrNull() } == canonicalPath
                 }
