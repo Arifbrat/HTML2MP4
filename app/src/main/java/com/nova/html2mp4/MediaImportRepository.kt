@@ -94,11 +94,11 @@ internal class MediaImportRepository(context: Context) {
             if (Thread.currentThread().isInterrupted) {
                 throw InterruptedIOException("Media import was interrupted before finalizing the file.")
             }
-            require(isCanonicalFileWithinRoot(target, selectedMediaRoot)) {
-                "Imported media target escaped selected-media."
-            }
             if (!temporary.renameTo(target)) {
                 throw IOException("Faylı tətbiqin yaddaşına yazmaq mümkün olmadı.")
+            }
+            require(isCanonicalFileWithinRoot(target, selectedMediaRoot)) {
+                "Imported media target escaped selected-media."
             }
             return Uri.fromFile(target)
         } catch (error: Throwable) {
