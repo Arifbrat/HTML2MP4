@@ -171,9 +171,9 @@ internal class ByteBoundedLruCache<K, V>(
 
     fun put(key: K, value: V): List<V> {
         val weight = sizeOf(value).coerceAtLeast(0L)
-        require(weight in 1L..maxBytes) {
-            "Cache entry must use between 1 byte and maxBytes."
-        }
+        // Do not evict valid cache entries for an item that cannot ever fit.
+        // The caller owns and must release the returned oversized value.
+        if (weight !in 1L..maxBytes) return listOf(value)
         val evicted = ArrayList<V>()
         entries.remove(key)?.let {
             currentBytes -= sizeOf(it).coerceAtLeast(0L)
