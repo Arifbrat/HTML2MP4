@@ -39,6 +39,9 @@ jobs:
       - name: Validate native project structure
         run: python3 scripts/validate_html.py
 
+      - name: Validate parity capture matrix
+        run: python3 scripts/validate_parity_manifest.py
+
       - name: Test PNG pixel comparison utility
         run: |
           python3 -m pip install --disable-pip-version-check "Pillow>=10,<13"

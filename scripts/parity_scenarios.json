@@ -1,0 +1,225 @@
+{
+  "schema_version": 1,
+  "reference": {
+    "path": "Referans.html",
+    "sha256": "c4b5319cd07307046e9c839bb8679a48e5e18e10ce9564a1412a04b1702b911c"
+  },
+  "sequence_duration_sec": 32,
+  "outputs": [
+    {
+      "id": "720x1280",
+      "width": 720,
+      "height": 1280,
+      "viewport": {
+        "width": 360,
+        "height": 640
+      },
+      "dpr": 2
+    },
+    {
+      "id": "1080x1920",
+      "width": 1080,
+      "height": 1920,
+      "viewport": {
+        "width": 360,
+        "height": 640
+      },
+      "dpr": 3
+    },
+    {
+      "id": "1280x720",
+      "width": 1280,
+      "height": 720,
+      "viewport": {
+        "width": 640,
+        "height": 360
+      },
+      "dpr": 2
+    },
+    {
+      "id": "1920x1080",
+      "width": 1920,
+      "height": 1080,
+      "viewport": {
+        "width": 640,
+        "height": 360
+      },
+      "dpr": 3
+    }
+  ],
+  "time_anchors": {
+    "intro_start": "0",
+    "intro_full_end": "INTRO_DUR (2.15s)",
+    "intro_dissolve_end": "INTRO_DUR + INTRO_DISSOLVE_DUR (2.41s)",
+    "outro_start": "max(0, sequence_duration_sec - OUTRO_DUR)",
+    "audio_fade_start": "max(0, sequence_duration_sec - AUDIO_FADE_OUT)"
+  },
+  "scenes": [
+    {
+      "id": "classic_idle",
+      "feature_atom": "Classic Player initial idle frame",
+      "time_sec": 0,
+      "fixture_profile": "standard",
+      "note": "Controls, glass shell, title, artist and cover."
+    },
+    {
+      "id": "classic_playing",
+      "feature_atom": "Playback state and EQ response",
+      "time_sec": 6,
+      "fixture_profile": "standard",
+      "note": "Capture during a non-silent audio segment."
+    },
+    {
+      "id": "transport_ripple",
+      "feature_atom": "Play/pause and transport ripple transition",
+      "time_sec": 6.18,
+      "fixture_profile": "standard",
+      "note": "Capture while the ripple animation is in flight."
+    },
+    {
+      "id": "seek_midpoint",
+      "feature_atom": "Seek bar, current time and remaining time",
+      "time_sec": 12,
+      "fixture_profile": "standard",
+      "note": "Capture with the selected clip offset applied."
+    },
+    {
+      "id": "volume_muted",
+      "feature_atom": "Volume pill and mute state",
+      "time_sec": 12,
+      "fixture_profile": "standard",
+      "note": "Capture muted state and volume control geometry."
+    },
+    {
+      "id": "adaptive_cover_tint",
+      "feature_atom": "Cover-derived adaptive accent palette",
+      "time_sec": 6,
+      "fixture_profile": "high_contrast_cover",
+      "note": "Use a deterministic cover with strong saturated regions."
+    },
+    {
+      "id": "background_image",
+      "feature_atom": "Static background image fit and blur",
+      "time_sec": 6,
+      "fixture_profile": "background_image",
+      "note": "Use one fixed landscape source image."
+    },
+    {
+      "id": "background_video",
+      "feature_atom": "Background video decode, rotation and tone mapping",
+      "time_sec": 6,
+      "fixture_profile": "background_video",
+      "note": "Use a fixed clip; include rotated and HDR fixtures in a separate capture set."
+    },
+    {
+      "id": "lrc_initial_line",
+      "feature_atom": "LRC active line and initial clip-start behavior",
+      "time_sec": 2.5,
+      "fixture_profile": "lyrics_short",
+      "note": "First visible lyric starts at or before the clip start."
+    },
+    {
+      "id": "lrc_word_progress",
+      "feature_atom": "W18 word-progress highlighting",
+      "time_sec": 6.5,
+      "fixture_profile": "lyrics_word_timed",
+      "note": "Capture midway through a timed lyric word."
+    },
+    {
+      "id": "lrc_exit_flip",
+      "feature_atom": "T07 previous-line exit and current-line entry",
+      "time_sec": 8.15,
+      "fixture_profile": "lyrics_short",
+      "note": "Capture during the 0.21s previous-line exit."
+    },
+    {
+      "id": "lrc_multiline_wrap",
+      "feature_atom": "Multiline wrapping and long-word splitting",
+      "time_sec": 12.5,
+      "fixture_profile": "lyrics_long",
+      "note": "Use a long line and a word longer than the available text width."
+    },
+    {
+      "id": "lrc_blur_depth",
+      "feature_atom": "LRC glass blur, depth and dual text shadow",
+      "time_sec": 9,
+      "fixture_profile": "lyrics_short",
+      "note": "Capture high-blur and perspective layers."
+    },
+    {
+      "id": "intro_gather",
+      "feature_atom": "I-04 intro gather/depth motion",
+      "time_sec": 0.8,
+      "fixture_profile": "standard",
+      "note": "Capture during the intro gather phase."
+    },
+    {
+      "id": "intro_open",
+      "feature_atom": "I-04 intro portal opening",
+      "time_sec": 1.5,
+      "fixture_profile": "standard",
+      "note": "Capture during portal opening."
+    },
+    {
+      "id": "intro_dissolve_end",
+      "feature_atom": "Intro-to-player dissolve",
+      "time_sec": 2.41,
+      "fixture_profile": "standard",
+      "note": "Capture at the full-intro dissolve boundary."
+    },
+    {
+      "id": "fallback_intro",
+      "feature_atom": "Fallback intro when I-04 is disabled",
+      "time_sec": 0.4,
+      "fixture_profile": "intro_disabled",
+      "note": "Capture the short 0.85s fallback path."
+    },
+    {
+      "id": "outro_rings",
+      "feature_atom": "O-06 outro rings and particle sequence",
+      "time_anchor": "outro_start",
+      "offset_sec": 0.5,
+      "fixture_profile": "standard",
+      "note": "Sequence duration is fixed at 32s for anchor evaluation."
+    },
+    {
+      "id": "outro_cta",
+      "feature_atom": "O-06 handle, CTA and follow buttons",
+      "time_anchor": "outro_start",
+      "offset_sec": 2.5,
+      "fixture_profile": "standard",
+      "note": "Capture after the outro CTA has settled."
+    },
+    {
+      "id": "silent_tail_fade",
+      "feature_atom": "Audio silent tail and fade-out",
+      "time_anchor": "audio_fade_start",
+      "offset_sec": 0.25,
+      "fixture_profile": "standard",
+      "note": "Capture final audio fade and transport state."
+    }
+  ],
+  "capture_contract": {
+    "stages": [
+      "precodec_rgba",
+      "mp4_decoded_rgba"
+    ],
+    "renderers": [
+      "chromium",
+      "native"
+    ],
+    "image_mode": "RGBA",
+    "color_space": "sRGB",
+    "resize_images": false,
+    "compare_all_pixels": true,
+    "pair_path_template": "{stage}/{renderer}/{scene_id}/{output_id}.png",
+    "root_directory": "captures",
+    "notes": [
+      "Capture Chromium and native at the same logical viewport, DPR, output dimensions and timeline point.",
+      "Do not resize either image before comparison.",
+      "Compare pre-codec RGBA/PNG pairs before evaluating decoded MP4 frames.",
+      "For MP4 output, decode the matching frame using presentation timestamps rather than rounded wall-clock time.",
+      "Use identical media, font, theme, volume, clip offset and lyric fixture for both renderers."
+    ]
+  }
+}
