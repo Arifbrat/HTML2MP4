@@ -229,7 +229,7 @@ class FxOverlayRenderer(private val context: Context) {
                     withAlpha(bright, 0.18 * swellP),
                     Color.TRANSPARENT
                 ),
-                floatArrayOf(0f, 0.08f, 0.42f, 1f),
+                floatArrayOf(0f, 0.08f, 0.4664f, 1f),
                 Shader.TileMode.CLAMP
             )
             canvas.drawCircle(cx, cy, rSw, fill)
@@ -469,7 +469,7 @@ class FxOverlayRenderer(private val context: Context) {
             floatArrayOf(0f, 0.55f, 1f),
             Shader.TileMode.CLAMP
         )
-        setCssShadow(fill, 34f, 0f, 14f, withAlpha(Color.BLACK, 0.62 * capAl))
+        setCssShadow(fill, 34f * cap.capSc, 0f, 14f, withAlpha(Color.BLACK, 0.62 * capAl))
         canvas.drawRoundRect(r, capRad, capRad, fill)
         fill.shader = null
         fill.clearShadowLayer()
@@ -514,9 +514,14 @@ class FxOverlayRenderer(private val context: Context) {
         val handleStartSize = if (cap.isVert) 16f else 19f
         fill.typeface = InterFonts.load(context, handleStartSize).bold
         fill.textAlign = Paint.Align.LEFT
-        val hPx = fitFont(handle, maxTW, handleStartSize, 9.2f)
+        var hPx = fitFont(handle, maxTW, handleStartSize, 9.2f)
         fill.textSize = hPx
         fill.typeface = InterFonts.load(context, hPx).bold
+        while (fill.measureText(handle) > maxTW && hPx > 9.2f) {
+            hPx = (hPx - 0.4f).coerceAtLeast(9.2f)
+            fill.textSize = hPx
+            fill.typeface = InterFonts.load(context, hPx).bold
+        }
         val fm = fill.fontMetrics
         val textCenterOffset = -(fm.ascent + fm.descent) * 0.5f
         var runX = txtStartX
@@ -535,7 +540,7 @@ class FxOverlayRenderer(private val context: Context) {
             val chH = hPx * 1.02f
             fill.color = withAlpha(if (typingFlash) Color.WHITE else bright, capAl * caretGlow)
             setCssShadow(
-                fill, if (typingFlash) 14f else 8f, 0f, 0f,
+                fill, (if (typingFlash) 14f else 8f) * cap.capSc, 0f, 0f,
                 withAlpha(accent, 0.95 * capAl * caretGlow)
             )
             canvas.drawRoundRect(
@@ -566,7 +571,7 @@ class FxOverlayRenderer(private val context: Context) {
                 null, Shader.TileMode.CLAMP
             )
             setCssShadow(
-                fill, 18f, 0f, 0f,
+                fill, 18f * btnScale, 0f, 0f,
                 withAlpha(accent, capAl * (0.45 + hoverP * 0.25) * (1.0 - btnMorph))
             )
             canvas.drawRoundRect(bRect, bRad, bRad, fill)
@@ -578,7 +583,7 @@ class FxOverlayRenderer(private val context: Context) {
             canvas.drawRoundRect(bRect, bRad, bRad, fill)
             line.strokeWidth = 1.55f
             line.color = withAlpha(bright, capAl * 0.92 * btnMorph)
-            setCssShadow(line, 12f, 0f, 0f, withAlpha(bright, capAl * 0.45 * btnMorph))
+            setCssShadow(line, 12f * btnScale, 0f, 0f, withAlpha(bright, capAl * 0.45 * btnMorph))
             canvas.drawRoundRect(bRect, bRad, bRad, line)
             line.clearShadowLayer()
         }
@@ -591,8 +596,14 @@ class FxOverlayRenderer(private val context: Context) {
             fill.textAlign = Paint.Align.CENTER
             val preStartSize = if (cap.isVert) 12.4f else 14f
             fill.typeface = InterFonts.load(context, preStartSize).bold
-            fill.textSize = fitFont(preTxt, cap.btnW - 14f, preStartSize, 8.8f)
-            fill.typeface = InterFonts.load(context, fill.textSize).bold
+            var prePx = fitFont(preTxt, cap.btnW - 14f, preStartSize, 8.8f)
+            fill.textSize = prePx
+            fill.typeface = InterFonts.load(context, prePx).bold
+            while (fill.measureText(preTxt) > cap.btnW - 14f && prePx > 8.8f) {
+                prePx = (prePx - 0.4f).coerceAtLeast(8.8f)
+                fill.textSize = prePx
+                fill.typeface = InterFonts.load(context, prePx).bold
+            }
             val preFm = fill.fontMetrics
             val preOffset = -(preFm.ascent + preFm.descent) * 0.5f
             fill.color = withAlpha(Color.rgb(4, 18, 27), min(1.0, capAl) * (1.0 - btnMorph))
@@ -602,8 +613,14 @@ class FxOverlayRenderer(private val context: Context) {
             val doneAlpha = min(1.0, capAl) * btnMorph
             val doneStartSize = if (cap.isVert) 11.8f else 13.5f
             fill.typeface = InterFonts.load(context, doneStartSize).bold
-            fill.textSize = fitFont(doneLbl, cap.btnW - 26f, doneStartSize, 8.6f)
-            fill.typeface = InterFonts.load(context, fill.textSize).bold
+            var donePx = fitFont(doneLbl, cap.btnW - 26f, doneStartSize, 8.6f)
+            fill.textSize = donePx
+            fill.typeface = InterFonts.load(context, donePx).bold
+            while (fill.measureText(doneLbl) > cap.btnW - 26f && donePx > 8.6f) {
+                donePx = (donePx - 0.4f).coerceAtLeast(8.6f)
+                fill.textSize = donePx
+                fill.typeface = InterFonts.load(context, donePx).bold
+            }
             val doneFm = fill.fontMetrics
             val doneOffset = -(doneFm.ascent + doneFm.descent) * 0.5f
             val tw = fill.measureText(doneLbl) + 16f
@@ -723,7 +740,7 @@ class FxOverlayRenderer(private val context: Context) {
                 else -> accent
             }
             fill.color = withAlpha(color, al)
-            setCssShadow(fill, 7f, 0f, 0f, withAlpha(color, al * 0.75))
+            setCssShadow(fill, 7f * cap.capSc, 0f, 0f, withAlpha(color, al * 0.75))
             canvas.drawCircle(x, y, rad, fill)
             fill.clearShadowLayer()
         }
@@ -776,7 +793,7 @@ class FxOverlayRenderer(private val context: Context) {
         val fm = fill.fontMetrics
         val middleOffset = -(fm.ascent + fm.descent) * 0.5f
         fill.color = withAlpha(Color.rgb(234, 244, 254), 0.92 * cAl)
-        setCssShadow(fill, 12f, 0f, 0f, withAlpha(Color.BLACK, 0.65 * cAl))
+        setCssShadow(fill, 12f * cap.capSc, 0f, 0f, withAlpha(Color.BLACK, 0.65 * cAl))
         lines.forEachIndexed { idx, row ->
             canvas.drawText(row, cx, baseY + idx * (fPx * 1.42f) + middleOffset, fill)
         }
@@ -819,7 +836,7 @@ class FxOverlayRenderer(private val context: Context) {
         }
         fill.shader = null
         fill.color = withAlpha(Color.rgb(248, 252, 255), curAl)
-        setCssShadow(fill, 12f, 0f, 4f, withAlpha(Color.BLACK, 0.58 * curAl))
+        setCssShadow(fill, 12f * cSc, 0f, 4f, withAlpha(Color.BLACK, 0.58 * curAl))
         canvas.drawPath(path, fill)
         fill.clearShadowLayer()
         line.shader = null

@@ -1025,16 +1025,29 @@ class LrcPerspectiveRenderer(private val context: Context) {
                 }
                 vec2 texel = 1.0 / vec2(textureSize(uTexture, 0));
                 float radius = min(48.0, ceil(3.0 * uBlurPixels / uSampleStepPixels));
-                vec4 sumColor = vec4(0.0);
-                float sumWeight = 0.0;
-                for (int i = -48; i <= 48; i++) {
-                    float distancePx = float(i) * uSampleStepPixels;
-                    if (abs(float(i)) > radius) continue;
-                    float weight = exp(-0.5 * distancePx * distancePx /
+                vec4 sumColor = texture(uTexture, vTexCoord);
+                float sumWeight = 1.0;
+                // Pair adjacent Gaussian taps into one bilinear sample on each side.
+                // This keeps the 3-sigma footprint while reducing 97 texture reads to at most 49.
+                for (int i = 1; i <= 48; i += 2) {
+                    float firstIndex = float(i);
+                    if (firstIndex > radius) break;
+                    float secondIndex = min(firstIndex + 1.0, radius);
+                    float firstDistance = firstIndex * uSampleStepPixels;
+                    float secondDistance = secondIndex * uSampleStepPixels;
+                    float firstWeight = exp(-0.5 * firstDistance * firstDistance /
                         max(uBlurPixels * uBlurPixels, 1e-4));
-                    vec2 offsetUv = uBlurDirection * distancePx * texel;
-                    sumColor += texture(uTexture, vTexCoord + offsetUv) * weight;
-                    sumWeight += weight;
+                    float secondWeight = secondIndex > firstIndex
+                        ? exp(-0.5 * secondDistance * secondDistance /
+                            max(uBlurPixels * uBlurPixels, 1e-4))
+                        : 0.0;
+                    float pairWeight = firstWeight + secondWeight;
+                    float pairedDistance = (firstDistance * firstWeight +
+                        secondDistance * secondWeight) / max(pairWeight, 1e-5);
+                    vec2 offsetUv = uBlurDirection * pairedDistance * texel;
+                    sumColor += (texture(uTexture, vTexCoord + offsetUv) +
+                        texture(uTexture, vTexCoord - offsetUv)) * pairWeight;
+                    sumWeight += 2.0 * pairWeight;
                 }
                 outColor = sumColor / max(sumWeight, 1e-5);
             }"""

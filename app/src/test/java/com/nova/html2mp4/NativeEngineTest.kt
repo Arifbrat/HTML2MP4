@@ -33,6 +33,7 @@ class NativeEngineTest {
         assertTrue(TimeFormat.parse("1:2:3:4").isNaN())
         assertTrue(TimeFormat.parse("1:60:00").isNaN())
         assertTrue(TimeFormat.parse("0:00:60").isNaN())
+        assertTrue(TimeFormat.parse("-0:10").isNaN())
     }
 
     @Test
@@ -630,9 +631,12 @@ class NativeEngineTest {
         assertEquals(2, referenceBackdropDownsampleFactor(1280, 720))
         val sigma = gaussianBlurSigmaInTargetPixels(14f, 3f, 4)
         val step = gaussianBlurTapStep(sigma)
-        assertEquals(10.5f, sigma, 0.0001f)
-        assertEquals(2.625f, step, 0.0001f)
+        assertEquals(5.25f, sigma, 0.0001f)
+        assertEquals(1.3125f, step, 0.0001f)
         assertEquals(3f * sigma, 12f * step, 0.0001f)
+        assertEquals(6f, gaussianBlurSigmaInTargetPixels(12f, 1f, 1), 0.0001f)
+        assertEquals(7f, gaussianBlurSigmaInTargetPixels(14f, 1f, 1), 0.0001f)
+        assertEquals(14f, gaussianBlurSigmaInTargetPixels(28f, 1f, 1), 0.0001f)
         assertEquals(2, overlayBlurDownsampleFactor(12f))
         assertEquals(1, overlayBlurDownsampleFactor(11.99f))
     }
@@ -747,6 +751,15 @@ class NativeEngineTest {
         assertEquals(0f, afterTail, 0.001f)
         assertEquals(1f, scaleStart, 0.001f)
         assertEquals(0f, scaleEnd, 0.001f)
+        val silentProgress = 0.13 / 0.26
+        val silentBezier = ExactTimeline.cubicBezier(
+            silentProgress, 0.22, 1.35, 0.36, 1.0, coerceY = false
+        ).toFloat()
+        assertEquals(
+            1f - silentBezier,
+            TransportGlyphTransition.playScale(5.0, 0.8f, true, 0.13),
+            0.0001f
+        )
     }
 
     @Test
@@ -880,19 +893,49 @@ class NativeEngineTest {
     }
 
     @Test
-    fun lrcTextureCacheRejectsAnOversizedGlyphBeforeItCanBeReturnedAsDeleted() {
+    fun lrcTextureCacheReturnsOversizedGlyphWithoutEvictingExistingEntries() {
         val cache = ByteBoundedLruCache<String, Int>(4L) { it.toLong() }
-        val failure = runCatching { cache.put("too-large", 5) }.exceptionOrNull()
-        assertTrue(failure is IllegalArgumentException)
+        cache.put("kept", 3)
+        val discarded = cache.put("too-large", 5)
+        assertEquals(listOf(5), discarded)
+        assertEquals(3, cache.get("kept"))
         assertEquals(null, cache.get("too-large"))
-        assertEquals(0L, cache.currentBytes)
-        assertEquals(0, cache.size)
+        assertEquals(3L, cache.currentBytes)
+        assertEquals(1, cache.size)
     }
 
     @Test
     fun lrcTexturePaddingTracksScaledGaussianShadowExtent() {
         assertTrue(lrcGlyphTexturePaddingPx(1f) >= 8)
         assertTrue(lrcGlyphTexturePaddingPx(3f) > lrcGlyphTexturePaddingPx(1f))
+    }
+
+    @Test
+    fun hardwareVideoBackgroundStaysUprightWhileBitmapsAreFlipped() {
+        assertEquals(0f, backgroundTextureFlipY(isHardwareVideo = true), 0f)
+        assertEquals(1f, backgroundTextureFlipY(isHardwareVideo = false), 0f)
+    }
+
+    @Test
+    fun muxVideoPresentationTimesAreRebasedToFirstVideoSample() {
+        assertEquals(0L, rebaseMuxVideoPtsToOrigin(1_500_000L, 1_500_000L))
+        assertEquals(133_333L, rebaseMuxVideoPtsToOrigin(1_633_333L, 1_500_000L))
+        assertEquals(0L, rebaseMuxVideoPtsToOrigin(0L, 1_500_000L))
+    }
+
+    @Test
+    fun emptyVideoEosBufferIsIdentifiedWithoutHoldingAnOutputIndex() {
+        assertTrue(isEmptyVideoEosBuffer(0, true))
+        assertFalse(isEmptyVideoEosBuffer(0, false))
+        assertFalse(isEmptyVideoEosBuffer(12, true))
+    }
+
+    @Test
+    fun zeroDurationPreviewAnalysisUsesTrackAwareTenMinuteCap() {
+        assertEquals(600.0, effectivePreviewAnalysisDurationSec(0.0, 1_800.0, 30.0), 0.0001)
+        assertEquals(300.0, effectivePreviewAnalysisDurationSec(0.0, 320.0, 20.0), 0.0001)
+        assertEquals(90.0, effectivePreviewAnalysisDurationSec(90.0, 320.0, 20.0), 0.0001)
+        assertEquals(600.0, effectivePreviewAnalysisDurationSec(0.0, 0.0, 0.0), 0.0001)
     }
 
     @Test

@@ -63,11 +63,17 @@ internal object TransportGlyphTransition {
         silentTailElapsedSec: Double = 0.0
     ): Float {
         if (!shouldAnimate(playingSmooth)) return 0f
-        return if (isSilentTail) reverseTail(silentTailElapsedSec, 0.26)
-        else ExactTimeline.cubicBezier(
-            (timeSec / 0.26).coerceIn(0.0, 1.0),
-            0.22, 1.35, 0.36, 1.0, coerceY = false
-        ).toFloat()
+        return if (isSilentTail) {
+            1f - ExactTimeline.cubicBezier(
+                (silentTailElapsedSec / 0.26).coerceIn(0.0, 1.0),
+                0.22, 1.35, 0.36, 1.0, coerceY = false
+            ).toFloat()
+        } else {
+            ExactTimeline.cubicBezier(
+                (timeSec / 0.26).coerceIn(0.0, 1.0),
+                0.22, 1.35, 0.36, 1.0, coerceY = false
+            ).toFloat()
+        }
     }
 
     fun primaryFillGlow(
@@ -242,7 +248,7 @@ internal object PlayerLayout {
             val transportMB = 6.6f * cqw
 
             val volH = 11.8f * cqw
-            val volPadX = 4.6f * cqw
+            val volPadX = 4.6f * cqw + 1f
             val volGap = 3.2f * cqw
             val volTrackH = if (cssW <= 560f) 7f else 8f
             val muteBtnW = 4.2f * cqw
@@ -616,7 +622,20 @@ class OverlayRenderer(context: Context) {
     private var fxBitmap: Bitmap? = null
     private var fxCanvas: Canvas? = null
     private var introDissolveBitmap: Bitmap? = null
-    private var introDissolveCacheKey: Int = 0
+    private data class IntroDissolveCacheKey(
+        val config: ExportConfig,
+        val width: Int,
+        val height: Int,
+        val accent: Int,
+        val accentBright: Int,
+        val accentCream: Int,
+        val portalLeft: Float,
+        val portalTop: Float,
+        val portalRight: Float,
+        val portalBottom: Float,
+        val portalRadius: Float
+    )
+    private var introDissolveCacheKey: IntroDissolveCacheKey? = null
     private var overlayBitmap: Bitmap? = null
     private var overlayCanvas: Canvas? = null
     private var accentCacheCover: Bitmap? = null
@@ -717,7 +736,7 @@ class OverlayRenderer(context: Context) {
         if (timeSec >= ExactTimeline.INTRO_DUR + ExactTimeline.INTRO_DISSOLVE_DUR) {
             introDissolveBitmap?.recycle()
             introDissolveBitmap = null
-            introDissolveCacheKey = 0
+            introDissolveCacheKey = null
         }
 
         if (!showLiveIdle && !suppressFx) {
@@ -735,8 +754,19 @@ class OverlayRenderer(context: Context) {
                     pivotY + portalOffsetY + (basePortalRect.bottom - pivotY) * portalScale
                 )
                 val portalRad = basePortalRad * portalScale
-                val cacheKey = (((config.hashCode() * 31 + width) * 31 + height) * 31 +
-                    accent * 7 + accentBright * 3 + accentCream) * 31 + portalRect.hashCode()
+                val cacheKey = IntroDissolveCacheKey(
+                    config = config,
+                    width = width,
+                    height = height,
+                    accent = accent,
+                    accentBright = accentBright,
+                    accentCream = accentCream,
+                    portalLeft = portalRect.left,
+                    portalTop = portalRect.top,
+                    portalRight = portalRect.right,
+                    portalBottom = portalRect.bottom,
+                    portalRadius = portalRad
+                )
                 if (timeSec >= ExactTimeline.INTRO_DUR) {
                     if (introDissolveBitmap == null || introDissolveCacheKey != cacheKey) {
                         introDissolveBitmap?.recycle()

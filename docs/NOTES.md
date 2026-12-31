@@ -36,7 +36,7 @@ gradle --no-daemon assembleDebug
 
 For visual acceptance, render reference and native frames at the same resolution and timeline positions, then compare image diffs. Record remaining GPU, font-rasterization, codec and color-pipeline differences rather than claiming universal pixel identity.
 
-## Fallback intro compositing note
+Fallback intro (0–0.85s): when the FX intro is disabled, the native renderer keeps the selected image/video background binding, computes the LRC intro bounds from the artwork, metadata island and visible lyric zone (rather than the oversized portal rectangle), and composites the blurred overlay using the card blur radius.
 
 - When `fxIntroEnabled` is false (the 0–0.85 s fallback intro), the card, edge, shadow and overlay are not yet rendered and blurred together in one shared offscreen FBO. The native path still composes the GLES base scene and Canvas/LRC overlay passes separately. Blurring those layers together changes z-order and edge/shadow sampling, so this remains a separately calibrated visual task rather than an unverified refactor. A 1:1 claim is deferred until paired Chromium/native frame captures are compared.
 
