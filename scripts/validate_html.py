@@ -91,8 +91,13 @@ REQUIRED_MARKERS = {
         "MAX_PREVIEW_CLIP_START_SEC",
     ),
     "ExportService.kt": (
-        "if (run.started) run.future?.cancel(true)",
-        "Keep a not-yet-started Future queued",
+        "run.cancelled.set(true)",
+        "run.future?.cancel(true)",
+        "run.executor.shutdownNow()",
+        "sendTerminalStatus(",
+        "activeRun = null",
+        "isExporting = false",
+        "STOP_FOREGROUND_DETACH",
         "finishRun(run)",
     ),
     "BgVideoFrameReader.kt": (
