@@ -76,7 +76,13 @@ REQUIRED_MARKERS = {
         "AUDIO_SAMPLE_RATE",
         "drainFrames()",
         "nextOutputSampleFrame",
+    ),
+    "PcmDecoderStream.kt": (
         "ENCODING_PCM_FLOAT",
+        "samplesForChannel",
+        "advanceCursorUs",
+        "foldDownStereo",
+        "resample(",
     ),
     "PreviewAudioFeatureLoader.kt": (
         "PcmDecoderStream(",
