@@ -41,6 +41,7 @@ uniform sampler2D uBackdropBlurTex;
 uniform sampler2D uBackdropBlur12Tex;
 uniform float uUseBackdropBlur;
 uniform float uBackdropPass;
+uniform float uStageOnlyPass;
 uniform vec4 uLrcEqRect;
 uniform float uLrcEqRadius;
 
@@ -284,6 +285,7 @@ void main() {
     return;
   }
   vec3 col = ambientField(px, 0.0, mix(0.56, 0.50, uLrcMode));
+  float stageAlpha = 0.0;
 
   float stageSc = max(uStageScale, 0.01);
   vec2 scenePx = uStageCenter + (px - (uStageCenter + vec2(0.0, uStageOffsetY))) / stageSc;
@@ -309,6 +311,7 @@ void main() {
     col += uAccent * exp(-max(dCard, 0.0) / max(46.0 * s, 1.0)) * (0.04 + uBass * 0.14) * uPlaying * cardAlpha;
 
     float cardMask = 1.0 - smoothstep(-aa, aa, dCard);
+    stageAlpha = max(shadowAmt, cardMask) * cardAlpha;
     if (cardMask > 0.001) {
       vec2 gCard = boxGrad(cRel, uCardRect.zw, uCardRad);
       float cBezel = clamp(min(uCardRect.z, uCardRect.w) * 0.105, 14.0 * s, 36.0 * s);
@@ -424,28 +427,41 @@ void main() {
     }
   } else if (uLrcMode >= 0.5) {
     col = drawLrcIslands(col, px, scenePx);
+    float lrcCs = max(uCssScale, 0.5);
+    float artDistance = sdRoundedBox(scenePx - uLrcArtRect.xy, uLrcArtRect.zw, uLrcArtRad);
+    float metaDistance = sdRoundedBox(scenePx - uLrcMetaRect.xy, uLrcMetaRect.zw, uLrcMetaRad);
+    float artMask = 1.0 - smoothstep(-aa, aa, artDistance);
+    float metaMask = 1.0 - smoothstep(-aa, aa, metaDistance);
+    float artShadowDistance = max(sdRoundedBox(
+      (scenePx - uLrcArtRect.xy) - vec2(0.0, -26.0 * lrcCs),
+      uLrcArtRect.zw, uLrcArtRad
+    ), 0.0);
+    float metaShadowDistance = max(sdRoundedBox(
+      (scenePx - uLrcMetaRect.xy) - vec2(0.0, -26.0 * lrcCs),
+      uLrcMetaRect.zw, uLrcMetaRad
+    ), 0.0);
+    float shadowSigma = max(35.0 * lrcCs, 1.0);
+    float islandShadow = max(
+      exp(-(artShadowDistance * artShadowDistance) / (2.0 * shadowSigma * shadowSigma)) * 0.25,
+      exp(-(metaShadowDistance * metaShadowDistance) / (2.0 * shadowSigma * shadowSigma)) * 0.25
+    );
+    stageAlpha = max(max(artMask, metaMask), islandShadow) * cardAlpha;
     if (uUseBackdropBlur > 0.5) {
       float eqDistance = sdRoundedBox(px - uLrcEqRect.xy, uLrcEqRect.zw, uLrcEqRadius);
       float eqMask = 1.0 - smoothstep(-aa, aa, eqDistance);
-      vec2 eqUv = clamp(
-        (px - (uLrcEqRect.xy - uLrcEqRect.zw)) / max(2.0 * uLrcEqRect.zw, vec2(1.0)),
-        0.0, 1.0
-      );
-      float gradientT = clamp(dot(eqUv - 0.5, normalize(vec2(-0.94, 0.342))) + 0.5, 0.0, 1.0);
-      vec3 eqGradient = mix(
-        vec3(12.0, 16.0, 26.0) / 255.0,
-        vec3(29.0, 34.0, 49.0) / 255.0,
-        gradientT
-      );
-      vec3 eqGlass = mix(cssSaturate(col, 1.60), eqGradient, 0.48);
-      float eqBorder = 1.0 - smoothstep(0.0, max(1.0, aa * 1.5), abs(eqDistance));
-      eqGlass = mix(eqGlass, vec3(0.66, 0.76, 0.88), eqBorder * 0.22);
-      col = mix(col, eqGlass, eqMask);
+      vec3 eqBackdrop = texture(uBackdropBlur12Tex, px / max(uRes, vec2(1.0))).rgb;
+      col = mix(col, eqBackdrop, eqMask);
+      stageAlpha = max(stageAlpha, eqMask * cardAlpha);
     }
   }
 
   float n1 = hash12(px + fract(uTime) * 17.0);
   float n2 = hash12(px * 1.37 + fract(uTime) * 31.0);
   col += (n1 - n2) * (2.2 / 255.0);
-  outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+  if (uStageOnlyPass > 0.5) {
+    float alpha = clamp(stageAlpha, 0.0, 1.0);
+    outColor = vec4(clamp(col, 0.0, 1.0) * alpha, alpha);
+  } else {
+    outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+  }
 }
