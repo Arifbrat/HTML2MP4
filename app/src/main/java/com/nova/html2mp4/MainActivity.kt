@@ -2377,10 +2377,10 @@ class MainActivity : androidx.activity.ComponentActivity() {
         val root = File(filesDir, "selected-media")
         if (!isCanonicalFileWithinRoot(file, root)) return
         val canonicalPath = runCatching { file.canonicalPath }.getOrNull() ?: return
-        val selectedUriSnapshot = listOfNotNull(audioUri, coverUri, bgUri, lrcUri)
         cleanupExecutor.execute {
             synchronized(ExportService.exportLock) {
                 if (ExportService.isExporting) return@synchronized
+                val selectedUriSnapshot = listOfNotNull(audioUri, coverUri, bgUri, lrcUri)
                 val stillReferenced = selectedUriSnapshot.any { active ->
                     active.scheme == "file" &&
                         active.path?.let { runCatching { File(it).canonicalPath }.getOrNull() } == canonicalPath
