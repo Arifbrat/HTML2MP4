@@ -3,6 +3,7 @@ package com.nova.html2mp4
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.graphics.ColorSpace
 import android.graphics.ImageDecoder
 import android.media.AudioFormat
@@ -29,6 +30,7 @@ import android.provider.MediaStore
 import android.view.Surface
 import java.io.File
 import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.util.Locale
@@ -167,6 +169,60 @@ class OfflineExportEngine(
                     runCatching { EGL14.eglTerminate(display) }
                 }
                 throw error
+            }
+        }
+
+        fun capturePreCodecRgbaPng(file: File, width: Int, height: Int) {
+            check(!closed) { "EGL output artıq bağlanıb." }
+            require(width > 0 && height > 0)
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+            GLES30.glFinish()
+
+            val previousPackAlignment = IntArray(1)
+            GLES30.glGetIntegerv(GLES30.GL_PACK_ALIGNMENT, previousPackAlignment, 0)
+            val rgba = ByteBuffer.allocateDirect(Math.multiplyExact(Math.multiplyExact(width, height), 4))
+            try {
+                GLES30.glPixelStorei(GLES30.GL_PACK_ALIGNMENT, 1)
+                GLES30.glReadPixels(0, 0, width, height, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, rgba)
+                val glError = GLES30.glGetError()
+                check(glError == GLES30.GL_NO_ERROR) {
+                    "Pre-codec glReadPixels alınmadı: GL error=0x${glError.toString(16)}"
+                }
+            } finally {
+                GLES30.glPixelStorei(
+                    GLES30.GL_PACK_ALIGNMENT,
+                    previousPackAlignment[0].takeIf { it > 0 } ?: 4
+                )
+            }
+
+            val pixels = IntArray(Math.multiplyExact(width, height))
+            for (glY in 0 until height) {
+                val topY = height - 1 - glY
+                for (x in 0 until width) {
+                    val offset = (glY * width + x) * 4
+                    val red = rgba.get(offset).toInt() and 0xFF
+                    val green = rgba.get(offset + 1).toInt() and 0xFF
+                    val blue = rgba.get(offset + 2).toInt() and 0xFF
+                    val alpha = rgba.get(offset + 3).toInt() and 0xFF
+                    pixels[topY * width + x] = Color.argb(alpha, red, green, blue)
+                }
+            }
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            try {
+                bitmap.setPixels(pixels, 0, width, 0, 0, width, height)
+                file.parentFile?.let { parent ->
+                    if (!parent.exists() && !parent.mkdirs()) {
+                        throw IOException("Pre-codec capture qovluğu yaradıla bilmədi: ${parent.absolutePath}")
+                    }
+                }
+                FileOutputStream(file).use { stream ->
+                    check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)) {
+                        "Pre-codec RGBA PNG yazıla bilmədi: ${file.absolutePath}"
+                    }
+                    stream.fd.sync()
+                }
+            } finally {
+                bitmap.recycle()
             }
         }
 
@@ -477,6 +533,17 @@ class OfflineExportEngine(
         val pts = LongArray(timeline.totalFrames)
         val info = MediaCodec.BufferInfo()
         val hasLrc = lyrics.isNotEmpty()
+        val preCodecCapturePrefs = if (BuildConfig.DEBUG) {
+            context.getSharedPreferences("html2mp4_debug", Context.MODE_PRIVATE)
+        } else null
+        val preCodecCaptureStart = preCodecCapturePrefs?.getInt("precodec_start_frame", 0)?.coerceAtLeast(0) ?: 0
+        val preCodecCaptureEnd = preCodecCapturePrefs?.getInt("precodec_end_frame", preCodecCaptureStart)
+            ?.coerceAtLeast(preCodecCaptureStart) ?: preCodecCaptureStart
+        val preCodecCaptureScene = preCodecCapturePrefs?.getString("precodec_scene", "manual")
+            ?.replace(Regex("[^A-Za-z0-9_-]"), "_")
+            ?.take(48)
+            ?.ifEmpty { "manual" } ?: "manual"
+        val preCodecCaptureEnabled = preCodecCapturePrefs?.getBoolean("precodec_rgba_enabled", false) == true
         try {
             val outputEgl = EglOutput(inputSurface ?: throw IllegalStateException("Encoder input surface yoxdur."))
             egl = outputEgl
@@ -591,6 +658,14 @@ class OfflineExportEngine(
                     backgroundTextureWidth = bgReader?.textureWidth ?: 0,
                     backgroundTextureHeight = bgReader?.textureHeight ?: 0
                 )
+                if (preCodecCaptureEnabled && frame in preCodecCaptureStart..preCodecCaptureEnd) {
+                    val captureFile = File(
+                        context.filesDir,
+                        "captures/precodec_rgba/${preCodecCaptureScene}--${config.outputWidth}x${config.outputHeight}--frame-${frame.toString().padStart(6, '0')}.png"
+                    )
+                    outputEgl.capturePreCodecRgbaPng(captureFile, config.outputWidth, config.outputHeight)
+                    Log.i("HTML2MP4", "Pre-codec RGBA capture saved: ${captureFile.absolutePath}")
+                }
                 drain(false)
                 outputEgl.present(timeline.framePresentationTimeNs(frame))
                 drain(false)
