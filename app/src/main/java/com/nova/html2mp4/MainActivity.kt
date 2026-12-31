@@ -2173,17 +2173,15 @@ class MainActivity : androidx.activity.ComponentActivity() {
         handler.postDelayed(audioFeatureDebounceRunnable, 350L)
     }
 
-    private fun restoredMediaUri(key: String): Uri? {
-        val uri = preferences.getString(key, null)?.let(Uri::parse) ?: return null
-        if (uri.scheme == "file") {
-            val file = uri.path?.let(::File)
-            val root = File(filesDir, "selected-media")
-            if (file == null || !isCanonicalFileWithinRoot(file, root)) {
-                preferences.edit().remove(key).apply()
-                return null
-            }
-        }
-        return uri
+    private fun restoredMediaUri(key: String): Uri? =
+        preferences.getString(key, null)?.let(Uri::parse)
+
+    private fun isRestoredMediaUriValid(uri: Uri?): Boolean {
+        if (uri == null) return true
+        if (!isAllowedMediaUriScheme(uri.scheme)) return false
+        if (uri.scheme != "file") return true
+        val path = uri.path ?: return false
+        return isCanonicalFileWithinRoot(File(path), File(filesDir, "selected-media"))
     }
 
     private fun isBackgroundVideoSource(localUri: Uri): Boolean = runCatching {
@@ -2265,35 +2263,70 @@ class MainActivity : androidx.activity.ComponentActivity() {
         val savedBg = bgUri
         val savedLrc = lrcUri
         val savedBgIsVideo = bgIsVideo
+        val restoreTitleEdited = userEditedTitle
+        val restoreArtistEdited = userEditedArtist
         mediaIoExecutor.execute {
-            val id3 = savedAudio?.let { runCatching { MediaParsers.readId3(this@MainActivity, it) }.getOrNull() }
-            val restoredCover = if (savedCover != null) {
-                runCatching { decodePreviewBitmap(savedCover, 1024) }.getOrNull()
-            } else id3?.cover
-            val restoredBg = if (savedBg != null && !savedBgIsVideo) {
-                runCatching { decodePreviewBitmap(savedBg, 768) }.getOrNull()
+            val safeAudio = savedAudio.takeIf { isRestoredMediaUriValid(it) }
+            val safeCover = savedCover.takeIf { isRestoredMediaUriValid(it) }
+            val safeBg = savedBg.takeIf { isRestoredMediaUriValid(it) }
+            val safeLrc = savedLrc.takeIf { isRestoredMediaUriValid(it) }
+            val id3 = if (safeAudio != null && (safeCover == null || !restoreTitleEdited || !restoreArtistEdited)) {
+                runCatching { MediaParsers.readId3(this@MainActivity, safeAudio) }.getOrNull()
             } else null
-            val restoredLyrics = savedLrc?.let {
+            val restoredCover = if (safeCover != null) {
+                runCatching { decodePreviewBitmap(safeCover, 1024) }.getOrNull()
+            } else id3?.cover
+            val restoredBg = if (safeBg != null && !savedBgIsVideo) {
+                runCatching { decodePreviewBitmap(safeBg, 768) }.getOrNull()
+            } else null
+            val restoredLyrics = safeLrc?.let {
                 runCatching {
                     MediaParsers.readLrc(contentResolver, it, File(filesDir, "selected-media"))
                 }.getOrDefault(emptyList())
             } ?: emptyList()
             runOnUiThread {
-                if (isFinishing || isDestroyed || audioUri != savedAudio || coverUri != savedCover || bgUri != savedBg || lrcUri != savedLrc) {
+                if (isFinishing || isDestroyed || audioUri != savedAudio || coverUri != savedCover ||
+                    bgUri != savedBg || lrcUri != savedLrc
+                ) {
                     restoredCover?.takeIf { it !== coverBitmap && !it.isRecycled }?.recycle()
                     restoredBg?.takeIf { it !== bgBitmap && it !== restoredCover && !it.isRecycled }?.recycle()
                     return@runOnUiThread
+                }
+                if (savedAudio != safeAudio) {
+                    audioUri = safeAudio
+                    preferences.edit().putString("audioUri", safeAudio?.toString()).apply()
+                }
+                if (savedCover != safeCover) {
+                    coverUri = safeCover
+                    preferences.edit().putString("coverUri", safeCover?.toString()).apply()
+                }
+                if (savedBg != safeBg) {
+                    bgUri = safeBg
+                    preferences.edit().putString("bgUri", safeBg?.toString()).apply()
+                }
+                if (savedLrc != safeLrc) {
+                    lrcUri = safeLrc
+                    preferences.edit().putString("lrcUri", safeLrc?.toString()).apply()
                 }
                 coverBitmap = restoredCover
                 bgBitmap = restoredBg
                 lyrics = restoredLyrics
                 lrcStatus?.text = when {
-                    savedLrc == null -> "LRC faylı seçilməyib."
+                    safeLrc == null -> "LRC faylı seçilməyib."
                     lyrics.isEmpty() -> "LRC oxunmadı və ya boşdur."
                     else -> "✓ " + lyrics.size + " sətir oxundu — sözlü görünüş (#16) aktivdir"
                 }
+                previewTickConfig = buildConfig(false)
+                previewClipStartCacheSec = previewTickConfig?.clipStartSec ?: 0.0
                 previewRenderer?.setBitmaps(coverBitmap, bgBitmap)
-                previewRenderer?.updateConfig(buildConfig(false), lyrics)
+                previewRenderer?.updateConfig(previewTickConfig ?: ExportConfig(), lyrics)
+                updateSeekBounds(computePreviewDurationSec())
+                if (safeAudio != null) {
+                    val requestedDuration = readDurationSec()
+                    if (requestedDuration.isFinite()) {
+                        scheduleAudioFeatureLoad(safeAudio, readClipStart(), requestedDuration)
+                    }
+                }
                 previewSurface?.requestRender()
             }
         }
