@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ColorSpace
 import android.graphics.ImageDecoder
+import android.media.AudioFormat
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
@@ -37,8 +38,27 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
+private const val AUDIO_DURATION_PROBE_TIMEOUT_MS = 180_000L
 private const val EGL_OPENGL_ES3_BIT_KHR = 0x0040
 private const val EGL_RECORDABLE_ANDROID = 0x3142
+
+internal fun audioDurationToleranceSec(durationSec: Double): Double {
+    val relativeTolerance = durationSec.takeIf { it.isFinite() }
+        ?.coerceAtLeast(0.0)?.times(0.001) ?: 0.0
+    return max(0.12, min(0.5, relativeTolerance))
+}
+
+internal fun shouldReconcileDecodedAudioDuration(
+    explicitClipDurationSec: Double,
+    timelineTrackDurationSec: Double,
+    decodedTrackDurationSec: Double
+): Boolean {
+    if (explicitClipDurationSec.isFinite() && explicitClipDurationSec > 0.0) return false
+    if (!timelineTrackDurationSec.isFinite() || timelineTrackDurationSec <= 0.0) return false
+    if (!decodedTrackDurationSec.isFinite() || decodedTrackDurationSec <= 0.0) return false
+    return abs(decodedTrackDurationSec - timelineTrackDurationSec) >
+        audioDurationToleranceSec(max(timelineTrackDurationSec, decodedTrackDurationSec))
+}
 
 internal fun validateCfrFrameTimestampSteps(
     pts: LongArray,
@@ -167,7 +187,7 @@ class OfflineExportEngine(
         val config = input.validated()
         cleanupStalePending()
         val trackDuration = config.audioUri?.let { durationOf(it) } ?: 0.0
-        val timeline = ExactTimeline(config, trackDuration)
+        var timeline = ExactTimeline(config, trackDuration)
         require(timeline.sequenceDurationSec > 0.0) {
             "Musiqi müddəti müəyyən edilmədi. Video müddətini saniyə ilə daxil edin."
         }
@@ -232,21 +252,80 @@ class OfflineExportEngine(
             }
 
             val audioUri = config.audioUri ?: throw IllegalArgumentException("Musiqi faylı seçilməyib.")
+            fun encodeAudioPass(): AudioEncodeResult {
+                var lastAudioProgressAt = 0L
+                var lastAudioProgressPercent = -1
+                return AudioTrackProcessor(context, timeline, cancelled) { done, total ->
+                    val stageProgress = if (total > 0L) {
+                        (done * 15L / total).toInt().coerceIn(0, 15)
+                    } else 0
+                    val percent = if (total > 0L) (done * 100L / total).toInt() else 0
+                    val now = SystemClock.elapsedRealtime()
+                    if (percent != lastAudioProgressPercent || now - lastAudioProgressAt >= 200L || done >= total) {
+                        onProgress(stageProgress, 100, "Audio emalı: ${if (total > 0L) "$percent%" else "hazırlanır"}")
+                        lastAudioProgressAt = now
+                        lastAudioProgressPercent = percent
+                    }
+                }.encodeToAac(audioUri, audioOutput)
+            }
+
             onProgress(0, 100, "Audio 48 kHz PCM və AAC-LC hazırlanır")
-            var lastAudioProgressAt = 0L
-            var lastAudioProgressPercent = -1
-            val audioResult = AudioTrackProcessor(context, timeline, cancelled) { done, total ->
-                val stageProgress = if (total > 0L) {
-                    (done * 15L / total).toInt().coerceIn(0, 15)
-                } else 0
-                val percent = if (total > 0L) (done * 100L / total).toInt() else 0
-                val now = SystemClock.elapsedRealtime()
-                if (percent != lastAudioProgressPercent || now - lastAudioProgressAt >= 200L || done >= total) {
-                    onProgress(stageProgress, 100, "Audio emalı: ${if (total > 0L) "$percent%" else "hazırlanır"}")
-                    lastAudioProgressAt = now
-                    lastAudioProgressPercent = percent
+            var audioResult = encodeAudioPass()
+            var durationCorrectionPass = 0
+            while (
+                shouldReconcileDecodedAudioDuration(
+                    config.clipDurationSec,
+                    timeline.trackDurationSec,
+                    audioResult.sourceDecodedDurationSec
+                ) && durationCorrectionPass < 2
+            ) {
+                checkNotCancelled()
+                val previousDuration = timeline.trackDurationSec
+                val decodedDuration = audioResult.sourceDecodedDurationSec
+                Log.w(
+                    "HTML2MP4",
+                    "Audio decoder duration differs from preflight: timeline=" +
+                        previousDuration + "s, encoder decode=" + decodedDuration +
+                        "s. Rebuilding timeline/fade and re-encoding AAC."
+                )
+                timeline = ExactTimeline(config, decodedDuration)
+                require(timeline.sequenceDurationSec > 0.0) {
+                    "Decoded audio müddəti sıfırdır; ixrac təhlükəsiz davam etdirilə bilməz."
                 }
-            }.encodeToAac(audioUri, audioOutput)
+                if (!audioOutput.delete()) {
+                    throw IOException("VBR duration correction üçün əvvəlki AAC müvəqqəti faylı silinə bilmədi.")
+                }
+                audioResult = encodeAudioPass()
+                durationCorrectionPass++
+            }
+            if (shouldReconcileDecodedAudioDuration(
+                    config.clipDurationSec,
+                    timeline.trackDurationSec,
+                    audioResult.sourceDecodedDurationSec
+                )
+            ) {
+                throw IOException(
+                    "Audio decoder müddəti təkrar ölçmədən sonra da sabitləşmədi; VBR audio kəsilməsinin qarşısını almaq üçün ixrac dayandırıldı."
+                )
+            }
+            val correctedEstimatedTempBytes = (
+                timeline.sequenceDurationSec *
+                    (expectedVideoBitrate * 2.0 + expectedAudioBitrate) / 8.0 * 1.15
+            ).toLong().coerceAtLeast(0L)
+            val correctedMediaStoreRequired = correctedEstimatedTempBytes + reserveBytes
+            val correctedCacheRequired = correctedEstimatedTempBytes * 2L + reserveBytes
+            if (mediaStoreAvailableSpace > 0L &&
+                mediaStoreAvailableSpace < correctedMediaStoreRequired
+            ) {
+                throw IOException(
+                    "VBR müddət düzəlişindən sonra MediaStore üçün boş yer kifayət etmir."
+                )
+            }
+            if (availableSpace > 0L && availableSpace < correctedCacheRequired) {
+                throw IOException(
+                    "VBR müddət düzəlişindən sonra ixrac keşi üçün boş yer kifayət etmir."
+                )
+            }
             checkNotCancelled()
             val eq = audioResult.frameFeatures
             onProgress(15, 100, "H.264 encoder və OpenGL hazırlanır")
@@ -307,7 +386,7 @@ class OfflineExportEngine(
             "Dəstəklənməyən media URI sxemi: ${uri.scheme}"
         }
         val retriever = MediaMetadataRetriever()
-        return try {
+        val metadataDuration = try {
             if (uri.scheme == "file") {
                 val selectedRoot = File(context.filesDir, "selected-media")
                 val selectedFile = File(uri.path ?: throw IOException("Media faylının yolu tapılmadı."))
@@ -318,11 +397,162 @@ class OfflineExportEngine(
             } else {
                 retriever.setDataSource(context, uri)
             }
-            (retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L) / 1000.0
+            (retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull() ?: 0L) / 1000.0
         } finally {
             runCatching { retriever.release() }
         }
+
+        val decodedDuration = try {
+            decodedAudioDurationOf(uri)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            Log.w(
+                "HTML2MP4",
+                "Decoded audio duration probe failed; MediaMetadataRetriever duration will be used.",
+                error
+            )
+            0.0
+        }
+        if (decodedDuration > 0.0) {
+            if (metadataDuration > 0.0 &&
+                abs(decodedDuration - metadataDuration) >
+                audioDurationToleranceSec(max(decodedDuration, metadataDuration))
+            ) {
+                Log.w(
+                    "HTML2MP4",
+                    "Audio duration mismatch: metadata=" + metadataDuration +
+                        "s, decoded=" + decodedDuration +
+                        "s; using decoded duration to preserve VBR tail and fade timing."
+                )
+            }
+            return decodedDuration
+        }
+        return metadataDuration
     }
+
+    /**
+     * Decode the selected audio track through EOS and count actual output PCM frames.
+     * This is intentionally independent of container duration metadata, which can be
+     * inaccurate for VBR MP3 and can otherwise move the final fade too early.
+     */
+    private fun decodedAudioDurationOf(uri: Uri): Double {
+        val extractor = MediaExtractor()
+        var decoder: MediaCodec? = null
+        try {
+            if (uri.scheme == "file") {
+                val selectedRoot = File(context.filesDir, "selected-media")
+                val selectedFile = File(uri.path ?: throw IOException("Media faylının yolu tapılmadı."))
+                require(isCanonicalFileWithinRoot(selectedFile, selectedRoot)) {
+                    "file:// audio URI-si yalnız tətbiqin selected-media qovluğundakı mövcud fayla aid ola bilər."
+                }
+                extractor.setDataSource(selectedFile.absolutePath)
+            } else {
+                extractor.setDataSource(context, uri, null)
+            }
+
+            var selectedTrack = -1
+            var sampleRate = ExactTimeline.AUDIO_SAMPLE_RATE
+            var channelCount = ExactTimeline.AUDIO_CHANNELS
+            for (index in 0 until extractor.trackCount) {
+                val format = extractor.getTrackFormat(index)
+                if (format.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true) {
+                    selectedTrack = index
+                    sampleRate = format.intOr(MediaFormat.KEY_SAMPLE_RATE, sampleRate).coerceAtLeast(1)
+                    channelCount = format.intOr(MediaFormat.KEY_CHANNEL_COUNT, channelCount).coerceIn(1, 8)
+                    break
+                }
+            }
+            require(selectedTrack >= 0) { "Seçilən faylda audio axını tapılmadı." }
+            extractor.selectTrack(selectedTrack)
+            val sourceFormat = extractor.getTrackFormat(selectedTrack)
+            val mime = sourceFormat.getString(MediaFormat.KEY_MIME)
+                ?: throw IOException("Audio MIME tipi müəyyən edilmədi.")
+            decoder = MediaCodec.createDecoderByType(mime)
+            decoder.configure(sourceFormat, null, null, 0)
+            decoder.start()
+
+            val info = MediaCodec.BufferInfo()
+            var inputEos = false
+            var outputEos = false
+            var decodedDurationSec = 0.0
+            val deadline = SystemClock.elapsedRealtime() + AUDIO_DURATION_PROBE_TIMEOUT_MS
+            while (!outputEos) {
+                checkNotCancelled()
+                if (SystemClock.elapsedRealtime() >= deadline) {
+                    throw IOException("Audio decoded-duration probe vaxt limitini keçdi.")
+                }
+                var didWork = false
+                if (!inputEos) {
+                    val inputIndex = decoder.dequeueInputBuffer(10_000L)
+                    if (inputIndex >= 0) {
+                        val input = decoder.getInputBuffer(inputIndex)
+                            ?: throw IOException("Audio duration probe input buffer əlçatan deyil.")
+                        input.clear()
+                        val size = extractor.readSampleData(input, 0)
+                        if (size < 0) {
+                            inputEos = true
+                            decoder.queueInputBuffer(
+                                inputIndex, 0, 0, 0L,
+                                MediaCodec.BUFFER_FLAG_END_OF_STREAM
+                            )
+                        } else {
+                            decoder.queueInputBuffer(
+                                inputIndex, 0, size, extractor.sampleTime.coerceAtLeast(0L), 0
+                            )
+                            extractor.advance()
+                        }
+                        didWork = true
+                    }
+                }
+
+                while (true) {
+                    val outputIndex = decoder.dequeueOutputBuffer(info, 0L)
+                    when {
+                        outputIndex == MediaCodec.INFO_TRY_AGAIN_LATER -> break
+                        outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                            val outputFormat = decoder.outputFormat
+                            sampleRate = outputFormat.intOr(MediaFormat.KEY_SAMPLE_RATE, sampleRate).coerceAtLeast(1)
+                            channelCount = outputFormat.intOr(MediaFormat.KEY_CHANNEL_COUNT, channelCount).coerceIn(1, 8)
+                            didWork = true
+                        }
+                        outputIndex >= 0 -> {
+                            val outputFormat = decoder.outputFormat
+                            sampleRate = outputFormat.intOr(MediaFormat.KEY_SAMPLE_RATE, sampleRate).coerceAtLeast(1)
+                            channelCount = outputFormat.intOr(MediaFormat.KEY_CHANNEL_COUNT, channelCount).coerceIn(1, 8)
+                            val encoding = outputFormat.intOr(
+                                MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT
+                            )
+                            require(
+                                encoding == AudioFormat.ENCODING_PCM_16BIT ||
+                                    encoding == AudioFormat.ENCODING_PCM_FLOAT
+                            ) { "Audio decoder dəstəklənməyən PCM formatı qaytardı: $encoding" }
+                            val bytesPerSample = if (encoding == AudioFormat.ENCODING_PCM_FLOAT) 4 else 2
+                            if (info.size > 0) {
+                                val decodedFrames = info.size / (channelCount * bytesPerSample)
+                                decodedDurationSec += decodedFrames.toDouble() / sampleRate.coerceAtLeast(1)
+                            }
+                            outputEos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                            decoder.releaseOutputBuffer(outputIndex, false)
+                            didWork = true
+                            if (outputEos) break
+                        }
+                        else -> break
+                    }
+                }
+                if (!didWork) Thread.sleep(1L)
+            }
+            return decodedDurationSec
+        } finally {
+            runCatching { decoder?.stop() }
+            runCatching { decoder?.release() }
+            runCatching { extractor.release() }
+        }
+    }
+
+    private fun MediaFormat.intOr(key: String, fallback: Int): Int =
+        if (containsKey(key)) runCatching { getInteger(key) }.getOrDefault(fallback) else fallback
 
     private fun loadCover(config: ExportConfig): Bitmap {
         config.coverUri?.let { return decodeImage(it, 1024) }

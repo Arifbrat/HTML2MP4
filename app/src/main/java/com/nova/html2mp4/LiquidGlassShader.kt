@@ -27,6 +27,23 @@ internal fun lrcZoomProgressAt(timeSec: Double, availableMusicSec: Double): Floa
 internal fun overlayBlurDownsampleFactor(blurPixels: Float): Int =
     if (blurPixels >= 12f) 2 else 1
 
+internal fun isUnifiedFallbackIntro(fxIntroEnabled: Boolean, timeSec: Double): Boolean =
+    !fxIntroEnabled && timeSec.isFinite() &&
+        timeSec >= 0.0 && timeSec < ExactTimeline.FALLBACK_INTRO_DUR
+
+internal fun referenceBackdropDownsampleFactor(width: Int, height: Int): Int =
+    if (min(width, height) >= 1080) 4 else 2
+
+internal fun gaussianBlurSigmaInTargetPixels(
+    sigmaCssPx: Float,
+    cssScale: Float,
+    downsampleFactor: Int
+): Float = sigmaCssPx.coerceAtLeast(0f) * cssScale.coerceAtLeast(0f) /
+    downsampleFactor.coerceAtLeast(1)
+
+internal fun gaussianBlurTapStep(sigmaTargetPx: Float): Float =
+    sigmaTargetPx.coerceAtLeast(0.5f) / 4f
+
 /**
  * Offline & preview GLES3 compositor matching the supplied HTML WebGL2 shader.
  * Shares PlayerLayout coordinates with OverlayRenderer and LrcPerspectiveRenderer,
@@ -36,13 +53,43 @@ internal fun overlayBlurDownsampleFactor(blurPixels: Float): Int =
 class LiquidGlassShader {
     private var sceneProgram = 0
     private var overlayProgram = 0
+    private var controlBlurProgram = 0
+    private var introCompositeProgram = 0
     private var uOverlayLoc = -1
     private var uOverlayBlurLoc = -1
     private var uOverlayBlurDirectionLoc = -1
     private var uOverlayBlurScaleLoc = -1
     private var uOverlayOutputSizeLoc = -1
+    private var uOverlayFlipYLoc = -1
+    private var uControlBlur12Loc = -1
+    private var uControlBlur14Loc = -1
+    private var uControlBlurSizeLoc = -1
+    private var uControlEqRectLoc = -1
+    private var uControlEqRadiusLoc = -1
+    private var uControlSkipLeftLoc = -1
+    private var uControlSkipRightLoc = -1
+    private var uControlPrimaryLoc = -1
+    private var uIntroSourceLoc = -1
+    private var uIntroOutputSizeLoc = -1
+    private var uIntroStageCenterLoc = -1
+    private var uIntroStageScaleLoc = -1
+    private var uIntroStageOffsetLoc = -1
+    private var uIntroMaskRectLoc = -1
+    private var uIntroMaskRadiusLoc = -1
+    private var uIntroAlphaLoc = -1
     private val blurTextures = IntArray(2)
     private val blurFramebuffers = IntArray(2)
+    private val backdropBlurTextures = IntArray(4)
+    private val backdropBlurFramebuffers = IntArray(4)
+    private var backdropTargetWidth = 0
+    private var backdropTargetHeight = 0
+    private var backdropDownsampleFactor = 0
+    private var backdropSmallWidth = 0
+    private var backdropSmallHeight = 0
+    private val sceneTargetTexture = IntArray(1)
+    private val sceneTargetFramebuffer = IntArray(1)
+    private var sceneTargetWidth = 0
+    private var sceneTargetHeight = 0
     private var blurTargetWidth = 0
     private var blurTargetHeight = 0
     private var blurDownsampleFactor = 0
@@ -81,6 +128,25 @@ class LiquidGlassShader {
         uOverlayBlurDirectionLoc = GLES30.glGetUniformLocation(overlayProgram, "uBlurDirection")
         uOverlayBlurScaleLoc = GLES30.glGetUniformLocation(overlayProgram, "uBlurScale")
         uOverlayOutputSizeLoc = GLES30.glGetUniformLocation(overlayProgram, "uOutputSize")
+        uOverlayFlipYLoc = GLES30.glGetUniformLocation(overlayProgram, "uFlipY")
+        controlBlurProgram = link(VERTEX_SHADER, CONTROL_BLUR_FRAGMENT_SHADER)
+        uControlBlur12Loc = GLES30.glGetUniformLocation(controlBlurProgram, "uBlur12")
+        uControlBlur14Loc = GLES30.glGetUniformLocation(controlBlurProgram, "uBlur14")
+        uControlBlurSizeLoc = GLES30.glGetUniformLocation(controlBlurProgram, "uOutputSize")
+        uControlEqRectLoc = GLES30.glGetUniformLocation(controlBlurProgram, "uEqRect")
+        uControlEqRadiusLoc = GLES30.glGetUniformLocation(controlBlurProgram, "uEqRadius")
+        uControlSkipLeftLoc = GLES30.glGetUniformLocation(controlBlurProgram, "uSkipLeft")
+        uControlSkipRightLoc = GLES30.glGetUniformLocation(controlBlurProgram, "uSkipRight")
+        uControlPrimaryLoc = GLES30.glGetUniformLocation(controlBlurProgram, "uPrimary")
+        introCompositeProgram = link(VERTEX_SHADER, INTRO_COMPOSITE_FRAGMENT_SHADER)
+        uIntroSourceLoc = GLES30.glGetUniformLocation(introCompositeProgram, "uSource")
+        uIntroOutputSizeLoc = GLES30.glGetUniformLocation(introCompositeProgram, "uOutputSize")
+        uIntroStageCenterLoc = GLES30.glGetUniformLocation(introCompositeProgram, "uStageCenter")
+        uIntroStageScaleLoc = GLES30.glGetUniformLocation(introCompositeProgram, "uStageScale")
+        uIntroStageOffsetLoc = GLES30.glGetUniformLocation(introCompositeProgram, "uStageOffsetY")
+        uIntroMaskRectLoc = GLES30.glGetUniformLocation(introCompositeProgram, "uMaskRect")
+        uIntroMaskRadiusLoc = GLES30.glGetUniformLocation(introCompositeProgram, "uMaskRadius")
+        uIntroAlphaLoc = GLES30.glGetUniformLocation(introCompositeProgram, "uAlpha")
 
         val vaoIds = IntArray(1)
         GLES30.glGenVertexArrays(1, vaoIds, 0)
@@ -106,13 +172,19 @@ class LiquidGlassShader {
             "uCardRect", "uCardRad", "uArtRect", "uArtRad", "uVolRect", "uRipple", "uScale",
             "uCssScale", "uStageScale", "uStageCenter", "uStageOffsetY", "uCardAlpha", "uCardBlur",
             "uLrcArtRect", "uLrcArtRad", "uLrcInnerArtRect", "uLrcInnerArtRad",
-            "uLrcMetaRect", "uLrcMetaRad", "uLrcZoom"
+            "uLrcMetaRect", "uLrcMetaRad", "uLrcZoom",
+            "uBackdropBlurTex", "uBackdropBlur12Tex", "uUseBackdropBlur", "uBackdropPass",
+            "uLrcEqRect", "uLrcEqRadius"
         )
         sceneLocations.clear()
         names.forEach { sceneLocations[it] = GLES30.glGetUniformLocation(sceneProgram, it) }
         GLES30.glUseProgram(sceneProgram)
         GLES30.glUniform1i(loc("uCoverTex"), 0)
         GLES30.glUniform1i(loc("uBgTex"), 0)
+        GLES30.glUniform1i(loc("uBackdropBlurTex"), 2)
+        GLES30.glUniform1i(loc("uBackdropBlur12Tex"), 3)
+        uniform1("uUseBackdropBlur", 0f)
+        uniform1("uBackdropPass", 0f)
         uniform1("uFlipCoverY", 1f)
         uniform1("uFlipBgY", 1f)
         initialized = true
@@ -192,33 +264,25 @@ class LiquidGlassShader {
         val cssScale = classic?.cssScale ?: lrcLayout!!.cssScale
         val stageCenterX = classic?.stageCenterX ?: lrcLayout!!.stageCenterX
         val stageCenterY = classic?.stageCenterY ?: lrcLayout!!.stageCenterY
+        val fallbackIntro = isUnifiedFallbackIntro(config.fxIntroEnabled, timeSec)
+        val renderStageScale = if (fallbackIntro) 1f else stageScale.coerceIn(0.4f, 1.15f)
+        val renderStageOffset = if (fallbackIntro) 0f else stageOffsetYCss
+        val renderCardAlpha = if (fallbackIntro) 1f else cardAlpha.coerceIn(0f, 1f)
+        val renderCardBlur = if (fallbackIntro) 0f else cardBlur.coerceIn(0f, 10f)
         val smoothPlay = playingSmooth.coerceIn(0f, 1f)
         val lrcZoomProgress = lrcZoomProgressAt(timeSec, availableMusicSec)
 
         GLES30.glUseProgram(sceneProgram)
         GLES30.glBindVertexArray(vao)
-        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textures[0])
+        bindSceneInputTextures(useCustomBg, backgroundTextureId)
         GLES30.glUniform1i(loc("uCoverTex"), 0)
-        uniform1("uFlipCoverY", 1f)
-
-        if (useCustomBg) {
-            GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
-            GLES30.glBindTexture(
-                GLES30.GL_TEXTURE_2D,
-                if (backgroundTextureId != 0) backgroundTextureId else textures[1]
-            )
-            GLES30.glUniform1i(loc("uBgTex"), 1)
-            uniform1("uFlipBgY", if (backgroundTextureId != 0) 0f else 1f)
-            uniform2("uBgSize", bgTexW, bgTexH)
-        } else {
-            GLES30.glUniform1i(loc("uBgTex"), 0)
-            uniform1("uFlipBgY", 1f)
-            uniform2("uBgSize", coverTexW, coverTexH)
-        }
+        GLES30.glUniform1i(loc("uBgTex"), if (useCustomBg) 1 else 0)
+        GLES30.glUniform1i(loc("uBackdropBlurTex"), 2)
+        GLES30.glUniform1i(loc("uBackdropBlur12Tex"), 3)
 
         uniform2("uRes", width.toFloat(), height.toFloat())
         uniform2("uCoverSize", coverTexW, coverTexH)
+        uniform2("uBgSize", bgTexW, bgTexH)
         uniform1("uTime", timeSec.toFloat())
         GLES30.glUniform3f(loc("uAccent"), palette.vec[0], palette.vec[1], palette.vec[2])
         uniform1("uVertical", if (config.formatMode == VideoFormatMode.PORTRAIT_916) 1f else 0f)
@@ -227,13 +291,15 @@ class LiquidGlassShader {
         uniform1("uBass", features.bassEnergy.coerceIn(0f, 1f))
         GLES30.glUniform2f(loc("uPointer"), width * 0.64f, height * 0.76f)
         uniform1("uPointerActive", 0f)
+        uniform1("uBackdropPass", 0f)
+        uniform1("uUseBackdropBlur", 0f)
 
         uniform1("uCssScale", cssScale)
-        uniform1("uStageScale", stageScale.coerceIn(0.4f, 1.15f))
+        uniform1("uStageScale", renderStageScale)
         uniform2("uStageCenter", stageCenterX, height - stageCenterY)
-        uniform1("uStageOffsetY", -stageOffsetYCss * cssScale)
-        uniform1("uCardAlpha", cardAlpha.coerceIn(0f, 1f))
-        uniform1("uCardBlur", cardBlur.coerceIn(0f, 10f))
+        uniform1("uStageOffsetY", -renderStageOffset * cssScale)
+        uniform1("uCardAlpha", renderCardAlpha)
+        uniform1("uCardBlur", renderCardBlur)
 
         if (classic != null) {
             uniformRectGl("uCardRect", classic.cardRect, height)
@@ -243,7 +309,6 @@ class LiquidGlassShader {
             uniformRectGl("uVolRect", classic.volRect, height)
             uniform1("uScale", classic.shaderScale)
 
-            // HTML fires one water ripple centered on the play button only when I-04 is disabled.
             val rAge = (timeSec - ExactTimeline.FALLBACK_RIPPLE_START).toFloat()
             val fireRipple = !config.fxIntroEnabled && playing && rAge in 0f..2.2f
             GLES30.glUniform4f(
@@ -278,9 +343,84 @@ class LiquidGlassShader {
             uniformRectGl("uLrcMetaRect", lrc.metaRect, height)
             uniform1("uLrcMetaRad", lrc.metaRad)
             uniform1("uLrcZoom", 1.01f + lrcZoomProgress * 0.035f)
+
+            val innerLeft = lrc.metaRect.left + lrc.metaPadX
+            val innerRight = lrc.metaRect.right - lrc.metaPadX
+            val eqLeft = innerRight - lrc.eqPillW
+            val eqRect = RectF(
+                eqLeft,
+                lrc.metaRect.centerY() - lrc.eqPillH * 0.5f,
+                eqLeft + lrc.eqPillW,
+                lrc.metaRect.centerY() + lrc.eqPillH * 0.5f
+            )
+            val transformedEqRect = transformStageRect(
+                eqRect, stageCenterX, stageCenterY, renderStageScale,
+                renderStageOffset * cssScale
+            )
+            uniformRectGl("uLrcEqRect", transformedEqRect, height)
+            uniform1("uLrcEqRadius", lrc.eqPillH * 0.5f * renderStageScale)
         }
 
-        GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
+        if (hasLrc) {
+            renderLrcBackdropBlur(width, height, cssScale, useCustomBg, backgroundTextureId)
+        }
+
+        if (fallbackIntro) {
+            drawUnifiedFallbackIntro(
+                width = width,
+                height = height,
+                config = config,
+                timeSec = timeSec,
+                clipStartSec = clipStartSec,
+                lyricsVisible = lyricsVisible,
+                lyricRowCount = lyricRowCount,
+                instantLrc = instantLrc,
+                lrcLines = lrcLines,
+                palette = palette,
+                overlay = overlay,
+                hasLrc = hasLrc,
+                classic = classic,
+                lrcLayout = lrcLayout,
+                stageCenterX = stageCenterX,
+                stageCenterY = stageCenterY,
+                stageScale = stageScale,
+                stageOffsetYCss = stageOffsetYCss,
+                cardAlpha = cardAlpha,
+                cardBlur = cardBlur,
+                cssScale = cssScale,
+                useCustomBg = useCustomBg,
+                backgroundTextureId = backgroundTextureId
+            )
+            GLES30.glBindVertexArray(0)
+            if (debugBuild) check(GLES30.glGetError() == GLES30.GL_NO_ERROR) { "OpenGL fallback intro frame xətası." }
+            return
+        }
+
+        if (classic != null) {
+            renderClassicSceneAndControlBlur(
+                width = width,
+                height = height,
+                cssScale = cssScale,
+                layout = classic,
+                stageScale = renderStageScale,
+                stageOffsetYCss = renderStageOffset
+            )
+        } else {
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+            GLES30.glViewport(0, 0, width, height)
+            GLES30.glUseProgram(sceneProgram)
+            GLES30.glBindVertexArray(vao)
+            bindSceneInputTextures(useCustomBg, backgroundTextureId)
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, backdropBlurTextures[3])
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE3)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, backdropBlurTextures[2])
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+            uniform2("uRes", width.toFloat(), height.toFloat())
+            uniform1("uBackdropPass", 0f)
+            uniform1("uUseBackdropBlur", 1f)
+            GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
+        }
 
         if (hasLrc && lrcLines.isNotEmpty()) {
             lrcRenderer?.drawFrame(
@@ -293,18 +433,19 @@ class LiquidGlassShader {
                 visible = lyricsVisible,
                 accent = Color.rgb(palette.ar[0], palette.ar[1], palette.ar[2]),
                 lyricRowCount = lyricRowCount,
-                stageScale = stageScale,
-                stageOffsetYCss = stageOffsetYCss,
-                cardAlpha = cardAlpha,
+                stageScale = renderStageScale,
+                stageOffsetYCss = renderStageOffset,
+                cardAlpha = renderCardAlpha,
                 instantMode = instantLrc,
                 freezeTransitions = timeSec < (if (config.fxIntroEnabled) ExactTimeline.INTRO_DUR else ExactTimeline.FALLBACK_INTRO_DUR),
-                cardBlurPx = cardBlur * cssScale,
+                cardBlurPx = renderCardBlur * cssScale,
                 introDurationSec = if (config.fxIntroEnabled) ExactTimeline.INTRO_DUR else ExactTimeline.FALLBACK_INTRO_DUR
             )
         }
 
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         uploadOverlay(textures[2], overlay)
-        val blurPixels = (cardBlur * cssScale).coerceIn(0f, 48f)
+        val blurPixels = (renderCardBlur * cssScale).coerceIn(0f, 48f)
         var compositeTexture = textures[2]
         if (blurPixels >= 0.05f) {
             val downsampleFactor = overlayBlurDownsampleFactor(blurPixels)
@@ -327,6 +468,19 @@ class LiquidGlassShader {
         GLES30.glBindVertexArray(0)
         if (debugBuild) check(GLES30.glGetError() == GLES30.GL_NO_ERROR) { "OpenGL frame render xətası." }
     }
+
+    private fun transformStageRect(
+        rect: RectF,
+        centerX: Float,
+        centerY: Float,
+        scale: Float,
+        offsetY: Float
+    ): RectF = RectF(
+        centerX + (rect.left - centerX) * scale,
+        centerY + (rect.top - centerY) * scale + offsetY,
+        centerX + (rect.right - centerX) * scale,
+        centerY + (rect.bottom - centerY) * scale + offsetY
+    )
 
     private fun ensureOverlayBlurTargets(width: Int, height: Int, downsampleFactor: Int) {
         if (width <= 0 || height <= 0) return
@@ -366,6 +520,415 @@ class LiquidGlassShader {
         blurSmallHeight = targetHeight
     }
 
+    private fun ensureBackdropTargets(width: Int, height: Int, downsampleFactor: Int) {
+        if (width <= 0 || height <= 0) return
+        if (backdropBlurTextures[0] == 0) GLES30.glGenTextures(4, backdropBlurTextures, 0)
+        if (backdropBlurFramebuffers[0] == 0) GLES30.glGenFramebuffers(4, backdropBlurFramebuffers, 0)
+        if (backdropTargetWidth == width && backdropTargetHeight == height &&
+            backdropDownsampleFactor == downsampleFactor
+        ) return
+
+        val targetWidth = max(1, (width + downsampleFactor - 1) / downsampleFactor)
+        val targetHeight = max(1, (height + downsampleFactor - 1) / downsampleFactor)
+        for (index in 0..3) {
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, backdropBlurTextures[index])
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+            GLES30.glTexImage2D(
+                GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, targetWidth, targetHeight, 0,
+                GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, null
+            )
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, backdropBlurFramebuffers[index])
+            GLES30.glFramebufferTexture2D(
+                GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0,
+                GLES30.GL_TEXTURE_2D, backdropBlurTextures[index], 0
+            )
+            check(GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER) == GLES30.GL_FRAMEBUFFER_COMPLETE) {
+                "Backdrop Gaussian blur FBO yaradılmadı."
+            }
+        }
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+        backdropTargetWidth = width
+        backdropTargetHeight = height
+        backdropDownsampleFactor = downsampleFactor
+        backdropSmallWidth = targetWidth
+        backdropSmallHeight = targetHeight
+    }
+
+    private fun ensureSceneTarget(width: Int, height: Int) {
+        if (sceneTargetTexture[0] == 0) GLES30.glGenTextures(1, sceneTargetTexture, 0)
+        if (sceneTargetFramebuffer[0] == 0) GLES30.glGenFramebuffers(1, sceneTargetFramebuffer, 0)
+        if (sceneTargetWidth == width && sceneTargetHeight == height) return
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, sceneTargetTexture[0])
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+        GLES30.glTexImage2D(
+            GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, width, height, 0,
+            GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, null
+        )
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, sceneTargetFramebuffer[0])
+        GLES30.glFramebufferTexture2D(
+            GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0,
+            GLES30.GL_TEXTURE_2D, sceneTargetTexture[0], 0
+        )
+        check(GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER) == GLES30.GL_FRAMEBUFFER_COMPLETE) {
+            "Offscreen scene framebuffer yaradılmadı."
+        }
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+        sceneTargetWidth = width
+        sceneTargetHeight = height
+    }
+
+    private fun bindSceneInputTextures(
+        useCustomBg: Boolean,
+        backgroundTextureId: Int
+    ) {
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textures[0])
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+        GLES30.glBindTexture(
+            GLES30.GL_TEXTURE_2D,
+            if (useCustomBg && backgroundTextureId == 0) textures[1]
+            else if (useCustomBg) backgroundTextureId
+            else textures[0]
+        )
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+    }
+
+    private fun renderLrcBackdropBlur(
+        width: Int,
+        height: Int,
+        cssScale: Float,
+        useCustomBg: Boolean,
+        backgroundTextureId: Int
+    ) {
+        val factor = referenceBackdropDownsampleFactor(width, height)
+        ensureBackdropTargets(width, height, factor)
+        // Render the ambient background at native output resolution first, then
+        // bilinearly downsample it into the reusable Gaussian target.
+        ensureSceneTarget(width, height)
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, sceneTargetFramebuffer[0])
+        GLES30.glViewport(0, 0, width, height)
+        GLES30.glUseProgram(sceneProgram)
+        GLES30.glBindVertexArray(vao)
+        bindSceneInputTextures(useCustomBg, backgroundTextureId)
+        uniform2("uRes", width.toFloat(), height.toFloat())
+        uniform1("uBackdropPass", 1f)
+        uniform1("uUseBackdropBlur", 0f)
+        GLES30.glDisable(GLES30.GL_BLEND)
+        GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
+        drawOverlayPass(
+            sceneTargetTexture[0], 0f, 0f, 0f,
+            backdropBlurFramebuffers[0], backdropSmallWidth, backdropSmallHeight,
+            1f, flipY = false
+        )
+
+        val blurScale = 2f / factor
+        val blurPixels12 = 12f * cssScale
+        val blurPixels14 = 14f * cssScale
+        drawOverlayPass(
+            backdropBlurTextures[0], blurPixels12, 1f, 0f,
+            backdropBlurFramebuffers[1], backdropSmallWidth, backdropSmallHeight,
+            blurScale
+        )
+        drawOverlayPass(
+            backdropBlurTextures[1], blurPixels12, 0f, 1f,
+            backdropBlurFramebuffers[2], backdropSmallWidth, backdropSmallHeight,
+            blurScale
+        )
+        drawOverlayPass(
+            backdropBlurTextures[0], blurPixels14, 1f, 0f,
+            backdropBlurFramebuffers[1], backdropSmallWidth, backdropSmallHeight,
+            blurScale
+        )
+        drawOverlayPass(
+            backdropBlurTextures[1], blurPixels14, 0f, 1f,
+            backdropBlurFramebuffers[3], backdropSmallWidth, backdropSmallHeight,
+            blurScale
+        )
+
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        GLES30.glViewport(0, 0, width, height)
+        GLES30.glUseProgram(sceneProgram)
+        GLES30.glBindVertexArray(vao)
+        bindSceneInputTextures(useCustomBg, backgroundTextureId)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, backdropBlurTextures[3])
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE3)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, backdropBlurTextures[2])
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        uniform2("uRes", width.toFloat(), height.toFloat())
+        uniform1("uBackdropPass", 0f)
+        uniform1("uUseBackdropBlur", 1f)
+    }
+
+    private fun renderClassicSceneAndControlBlur(
+        width: Int,
+        height: Int,
+        cssScale: Float,
+        layout: PlayerLayout.ClassicLayout,
+        stageScale: Float,
+        stageOffsetYCss: Float
+    ) {
+        ensureSceneTarget(width, height)
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, sceneTargetFramebuffer[0])
+        GLES30.glViewport(0, 0, width, height)
+        GLES30.glUseProgram(sceneProgram)
+        GLES30.glBindVertexArray(vao)
+        GLES30.glDisable(GLES30.GL_BLEND)
+        GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
+
+        val factor = referenceBackdropDownsampleFactor(width, height)
+        ensureBackdropTargets(width, height, factor)
+        drawOverlayPass(
+            sceneTargetTexture[0], 0f, 0f, 0f,
+            backdropBlurFramebuffers[0], backdropSmallWidth, backdropSmallHeight,
+            1f, flipY = false
+        )
+        val blurScale = 2f / factor
+        drawOverlayPass(
+            backdropBlurTextures[0], 12f * cssScale, 1f, 0f,
+            backdropBlurFramebuffers[1], backdropSmallWidth, backdropSmallHeight,
+            blurScale
+        )
+        drawOverlayPass(
+            backdropBlurTextures[1], 12f * cssScale, 0f, 1f,
+            backdropBlurFramebuffers[2], backdropSmallWidth, backdropSmallHeight,
+            blurScale
+        )
+        drawOverlayPass(
+            backdropBlurTextures[0], 14f * cssScale, 1f, 0f,
+            backdropBlurFramebuffers[1], backdropSmallWidth, backdropSmallHeight,
+            blurScale
+        )
+        drawOverlayPass(
+            backdropBlurTextures[1], 14f * cssScale, 0f, 1f,
+            backdropBlurFramebuffers[3], backdropSmallWidth, backdropSmallHeight,
+            blurScale
+        )
+
+        drawOverlayPass(
+            sceneTargetTexture[0], 0f, 0f, 0f, 0,
+            width, height, 1f, flipY = false
+        )
+        drawControlBlurMasks(width, height, cssScale, layout, stageScale, stageOffsetYCss)
+        GLES30.glUseProgram(sceneProgram)
+        GLES30.glBindVertexArray(vao)
+    }
+
+    private fun drawControlBlurMasks(
+        width: Int,
+        height: Int,
+        cssScale: Float,
+        layout: PlayerLayout.ClassicLayout,
+        stageScale: Float,
+        stageOffsetYCss: Float
+    ) {
+        fun point(x: Float, y: Float): Pair<Float, Float> {
+            val sx = layout.stageCenterX + (x - layout.stageCenterX) * stageScale
+            val sy = layout.stageCenterY + (y - layout.stageCenterY) * stageScale +
+                stageOffsetYCss * cssScale
+            return Pair(sx, height - sy)
+        }
+        fun circle(x: Float, y: Float, radius: Float): FloatArray {
+            val (cx, cy) = point(x, y)
+            return floatArrayOf(cx, cy, radius * stageScale)
+        }
+        val eqLeft = layout.infoRight - layout.eqPillW
+        val eqTop = layout.contentTop + layout.titleRowH * 0.5f - layout.eqPillH * 0.5f
+        val (eqCx, eqCy) = point(eqLeft + layout.eqPillW * 0.5f, eqTop + layout.eqPillH * 0.5f)
+        val eqRect = floatArrayOf(
+            eqCx, eqCy, layout.eqPillW * 0.5f * stageScale, layout.eqPillH * 0.5f * stageScale
+        )
+        val transportOffset = layout.primaryRadius + layout.transportGap + layout.skipRadius
+        val skipLeft = circle(layout.playCenterX - transportOffset, layout.transportCenterY, layout.skipRadius)
+        val skipRight = circle(layout.playCenterX + transportOffset, layout.transportCenterY, layout.skipRadius)
+        val primary = circle(layout.playCenterX, layout.transportCenterY, layout.primaryRadius)
+
+        GLES30.glUseProgram(controlBlurProgram)
+        GLES30.glBindVertexArray(vao)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, backdropBlurTextures[2])
+        GLES30.glUniform1i(uControlBlur12Loc, 0)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, backdropBlurTextures[3])
+        GLES30.glUniform1i(uControlBlur14Loc, 1)
+        GLES30.glUniform2f(uControlBlurSizeLoc, width.toFloat(), height.toFloat())
+        GLES30.glUniform4fv(uControlEqRectLoc, 1, eqRect, 0)
+        GLES30.glUniform1f(uControlEqRadiusLoc, layout.eqPillH * 0.5f * stageScale)
+        GLES30.glUniform3f(uControlSkipLeftLoc, skipLeft[0], skipLeft[1], skipLeft[2])
+        GLES30.glUniform3f(uControlSkipRightLoc, skipRight[0], skipRight[1], skipRight[2])
+        GLES30.glUniform3f(uControlPrimaryLoc, primary[0], primary[1], primary[2])
+        GLES30.glEnable(GLES30.GL_BLEND)
+        GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+        GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
+        GLES30.glDisable(GLES30.GL_BLEND)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+    }
+
+    private fun drawUnifiedFallbackIntro(
+        width: Int,
+        height: Int,
+        config: ExportConfig,
+        timeSec: Double,
+        clipStartSec: Double,
+        lyricsVisible: Boolean,
+        lyricRowCount: Int,
+        instantLrc: Boolean,
+        lrcLines: List<LyricLine>,
+        palette: AccentPalette,
+        overlay: Bitmap,
+        hasLrc: Boolean,
+        classic: PlayerLayout.ClassicLayout?,
+        lrcLayout: PlayerLayout.LrcLayout?,
+        stageCenterX: Float,
+        stageCenterY: Float,
+        stageScale: Float,
+        stageOffsetYCss: Float,
+        cardAlpha: Float,
+        cardBlur: Float,
+        cssScale: Float,
+        useCustomBg: Boolean,
+        backgroundTextureId: Int
+    ) {
+        // Keep the ambient wallpaper fixed; only the assembled player stage is transformed.
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        GLES30.glViewport(0, 0, width, height)
+        GLES30.glUseProgram(sceneProgram)
+        GLES30.glBindVertexArray(vao)
+        bindSceneInputTextures(useCustomBg, backgroundTextureId)
+        uniform2("uRes", width.toFloat(), height.toFloat())
+        uniform1("uBackdropPass", 1f)
+        uniform1("uUseBackdropBlur", 0f)
+        GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
+
+        ensureSceneTarget(width, height)
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, sceneTargetFramebuffer[0])
+        GLES30.glViewport(0, 0, width, height)
+        GLES30.glClearColor(0f, 0f, 0f, 0f)
+        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
+        GLES30.glUseProgram(sceneProgram)
+        GLES30.glBindVertexArray(vao)
+        uniform2("uRes", width.toFloat(), height.toFloat())
+        uniform1("uBackdropPass", 0f)
+        uniform1("uStageScale", 1f)
+        uniform1("uStageOffsetY", 0f)
+        uniform1("uCardAlpha", 1f)
+        uniform1("uCardBlur", 0f)
+        uniform1("uUseBackdropBlur", if (hasLrc) 1f else 0f)
+        bindSceneInputTextures(backgroundTextureId = 0, useCustomBg = false)
+        if (hasLrc) {
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, backdropBlurTextures[3])
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE3)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, backdropBlurTextures[2])
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        }
+        GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
+
+        if (hasLrc && lrcLines.isNotEmpty()) {
+            lrcRenderer?.drawFrame(
+                width = width,
+                height = height,
+                sequenceTimeSec = timeSec,
+                clipStartSec = clipStartSec,
+                lines = lrcLines,
+                formatMode = config.formatMode,
+                visible = lyricsVisible,
+                accent = Color.rgb(palette.ar[0], palette.ar[1], palette.ar[2]),
+                lyricRowCount = lyricRowCount,
+                stageScale = 1f,
+                stageOffsetYCss = 0f,
+                cardAlpha = 1f,
+                instantMode = instantLrc,
+                freezeTransitions = timeSec < ExactTimeline.FALLBACK_INTRO_DUR,
+                cardBlurPx = 0f,
+                introDurationSec = ExactTimeline.FALLBACK_INTRO_DUR,
+                destinationFramebuffer = sceneTargetFramebuffer[0]
+            )
+        }
+
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        uploadOverlay(textures[2], overlay)
+        GLES30.glEnable(GLES30.GL_BLEND)
+        GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+        drawOverlayPass(
+            textures[2], 0f, 0f, 0f, sceneTargetFramebuffer[0], width, height, 1f
+        )
+        GLES30.glDisable(GLES30.GL_BLEND)
+
+        val blurPixels = (cardBlur * cssScale).coerceIn(0f, 48f)
+        if (blurPixels >= 0.05f) {
+            val factor = referenceBackdropDownsampleFactor(width, height)
+            ensureBackdropTargets(width, height, factor)
+            drawOverlayPass(
+                sceneTargetTexture[0], 0f, 0f, 0f,
+                backdropBlurFramebuffers[0], backdropSmallWidth, backdropSmallHeight,
+                1f, flipY = false
+            )
+            val blurScale = 2f / factor
+            drawOverlayPass(
+                backdropBlurTextures[0], blurPixels, 1f, 0f,
+                backdropBlurFramebuffers[1], backdropSmallWidth, backdropSmallHeight,
+                blurScale
+            )
+            drawOverlayPass(
+                backdropBlurTextures[1], blurPixels, 0f, 1f,
+                backdropBlurFramebuffers[0], backdropSmallWidth, backdropSmallHeight,
+                blurScale
+            )
+        }
+
+        val sourceRect = RectF(classic?.cardRect ?: lrcLayout!!.portalRect)
+        val padCss = if (hasLrc) 144f else 180f
+        val padPx = max(padCss * cssScale, blurPixels * 3f)
+        sourceRect.inset(-padPx, -padPx)
+        val stageCenterGlY = height - stageCenterY
+        val sourceCenterGlY = height - sourceRect.centerY()
+        val offsetGlY = -stageOffsetYCss * cssScale
+        val maskCenterX = stageCenterX + (sourceRect.centerX() - stageCenterX) * stageScale
+        val maskCenterY = stageCenterGlY + (sourceCenterGlY - stageCenterGlY) * stageScale + offsetGlY
+        val maskWidth = sourceRect.width() * 0.5f * stageScale
+        val maskHeight = sourceRect.height() * 0.5f * stageScale
+        val baseRadius = classic?.cardRad ?: lrcLayout!!.portalRad
+        val maskRadius = (baseRadius + padPx) * stageScale
+
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        GLES30.glViewport(0, 0, width, height)
+        GLES30.glUseProgram(introCompositeProgram)
+        GLES30.glBindVertexArray(vao)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        val introSourceTexture = if (blurPixels < 0.05f) {
+            sceneTargetTexture[0]
+        } else {
+            backdropBlurTextures[0]
+        }
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, introSourceTexture)
+        GLES30.glUniform1i(uIntroSourceLoc, 0)
+        GLES30.glUniform2f(uIntroOutputSizeLoc, width.toFloat(), height.toFloat())
+        GLES30.glUniform2f(uIntroStageCenterLoc, stageCenterX, stageCenterGlY)
+        GLES30.glUniform1f(uIntroStageScaleLoc, stageScale.coerceIn(0.4f, 1.15f))
+        GLES30.glUniform1f(uIntroStageOffsetLoc, offsetGlY)
+        GLES30.glUniform4f(uIntroMaskRectLoc, maskCenterX, maskCenterY, maskWidth, maskHeight)
+        GLES30.glUniform1f(uIntroMaskRadiusLoc, maskRadius)
+        GLES30.glUniform1f(uIntroAlphaLoc, cardAlpha.coerceIn(0f, 1f))
+        GLES30.glEnable(GLES30.GL_BLEND)
+        GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+        GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
+        GLES30.glDisable(GLES30.GL_BLEND)
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        GLES30.glViewport(0, 0, width, height)
+        GLES30.glUseProgram(sceneProgram)
+        GLES30.glBindVertexArray(vao)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+    }
+
     private fun drawOverlayPass(
         textureId: Int,
         blurPixels: Float,
@@ -374,7 +937,8 @@ class LiquidGlassShader {
         framebufferId: Int,
         outputWidth: Int,
         outputHeight: Int,
-        blurScale: Float
+        blurScale: Float,
+        flipY: Boolean = true
     ) {
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, framebufferId)
         GLES30.glViewport(0, 0, outputWidth, outputHeight)
@@ -387,6 +951,7 @@ class LiquidGlassShader {
         GLES30.glUniform1f(uOverlayBlurScaleLoc, blurScale)
         GLES30.glUniform2f(uOverlayBlurDirectionLoc, directionX, directionY)
         GLES30.glUniform2f(uOverlayOutputSizeLoc, outputWidth.toFloat(), outputHeight.toFloat())
+        GLES30.glUniform1f(uOverlayFlipYLoc, if (flipY) 1f else 0f)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
     }
 
@@ -470,17 +1035,40 @@ class LiquidGlassShader {
         lrcRenderer = null
         GLES30.glDeleteProgram(sceneProgram)
         GLES30.glDeleteProgram(overlayProgram)
+        if (controlBlurProgram != 0) GLES30.glDeleteProgram(controlBlurProgram)
+        if (introCompositeProgram != 0) GLES30.glDeleteProgram(introCompositeProgram)
         GLES30.glDeleteVertexArrays(1, intArrayOf(vao), 0)
         GLES30.glDeleteTextures(3, textures, 0)
         if (blurFramebuffers.any { it != 0 }) GLES30.glDeleteFramebuffers(2, blurFramebuffers, 0)
         if (blurTextures.any { it != 0 }) GLES30.glDeleteTextures(2, blurTextures, 0)
+        if (backdropBlurFramebuffers.any { it != 0 }) {
+            GLES30.glDeleteFramebuffers(4, backdropBlurFramebuffers, 0)
+        }
+        if (backdropBlurTextures.any { it != 0 }) {
+            GLES30.glDeleteTextures(4, backdropBlurTextures, 0)
+        }
+        if (sceneTargetFramebuffer[0] != 0) {
+            GLES30.glDeleteFramebuffers(1, sceneTargetFramebuffer, 0)
+        }
+        if (sceneTargetTexture[0] != 0) GLES30.glDeleteTextures(1, sceneTargetTexture, 0)
         blurFramebuffers.fill(0)
         blurTextures.fill(0)
+        backdropBlurFramebuffers.fill(0)
+        backdropBlurTextures.fill(0)
+        sceneTargetFramebuffer[0] = 0
+        sceneTargetTexture[0] = 0
         blurTargetWidth = 0
         blurTargetHeight = 0
         blurDownsampleFactor = 0
         blurSmallWidth = 0
         blurSmallHeight = 0
+        backdropTargetWidth = 0
+        backdropTargetHeight = 0
+        backdropDownsampleFactor = 0
+        backdropSmallWidth = 0
+        backdropSmallHeight = 0
+        sceneTargetWidth = 0
+        sceneTargetHeight = 0
         sceneLocations.clear()
         lastCover = null
         lastCoverGen = -1
@@ -493,6 +1081,8 @@ class LiquidGlassShader {
         initialized = false
         sceneProgram = 0
         overlayProgram = 0
+        controlBlurProgram = 0
+        introCompositeProgram = 0
         uOverlayLoc = -1
         uOverlayBlurLoc = -1
         vao = 0
@@ -506,6 +1096,65 @@ class LiquidGlassShader {
                 gl_Position = vec4(p[gl_VertexID], 0.0, 1.0);
             }"""
 
+        private const val CONTROL_BLUR_FRAGMENT_SHADER = """#version 300 es
+            precision highp float;
+            uniform sampler2D uBlur12;
+            uniform sampler2D uBlur14;
+            uniform vec2 uOutputSize;
+            uniform vec4 uEqRect;
+            uniform float uEqRadius;
+            uniform vec3 uSkipLeft;
+            uniform vec3 uSkipRight;
+            uniform vec3 uPrimary;
+            out vec4 outColor;
+            float roundedBox(vec2 p, vec2 b, float r) {
+                vec2 q = abs(p) - b + vec2(r);
+                return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+            }
+            float circleMask(vec2 p, vec3 circle) {
+                return 1.0 - smoothstep(-0.9, 0.9, length(p - circle.xy) - circle.z);
+            }
+            void main() {
+                vec2 px = gl_FragCoord.xy;
+                vec2 uv = px / max(uOutputSize, vec2(1.0));
+                float eqD = roundedBox(px - uEqRect.xy, uEqRect.zw, uEqRadius);
+                float eq = 1.0 - smoothstep(-0.9, 0.9, eqD);
+                float skip = max(circleMask(px, uSkipLeft), circleMask(px, uSkipRight));
+                float primary = circleMask(px, uPrimary);
+                vec3 blur12 = texture(uBlur12, uv).rgb;
+                vec3 blur14 = texture(uBlur14, uv).rgb;
+                vec3 color = mix(blur12, blur14, primary);
+                float alpha = max(max(eq, skip), primary);
+                outColor = vec4(color, alpha);
+            }"""
+        private const val INTRO_COMPOSITE_FRAGMENT_SHADER = """#version 300 es
+            precision highp float;
+            uniform sampler2D uSource;
+            uniform vec2 uOutputSize;
+            uniform vec2 uStageCenter;
+            uniform float uStageScale;
+            uniform float uStageOffsetY;
+            uniform vec4 uMaskRect;
+            uniform float uMaskRadius;
+            uniform float uAlpha;
+            out vec4 outColor;
+            float roundedBox(vec2 p, vec2 b, float r) {
+                vec2 q = abs(p) - b + vec2(r);
+                return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+            }
+            void main() {
+                vec2 px = gl_FragCoord.xy;
+                float scale = max(uStageScale, 0.01);
+                vec2 sourcePx = uStageCenter +
+                    (px - uStageCenter - vec2(0.0, uStageOffsetY)) / scale;
+                vec2 uv = sourcePx / max(uOutputSize, vec2(1.0));
+                float distanceToMask = roundedBox(
+                    px - uMaskRect.xy, uMaskRect.zw, uMaskRadius
+                );
+                float mask = 1.0 - smoothstep(-1.0, 1.0, distanceToMask);
+                vec3 color = texture(uSource, uv).rgb;
+                outColor = vec4(color, mask * clamp(uAlpha, 0.0, 1.0));
+            }"""
         private const val OVERLAY_FRAGMENT_SHADER = """#version 300 es
             precision highp float;
             uniform sampler2D uOverlay;
@@ -513,22 +1162,22 @@ class LiquidGlassShader {
             uniform float uBlurScale;
             uniform vec2 uBlurDirection;
             uniform vec2 uOutputSize;
+            uniform float uFlipY;
             out vec4 outColor;
             void main() {
                 vec2 size = vec2(textureSize(uOverlay, 0));
                 vec2 uv = gl_FragCoord.xy / max(uOutputSize, vec2(1.0));
-                uv.y = 1.0 - uv.y;
+                if (uFlipY > 0.5) uv.y = 1.0 - uv.y;
                 if (uBlurPixels < 0.05) {
                     outColor = texture(uOverlay, uv);
                     return;
                 }
-                // Broad blur is half-resolution; adjacent taps stay within 2.5 source pixels.
-                float sigma = max(clamp(uBlurPixels, 0.0, 48.0) * 0.5 * uBlurScale, 0.5);
-                float sampleStep = uBlurPixels >= 12.0 ? min(sigma * 0.5, 2.5) : sigma * 0.5;
+                // 25 taps span the complete 3-sigma radius after linear downsampling.
+                float sigma = max(clamp(uBlurPixels, 0.0, 96.0) * 0.5 * uBlurScale, 0.5);
+                float sampleStep = sigma * 0.25;
                 vec4 color = vec4(0.0);
                 float totalWeight = 0.0;
                 for (int i = -12; i <= 12; i++) {
-                    if (uBlurPixels < 12.0 && abs(i) > 6) continue;
                     float offsetPx = float(i) * sampleStep;
                     float weight = exp(-0.5 * offsetPx * offsetPx / (sigma * sigma));
                     vec2 sampleUv = uv + uBlurDirection * offsetPx / size;

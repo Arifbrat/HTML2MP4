@@ -35,7 +35,8 @@ data class EqFrame(
 data class AudioEncodeResult(
     val frameFeatures: List<EqFrame>,
     val sampleFrames: Long,
-    val encoderName: String
+    val encoderName: String,
+    val sourceDecodedDurationSec: Double
 )
 
 internal class PcmSampleHistory {
@@ -170,6 +171,8 @@ internal object AudioPcmMath {
  * encoder. PCM is streamed in bounded chunks and analysed using Web Audio
  * AnalyserNode-equivalent Blackman window FFT scaling.
  */
+private const val AUDIO_SOURCE_EOS_TIMEOUT_MS = 180_000L
+
 class AudioTrackProcessor(
     private val context: Context,
     private val timeline: ExactTimeline,
@@ -199,7 +202,12 @@ class AudioTrackProcessor(
 
         try {
             if (sourceUri.scheme == "file") {
-                extractor.setDataSource(sourceUri.path ?: throw IllegalArgumentException("Musiqi faylının yolu tapılmadı."))
+                val selectedRoot = File(context.filesDir, "selected-media")
+                val selectedFile = File(sourceUri.path ?: throw IllegalArgumentException("Musiqi faylının yolu tapılmadı."))
+                require(isCanonicalFileWithinRoot(selectedFile, selectedRoot)) {
+                    "file:// audio URI-si yalnız tətbiqin selected-media qovluğundakı mövcud fayla aid ola bilər."
+                }
+                extractor.setDataSource(selectedFile.absolutePath)
             } else {
                 extractor.setDataSource(context, sourceUri, null)
             }
@@ -237,10 +245,13 @@ class AudioTrackProcessor(
 
             val decoderInfo = MediaCodec.BufferInfo()
             val encoderInfo = MediaCodec.BufferInfo()
+            val decodeEntireSourceForDuration = timeline.config.clipDurationSec <= 0.0
+            val decoderEosDeadline = SystemClock.elapsedRealtime() + AUDIO_SOURCE_EOS_TIMEOUT_MS
             var lastEncodedAudioPts = -1L
             var primingOffsetUs = 0L
             var primingOffsetSet = false
             var decoderCursorUs = Double.NaN
+            var sourceDecodedEndUs = 0.0
             val clipStartUs = (timeline.safeClipStartSec * 1_000_000.0).toLong()
             runCatching {
                 extractor.seekTo(max(0L, clipStartUs - 500_000L), MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
@@ -379,7 +390,7 @@ class AudioTrackProcessor(
                     Log.w("HTML2MP4", "Audio decoder PTS overlaps the expected cursor by more than half a source frame; clamped without adding a frame.")
                 }
                 decoderCursorUs = AudioPcmMath.advanceCursorUs(decoderCursorUs, bufferEndUs)
-                if (bufferEndUs <= clipStartUs.toDouble()) return
+                sourceDecodedEndUs = max(sourceDecodedEndUs, bufferEndUs)
 
                 buffer.order(ByteOrder.LITTLE_ENDIAN)
                 var written = 0
@@ -401,6 +412,13 @@ class AudioTrackProcessor(
                         readChannel(frame, channel)
                     }
 
+                if (shouldSkipPcmBufferBeforeClip(bufferEndUs, clipStartUs)) {
+                    pcmHistory.capture(framesInBuffer) { frame, channel ->
+                        readStereo(frame, channel == 1)
+                    }
+                    return
+                }
+
                 fun flushChunk() {
                     if (written > 0) {
                         queuePcm(chunkPcm, written)
@@ -418,10 +436,13 @@ class AudioTrackProcessor(
                     if (sourceTimeUs >= bufferEndUs) break
 
                     if (sourceTimeUs < bufferStartUs.toDouble()) {
-                        // Timestamp gaps in the source stream become digital silence.
+                        // Timestamp gaps are digital silence and are not active audio.
                         chunkPcm[written++] = 0
                         chunkPcm[written++] = 0
-                        analyser.accept(0f, active = true)
+                        analyser.accept(
+                            0f,
+                            active = isPcmSampleActive(timestampGap = true, silentTail = false)
+                        )
                     } else {
                         val sourcePosition = (sourceTimeUs - bufferStartUs) * sourceRate / 1_000_000.0
                         val sequenceTime = nextOutputSampleFrame.toDouble() / ExactTimeline.AUDIO_SAMPLE_RATE
@@ -450,6 +471,11 @@ class AudioTrackProcessor(
             val inputBufferTimeoutUs = 10_000L
             while (!decoderEos) {
                 if (cancelled()) throw CancellationException("İxrac ləğv edildi.")
+                if (decodeEntireSourceForDuration &&
+                    SystemClock.elapsedRealtime() >= decoderEosDeadline
+                ) {
+                    throw IOException("Audio decoder EOS-a 180 saniyə ərzində çatmadı; VBR müddəti etibarlı ölçülmədi.")
+                }
                 var didWork = false
                 val inputIndex = if (!inputEos) {
                     decoder!!.dequeueInputBuffer(inputBufferTimeoutUs)
@@ -493,7 +519,11 @@ class AudioTrackProcessor(
                 }
                 drainEncoder(false)
                 if (!didWork) Thread.sleep(2)
-                if (samplesQueued >= timeline.totalAudioSamples) decoderEos = true
+                // When duration is explicitly user-selected, stop once its PCM is ready.
+                // Otherwise keep decoding through EOS so the actual VBR track tail is measured.
+                if (!decodeEntireSourceForDuration && samplesQueued >= timeline.totalAudioSamples) {
+                    decoderEos = true
+                }
             }
 
             // When the clip outlasts the audio file, keep timeline duration stable with digital silence.
@@ -528,7 +558,12 @@ class AudioTrackProcessor(
             check(muxerStarted) { "AAC encoder audio track yaratmadı." }
             muxer.stop()
             muxerStarted = false
-            return AudioEncodeResult(features.take(timeline.totalFrames), samplesQueued, encoder.name)
+            return AudioEncodeResult(
+                frameFeatures = features.take(timeline.totalFrames),
+                sampleFrames = samplesQueued,
+                encoderName = encoder.name,
+                sourceDecodedDurationSec = sourceDecodedEndUs / 1_000_000.0
+            )
         } finally {
             runCatching { decoder?.stop() }
             runCatching { decoder?.release() }

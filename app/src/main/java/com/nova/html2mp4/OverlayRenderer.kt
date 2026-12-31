@@ -674,7 +674,8 @@ class OverlayRenderer(context: Context) {
             timeSec, playbackProgress, isSilentTail, silentTailElapsedSec
         )
 
-        val transform = if (showLiveIdle || suppressFx) {
+        val unifiedFallbackIntro = isUnifiedFallbackIntro(config.fxIntroEnabled, timeSec)
+        val transform = if (showLiveIdle || suppressFx || unifiedFallbackIntro) {
             StageTransform()
         } else {
             fxRenderer.stageTransformAt(timeSec, config, timeline.sequenceDurationSec, timeline.outroStartAt)

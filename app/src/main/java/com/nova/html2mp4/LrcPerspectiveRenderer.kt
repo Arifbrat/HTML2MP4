@@ -135,6 +135,24 @@ internal fun createLrcPerspectiveCamera(
     )
 }
 
+internal fun lrcShadowRasterScale(cssScale: Float): Float =
+    if (cssScale >= 3f) 0.5f else 1f
+
+internal fun lrcGaussianSigmaTargetPixels(blurPixels: Float, downsampleFactor: Int): Float =
+    (blurPixels.coerceAtLeast(0f) * 0.5f / downsampleFactor.coerceAtLeast(1))
+        .coerceIn(0f, 24f)
+
+internal fun lrcGaussianSampleStepPixels(sigmaTargetPixels: Float, downsampleFactor: Int): Float =
+    max(
+        1.5f / downsampleFactor.coerceAtLeast(1),
+        sigmaTargetPixels.coerceAtLeast(0f) / 16f
+    ).coerceAtMost(1.5f)
+
+internal fun lrcGaussianTapRadius(sigmaTargetPixels: Float, sampleStepPixels: Float): Int =
+    if (sigmaTargetPixels <= 0f) 0 else
+        ceil(3f * sigmaTargetPixels / sampleStepPixels.coerceAtLeast(0.05f))
+            .toInt().coerceIn(0, 48)
+
 internal fun lrcGlyphTexturePaddingPx(scale: Float): Int {
     val safeScale = scale.coerceAtLeast(0.01f)
     val trueSigma = 0.5f * LrcTextShadowStyle.DEPTH_BLUR_CSS_PX * safeScale
@@ -186,10 +204,13 @@ internal class ByteBoundedLruCache<K, V>(
 
 class LrcPerspectiveRenderer(private val context: Context) {
     private data class WordTexture(
-        val texture: Int,
+        val shadowTexture: Int,
+        val sharpTexture: Int,
         val rawWidth: Float,
-        val bitmapWidth: Float,
-        val bitmapHeight: Float,
+        val shadowBitmapWidth: Float,
+        val shadowBitmapHeight: Float,
+        val sharpBitmapWidth: Float,
+        val sharpBitmapHeight: Float,
         val byteSize: Long
     )
 
@@ -206,8 +227,8 @@ class LrcPerspectiveRenderer(private val context: Context) {
     private var blurPixelsLoc = -1
     private var blurDirectionLoc = -1
     private var blurStepLoc = -1
-    private val blurTextures = IntArray(3)
-    private val blurFramebuffers = IntArray(3)
+    private val blurTextures = IntArray(4)
+    private val blurFramebuffers = IntArray(4)
     private var blurTargetWidth = 0
     private var blurTargetHeight = 0
     private var blurDownsampleFactor = 0
@@ -290,7 +311,8 @@ class LrcPerspectiveRenderer(private val context: Context) {
         instantMode: Boolean = false,
         freezeTransitions: Boolean = false,
         cardBlurPx: Float = 0f,
-        introDurationSec: Double = ExactTimeline.INTRO_DUR
+        introDurationSec: Double = ExactTimeline.INTRO_DUR,
+        destinationFramebuffer: Int = 0
     ) {
         if (!initialized || !visible || lines.isEmpty() || cardAlpha <= 0.001f) return
         currentBlurPx = cardBlurPx.coerceIn(0f, 48f)
@@ -390,7 +412,7 @@ class LrcPerspectiveRenderer(private val context: Context) {
                 stageOffsetYCss = stageOffsetYCss
             )
         } finally {
-            if (useGaussianBlur) finishBlurLayer(width, height)
+            if (useGaussianBlur) finishBlurLayer(width, height, destinationFramebuffer)
         }
     }
 
@@ -526,29 +548,38 @@ class LrcPerspectiveRenderer(private val context: Context) {
                     )
                     Matrix.rotateM(parentModel, 0, glRotateX, 1f, 0f, 0f)
 
-                    Matrix.setIdentityM(childModel, 0)
-                    Matrix.translateM(
-                        childModel, 0,
-                        wordCenterX - blockCenterX,
-                        blockCenterY - rowCenterY,
-                        z
+                    fun drawWordLayer(textureId: Int, bitmapWidth: Float, bitmapHeight: Float) {
+                        Matrix.setIdentityM(childModel, 0)
+                        Matrix.translateM(
+                            childModel, 0,
+                            wordCenterX - blockCenterX,
+                            blockCenterY - rowCenterY,
+                            z
+                        )
+                        Matrix.scaleM(
+                            childModel, 0,
+                            bitmapWidth * 0.5f * wordScale,
+                            bitmapHeight * 0.5f * wordScale,
+                            1f
+                        )
+                        // Compose both CSS transform levels in model space, then apply
+                        // the camera projection exactly once.
+                        Matrix.multiplyMM(model, 0, parentModel, 0, childModel, 0)
+                        Matrix.multiplyMM(mvp, 0, viewProjection, 0, model, 0)
+                        GLES30.glUniformMatrix4fv(uMvpLoc, 1, false, mvp, 0)
+                        GLES30.glUniform1f(uOpacityLoc, wordAlpha)
+                        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+                        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textureId)
+                        GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
+                    }
+                    // The high-cost diffuse shadow is a reusable half-resolution layer;
+                    // the glyph itself remains full resolution for crisp CSS-like text.
+                    drawWordLayer(
+                        tex.shadowTexture, tex.shadowBitmapWidth, tex.shadowBitmapHeight
                     )
-                    Matrix.scaleM(
-                        childModel, 0,
-                        tex.bitmapWidth * 0.5f * wordScale,
-                        tex.bitmapHeight * 0.5f * wordScale,
-                        1f
+                    drawWordLayer(
+                        tex.sharpTexture, tex.sharpBitmapWidth, tex.sharpBitmapHeight
                     )
-                    // Compose both CSS transform levels in model space, then apply
-                    // the camera projection exactly once. Projecting the child twice
-                    // collapses its pixel-sized text geometry toward the screen center.
-                    Matrix.multiplyMM(model, 0, parentModel, 0, childModel, 0)
-                    Matrix.multiplyMM(mvp, 0, viewProjection, 0, model, 0)
-                    GLES30.glUniformMatrix4fv(uMvpLoc, 1, false, mvp, 0)
-                    GLES30.glUniform1f(uOpacityLoc, wordAlpha)
-                    GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
-                    GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex.texture)
-                    GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
                 }
                 cursorX += tex.rawWidth + space
             }
@@ -571,14 +602,14 @@ class LrcPerspectiveRenderer(private val context: Context) {
 
     private fun ensureBlurTargets(width: Int, height: Int) {
         if (width <= 0 || height <= 0) return
-        if (blurTextures[0] == 0) GLES30.glGenTextures(3, blurTextures, 0)
-        if (blurFramebuffers[0] == 0) GLES30.glGenFramebuffers(3, blurFramebuffers, 0)
+        if (blurTextures[0] == 0) GLES30.glGenTextures(4, blurTextures, 0)
+        if (blurFramebuffers[0] == 0) GLES30.glGenFramebuffers(4, blurFramebuffers, 0)
         val downsampleFactor = if (currentBlurPx >= 8f) 4 else 2
         if (blurTargetWidth == width && blurTargetHeight == height &&
             blurDownsampleFactor == downsampleFactor
         ) return
 
-        for (index in 0..2) {
+        for (index in 0..3) {
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, blurTextures[index])
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
@@ -641,23 +672,31 @@ class LrcPerspectiveRenderer(private val context: Context) {
         GLES30.glDisable(GLES30.GL_BLEND)
     }
 
-    private fun finishBlurLayer(width: Int, height: Int) {
-        // Modest intro blur uses half resolution; only broad blur uses quarter resolution.
+    private fun finishBlurLayer(width: Int, height: Int, destinationFramebuffer: Int) {
         val downsampleFactor = blurDownsampleFactor.coerceAtLeast(2)
+        // Pass 1 is a pure GL_LINEAR bilinear downsample. It applies no blur,
+        // preventing high-frequency glyph edges from aliasing before Gaussian filtering.
         drawBlurPass(
             blurTextures[0], blurFramebuffers[1], blurSmallWidth, blurSmallHeight,
-            1f, 0f, max(0.05f, currentBlurPx * 0.5f), 1.5f, false
+            0f, 0f, 0f, 0f, false
         )
+
+        val sigmaTargetPixels = lrcGaussianSigmaTargetPixels(currentBlurPx, downsampleFactor)
+        val sampleStepPixels = lrcGaussianSampleStepPixels(sigmaTargetPixels, downsampleFactor)
+        // Passes 2 and 3 are separable Gaussian H/V, with at least the complete 3-sigma radius.
         drawBlurPass(
             blurTextures[1], blurFramebuffers[2], blurSmallWidth, blurSmallHeight,
-            0f, 1f, max(0.05f, currentBlurPx * (0.5f / downsampleFactor)),
-            1.5f / downsampleFactor, false
+            1f, 0f, sigmaTargetPixels, sampleStepPixels, false
         )
         drawBlurPass(
-            blurTextures[2], 0, width, height,
+            blurTextures[2], blurFramebuffers[3], blurSmallWidth, blurSmallHeight,
+            0f, 1f, sigmaTargetPixels, sampleStepPixels, false
+        )
+        drawBlurPass(
+            blurTextures[3], destinationFramebuffer, width, height,
             0f, 0f, 0f, 0f, true
         )
-        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, destinationFramebuffer)
         GLES30.glViewport(0, 0, width, height)
         GLES30.glBindVertexArray(0)
         GLES30.glUseProgram(program)
@@ -681,17 +720,26 @@ class LrcPerspectiveRenderer(private val context: Context) {
         val metrics = paint.fontMetrics
         val rawWidth = paint.measureText(word)
         val rawHeight = ceil(metrics.descent - metrics.ascent).toInt().coerceAtLeast(1)
-        val bitmapW = max(1, ceil(rawWidth).toInt() + padPx * 2)
-        val bitmapH = max(1, rawHeight + padPx * 2)
+        val shadowWidth = max(1, ceil(rawWidth).toInt() + padPx * 2)
+        val shadowHeight = max(1, rawHeight + padPx * 2)
+        val sharpPad = 3
+        val sharpWidth = max(1, ceil(rawWidth).toInt() + sharpPad * 2)
+        val sharpHeight = max(1, rawHeight + sharpPad * 2)
 
-        val bitmap = Bitmap.createBitmap(bitmapW, bitmapH, Bitmap.Config.ARGB_8888)
-        bitmap.setHasAlpha(true)
-        bitmap.setPremultiplied(true)
-        val canvas = Canvas(bitmap)
-        val drawX = (bitmapW - rawWidth) * 0.5f
-        val drawBaseline = bitmapH * 0.5f - (metrics.ascent + metrics.descent) * 0.5f
+        // Rasterize the broad accent/depth shadows at 50% linear resolution.
+        val shadowRasterScale = lrcShadowRasterScale(scale)
+        val shadowBitmapWidth = max(1, ceil(shadowWidth * shadowRasterScale).toInt())
+        val shadowBitmapHeight = max(1, ceil(shadowHeight * shadowRasterScale).toInt())
+        val shadowBitmap = Bitmap.createBitmap(
+            shadowBitmapWidth, shadowBitmapHeight, Bitmap.Config.ARGB_8888
+        )
+        shadowBitmap.setHasAlpha(true)
+        shadowBitmap.setPremultiplied(true)
+        val shadowCanvas = Canvas(shadowBitmap)
+        shadowCanvas.scale(shadowRasterScale, shadowRasterScale)
+        val shadowDrawX = (shadowWidth - rawWidth) * 0.5f
+        val shadowBaseline = shadowHeight * 0.5f - (metrics.ascent + metrics.descent) * 0.5f
 
-        // Draw the blurred glyph masks at visible alpha, then one sharp white glyph pass.
         paint.color = Color.argb(
             (LrcTextShadowStyle.ACCENT_GLOW_ALPHA * 255f).roundToInt(),
             Color.red(accent), Color.green(accent), Color.blue(accent)
@@ -700,7 +748,7 @@ class LrcPerspectiveRenderer(private val context: Context) {
             cssBlurToSkiaRadius(LrcTextShadowStyle.ACCENT_GLOW_BLUR_CSS_PX, scale),
             BlurMaskFilter.Blur.NORMAL
         )
-        canvas.drawText(word, drawX, drawBaseline, paint)
+        shadowCanvas.drawText(word, shadowDrawX, shadowBaseline, paint)
         paint.color = Color.argb(
             (LrcTextShadowStyle.DEPTH_ALPHA * 255f).roundToInt(), 0, 0, 0
         )
@@ -708,34 +756,55 @@ class LrcPerspectiveRenderer(private val context: Context) {
             cssBlurToSkiaRadius(LrcTextShadowStyle.DEPTH_BLUR_CSS_PX, scale),
             BlurMaskFilter.Blur.NORMAL
         )
-        canvas.drawText(
-            word, drawX,
-            drawBaseline + LrcTextShadowStyle.DEPTH_OFFSET_Y_CSS_PX * scale,
+        shadowCanvas.drawText(
+            word, shadowDrawX,
+            shadowBaseline + LrcTextShadowStyle.DEPTH_OFFSET_Y_CSS_PX * scale,
             paint
         )
         paint.maskFilter = null
-        paint.color = Color.WHITE
-        canvas.drawText(word, drawX, drawBaseline, paint)
 
-        val texture = IntArray(1)
-        GLES30.glGenTextures(1, texture, 0)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texture[0])
-        GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 4)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
-        GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bitmap, 0)
-        bitmap.recycle()
+        // Keep the white glyph at native output resolution with only a tiny safety pad.
+        val sharpBitmap = Bitmap.createBitmap(sharpWidth, sharpHeight, Bitmap.Config.ARGB_8888)
+        sharpBitmap.setHasAlpha(true)
+        sharpBitmap.setPremultiplied(true)
+        val sharpCanvas = Canvas(sharpBitmap)
+        paint.color = Color.WHITE
+        val sharpDrawX = (sharpWidth - rawWidth) * 0.5f
+        val sharpBaseline = sharpHeight * 0.5f - (metrics.ascent + metrics.descent) * 0.5f
+        sharpCanvas.drawText(word, sharpDrawX, sharpBaseline, paint)
+
+        fun uploadGlyphLayer(bitmap: Bitmap): Int {
+            val texture = IntArray(1)
+            GLES30.glGenTextures(1, texture, 0)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texture[0])
+            GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 4)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+            GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bitmap, 0)
+            return texture[0]
+        }
+
+        val shadowTexture = uploadGlyphLayer(shadowBitmap)
+        val sharpTexture = uploadGlyphLayer(sharpBitmap)
+        shadowBitmap.recycle()
+        sharpBitmap.recycle()
 
         val item = WordTexture(
-            texture[0], rawWidth, bitmapW.toFloat(), bitmapH.toFloat(),
-            bitmapW.toLong() * bitmapH.toLong() * 4L
+            shadowTexture = shadowTexture,
+            sharpTexture = sharpTexture,
+            rawWidth = rawWidth,
+            shadowBitmapWidth = shadowWidth.toFloat(),
+            shadowBitmapHeight = shadowHeight.toFloat(),
+            sharpBitmapWidth = sharpWidth.toFloat(),
+            sharpBitmapHeight = sharpHeight.toFloat(),
+            byteSize = shadowBitmapWidth.toLong() * shadowBitmapHeight * 4L +
+                sharpWidth.toLong() * sharpHeight * 4L
         )
-        // The cache returns every evicted item, including an oversized item that was
-        // not admitted. Delete each texture exactly once on the GL thread.
+        // Delete both GPU layers for every evicted or over-budget word.
         cache.put(key, item).forEach { evicted ->
-            GLES30.glDeleteTextures(1, intArrayOf(evicted.texture), 0)
+            GLES30.glDeleteTextures(1, intArrayOf(evicted.shadowTexture, evicted.sharpTexture), 0)
         }
         return item
     }
@@ -772,11 +841,13 @@ class LrcPerspectiveRenderer(private val context: Context) {
 
     fun release() {
         if (!initialized) return
-        cache.clear().forEach { GLES30.glDeleteTextures(1, intArrayOf(it.texture), 0) }
+        cache.clear().forEach {
+            GLES30.glDeleteTextures(1, intArrayOf(it.shadowTexture, it.sharpTexture), 0)
+        }
         GLES30.glDeleteProgram(program)
         if (blurProgram != 0) GLES30.glDeleteProgram(blurProgram)
-        if (blurFramebuffers.any { it != 0 }) GLES30.glDeleteFramebuffers(3, blurFramebuffers, 0)
-        if (blurTextures.any { it != 0 }) GLES30.glDeleteTextures(3, blurTextures, 0)
+        if (blurFramebuffers.any { it != 0 }) GLES30.glDeleteFramebuffers(4, blurFramebuffers, 0)
+        if (blurTextures.any { it != 0 }) GLES30.glDeleteTextures(4, blurTextures, 0)
         blurFramebuffers.fill(0)
         blurTextures.fill(0)
         blurTargetWidth = 0

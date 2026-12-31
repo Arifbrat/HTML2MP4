@@ -521,6 +521,64 @@ class NativeEngineTest {
     }
 
     @Test
+    fun lrcTextGaussianBlurUsesBilinearQuarterDownsampleAndFullThreeSigmaRadius() {
+        val sigma = lrcGaussianSigmaTargetPixels(84f, 4)
+        val step = lrcGaussianSampleStepPixels(sigma, 4)
+        val radius = lrcGaussianTapRadius(sigma, step)
+        assertEquals(10.5f, sigma, 0.0001f)
+        assertEquals(0.65625f, step, 0.0001f)
+        assertEquals(48, radius)
+        assertEquals(3f * sigma, radius * step, 0.0001f)
+
+        val smallerSigma = lrcGaussianSigmaTargetPixels(14f, 4)
+        val smallerStep = lrcGaussianSampleStepPixels(smallerSigma, 4)
+        assertEquals(3f * smallerSigma,
+            lrcGaussianTapRadius(smallerSigma, smallerStep) * smallerStep, 0.0001f)
+    }
+
+    @Test
+    fun referenceBackdropBlurUsesQuarterResolutionAt1080pWithThreeSigmaCoverage() {
+        assertEquals(4, referenceBackdropDownsampleFactor(1920, 1080))
+        assertEquals(4, referenceBackdropDownsampleFactor(1080, 1920))
+        assertEquals(2, referenceBackdropDownsampleFactor(1280, 720))
+        val sigma = gaussianBlurSigmaInTargetPixels(14f, 3f, 4)
+        val step = gaussianBlurTapStep(sigma)
+        assertEquals(10.5f, sigma, 0.0001f)
+        assertEquals(2.625f, step, 0.0001f)
+        assertEquals(3f * sigma, 12f * step, 0.0001f)
+        assertEquals(2, overlayBlurDownsampleFactor(12f))
+        assertEquals(1, overlayBlurDownsampleFactor(11.99f))
+    }
+
+    @Test
+    fun fallbackIntroUsesUnifiedFboOnlyDuringFallbackWindow() {
+        assertFalse(isUnifiedFallbackIntro(true, 0.2))
+        assertFalse(isUnifiedFallbackIntro(false, -0.01))
+        assertTrue(isUnifiedFallbackIntro(false, 0.0))
+        assertTrue(isUnifiedFallbackIntro(false, 0.8499))
+        assertFalse(isUnifiedFallbackIntro(false, ExactTimeline.FALLBACK_INTRO_DUR))
+    }
+
+    @Test
+    fun highResolutionLrcShadowUsesHalfResolutionRasterLayer() {
+        assertEquals(1f, lrcShadowRasterScale(2.99f), 0.0001f)
+        assertEquals(0.5f, lrcShadowRasterScale(3f), 0.0001f)
+        assertEquals(0.5f, lrcShadowRasterScale(6f), 0.0001f)
+        assertTrue(lrcGlyphTexturePaddingPx(3f) >= 100)
+    }
+
+    @Test
+    fun vbrDecodedDurationOverridesMetadataOnlyWhenDifferenceIsMaterial() {
+        assertEquals(0.12, audioDurationToleranceSec(100.0), 0.000001)
+        assertEquals(0.5, audioDurationToleranceSec(3_600.0), 0.000001)
+        assertFalse(shouldReconcileDecodedAudioDuration(0.0, 100.0, 100.1))
+        assertTrue(shouldReconcileDecodedAudioDuration(0.0, 100.0, 101.0))
+        assertFalse(shouldReconcileDecodedAudioDuration(30.0, 100.0, 101.0))
+        assertFalse(shouldReconcileDecodedAudioDuration(0.0, Double.NaN, 101.0))
+        assertFalse(shouldReconcileDecodedAudioDuration(0.0, 100.0, Double.POSITIVE_INFINITY))
+    }
+
+    @Test
     fun lrcZoomProgressIsPurelyDerivedFromTimeAndAvailableMusic() {
         assertEquals(0f, lrcZoomProgressAt(0.0, 20.0), 0.0001f)
         assertEquals(1f, lrcZoomProgressAt(1.1, 20.0), 0.0001f)

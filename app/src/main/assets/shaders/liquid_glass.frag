@@ -37,6 +37,12 @@ uniform float uLrcInnerArtRad;
 uniform vec4 uLrcMetaRect;
 uniform float uLrcMetaRad;
 uniform float uLrcZoom;
+uniform sampler2D uBackdropBlurTex;
+uniform sampler2D uBackdropBlur12Tex;
+uniform float uUseBackdropBlur;
+uniform float uBackdropPass;
+uniform vec4 uLrcEqRect;
+uniform float uLrcEqRadius;
 
 vec2 orientTextureUv(vec2 uv, float flipY) {
   return vec2(uv.x, mix(uv.y, 1.0 - uv.y, step(0.5, flipY)));
@@ -186,17 +192,15 @@ vec4 sampleLrcArt(vec2 pxCard, float zoom, float lod) {
   vec2 artMin = uLrcInnerArtRect.xy - uLrcInnerArtRect.zw;
   vec2 artSize = max(uLrcInnerArtRect.zw * 2.0, vec2(1.0));
   vec2 cuv = coverUV((pxCard - artMin) / artSize, artSize, uCoverSize, zoom);
-  return textureLod(uCoverTex, cuv, lod);
+  return textureLod(uCoverTex, orientTextureUv(cuv, uFlipCoverY), lod);
 }
 
 vec3 blurLrcBackdrop(vec2 px, float blurBoost) {
-  float strength = clamp(blurBoost, 0.0, 10.0);
-  // Three overlapping Poisson radii approximate Chromium's broad 28px backdrop blur
-  // without aliasing the island edge to one sharply-defined sampling ring.
-  vec3 nearField = ambientField(px, 0.15 + strength * 0.16, 0.50);
-  vec3 midField = ambientField(px, 0.62 + strength * 0.24, 0.50);
-  vec3 farField = ambientField(px, 1.25 + strength * 0.32, 0.50);
-  return nearField * 0.18 + midField * 0.57 + farField * 0.25;
+  if (uUseBackdropBlur > 0.5) {
+    vec2 uv = px / max(uRes, vec2(1.0));
+    return texture(uBackdropBlurTex, uv).rgb;
+  }
+  return ambientField(px, 0.0, 0.50);
 }
 
 vec3 shadeLrcGlassIsland(vec2 px, vec2 pxCard, vec4 rect, float rad, float d, float cs, float blurBoost) {
@@ -274,6 +278,11 @@ vec3 drawLrcIslands(vec3 baseCol, vec2 px, vec2 scenePx) {
 
 void main() {
   vec2 px = gl_FragCoord.xy;
+  if (uBackdropPass > 0.5) {
+    vec3 backdrop = ambientField(px, 0.0, mix(0.56, 0.50, uLrcMode));
+    outColor = vec4(backdrop, 1.0);
+    return;
+  }
   vec3 col = ambientField(px, 0.0, mix(0.56, 0.50, uLrcMode));
 
   float stageSc = max(uStageScale, 0.01);
@@ -415,6 +424,12 @@ void main() {
     }
   } else if (uLrcMode >= 0.5) {
     col = drawLrcIslands(col, px, scenePx);
+    if (uUseBackdropBlur > 0.5) {
+      float eqDistance = sdRoundedBox(px - uLrcEqRect.xy, uLrcEqRect.zw, uLrcEqRadius);
+      float eqMask = 1.0 - smoothstep(-aa, aa, eqDistance);
+      vec3 eqBackdrop = texture(uBackdropBlur12Tex, px / max(uRes, vec2(1.0))).rgb;
+      col = mix(col, eqBackdrop, eqMask);
+    }
   }
 
   float n1 = hash12(px + fract(uTime) * 17.0);
