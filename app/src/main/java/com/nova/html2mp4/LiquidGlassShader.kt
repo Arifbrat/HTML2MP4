@@ -41,6 +41,24 @@ internal fun gaussianBlurSigmaInTargetPixels(
 ): Float = 0.5f * blurCssPx.coerceAtLeast(0f) * cssScale.coerceAtLeast(0f) /
     downsampleFactor.coerceAtLeast(1)
 
+internal data class LrcFallbackIntroBounds(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float
+)
+
+internal fun lrcFallbackIntroBounds(
+    artLeft: Float, artTop: Float, artRight: Float, artBottom: Float,
+    metaLeft: Float, metaTop: Float, metaRight: Float, metaBottom: Float,
+    lyricLeft: Float, lyricTop: Float, lyricRight: Float, lyricBottom: Float
+): LrcFallbackIntroBounds = LrcFallbackIntroBounds(
+    left = min(artLeft, metaLeft).coerceAtMost(lyricLeft),
+    top = min(artTop, metaTop).coerceAtMost(lyricTop),
+    right = max(artRight, metaRight).coerceAtLeast(lyricRight),
+    bottom = max(artBottom, metaBottom).coerceAtLeast(lyricBottom)
+)
+
 internal fun backgroundTextureFlipY(isHardwareVideo: Boolean): Float =
     if (isHardwareVideo) 0f else 1f
 
@@ -916,15 +934,13 @@ class LiquidGlassShader {
         } else {
             val layout = lrcLayout!!
             val lyricHalfHeight = layout.lyricLineHeight * max(1, lyricRowCount) * 0.5f
-            RectF(layout.artRect).apply {
-                union(layout.metaRect)
-                union(
-                    layout.lyricZoneLeft,
-                    layout.lyricCenterY - lyricHalfHeight,
-                    layout.lyricZoneLeft + layout.lyricZoneWidth,
-                    layout.lyricCenterY + lyricHalfHeight
-                )
-            }
+            val bounds = lrcFallbackIntroBounds(
+                layout.artRect.left, layout.artRect.top, layout.artRect.right, layout.artRect.bottom,
+                layout.metaRect.left, layout.metaRect.top, layout.metaRect.right, layout.metaRect.bottom,
+                layout.lyricZoneLeft, layout.lyricCenterY - lyricHalfHeight,
+                layout.lyricZoneLeft + layout.lyricZoneWidth, layout.lyricCenterY + lyricHalfHeight
+            )
+            RectF(bounds.left, bounds.top, bounds.right, bounds.bottom)
         }
         val padCss = if (hasLrc) 144f else 180f
         val padPx = max(padCss * cssScale, blurPixels * 3f)
