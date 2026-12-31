@@ -69,12 +69,20 @@ REQUIRED_MARKERS = {
         "MAX_LRC_TIMESTAMPS_PER_LINE",
     ),
     "AudioTrackProcessor.kt": (
+        "PcmDecoderStream(",
+        "decoded.resample(",
         "MediaExtractor",
         "MediaCodec",
         "AUDIO_SAMPLE_RATE",
         "drainFrames()",
         "nextOutputSampleFrame",
         "ENCODING_PCM_FLOAT",
+    ),
+    "PreviewAudioFeatureLoader.kt": (
+        "PcmDecoderStream(",
+        "decoded.resample(",
+        "isCanonicalFileWithinRoot",
+        "MAX_PREVIEW_CLIP_START_SEC",
     ),
     "BgVideoFrameReader.kt": (
         "SurfaceTexture",

@@ -920,7 +920,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
             clipStartSec: Double = 0.0,
             durationSec: Double = 3_600.0
         ) {
-            val safeStart = clipStartSec.takeIf { it.isFinite() }?.coerceIn(0.0, 3600.0) ?: 0.0
+            val safeStart = clipStartSec.takeIf { it.isFinite() }?.coerceIn(0.0, MAX_PREVIEW_CLIP_START_SEC) ?: 0.0
             val safeDuration = durationSec.takeIf { it.isFinite() && it > 0.0 }
                 ?.coerceAtMost(3_600.0) ?: 3_600.0
             if (audioFeaturesUri == uri &&

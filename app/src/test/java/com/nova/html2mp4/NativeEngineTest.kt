@@ -538,6 +538,13 @@ class NativeEngineTest {
     }
 
     @Test
+    fun previewClipStartLimitMatchesTheValidatedExportLimit() {
+        assertEquals(36_000.0, MAX_PREVIEW_CLIP_START_SEC, 0.0)
+        assertTrue(isValidExportClipStartSec(MAX_PREVIEW_CLIP_START_SEC))
+        assertFalse(isValidExportClipStartSec(MAX_PREVIEW_CLIP_START_SEC + 0.01))
+    }
+
+    @Test
     fun exportMetadataTrimsControlsRejectsLongClipStartAndRestoresDefaultTitle() {
         assertEquals("Title", trimAndValidateText("   Title   ", 5, "Musiqi adı"))
         assertTrue(runCatching {

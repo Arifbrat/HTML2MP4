@@ -1,17 +1,15 @@
 package com.nova.html2mp4
 
 import android.content.Context
-import android.media.AudioFormat
+import java.io.File
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
 import android.util.Log
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import kotlin.math.floor
 import kotlin.math.max
-import kotlin.math.min
+import kotlin.math.max
 
 /**
  * Decodes the selected local audio file to PCM on a worker thread and builds
@@ -20,6 +18,8 @@ import kotlin.math.min
  * Uses MediaExtractor/MediaCodec rather than Android's Visualizer API, so
  * preview does not request microphone access.
  */
+internal const val MAX_PREVIEW_CLIP_START_SEC = 36_000.0
+
 internal class PreviewAudioFeatureLoader(context: Context) {
     private val appContext = context.applicationContext
 
@@ -32,17 +32,14 @@ internal class PreviewAudioFeatureLoader(context: Context) {
         val extractor = MediaExtractor()
         var decoder: MediaCodec? = null
         val analyser = AudioTrackProcessor.FrameAnalyser()
-        val pcmHistory = PcmSampleHistory()
         val features = ArrayList<EqFrame>()
         var selectedTrack = -1
         var sourceRate = ExactTimeline.AUDIO_SAMPLE_RATE
         var sourceChannels = ExactTimeline.AUDIO_CHANNELS
-        var pcmEncoding = AudioFormat.ENCODING_PCM_16BIT
         var inputEos = false
         var decoderEos = false
         var nextSampleFrame = 0L
-        var decoderCursorUs = Double.NaN
-        val clipStartUs = (clipStartSec.takeIf { it.isFinite() }?.coerceIn(0.0, 3600.0) ?: 0.0)
+        val clipStartUs = (clipStartSec.takeIf { it.isFinite() }?.coerceIn(0.0, MAX_PREVIEW_CLIP_START_SEC) ?: 0.0)
             .times(1_000_000.0).toLong()
         val analysisDurationSec = durationSec.takeIf { it.isFinite() && it > 0.0 }
             ?.coerceAtMost(MAX_PREVIEW_DURATION_SEC) ?: MAX_PREVIEW_DURATION_SEC
@@ -62,7 +59,12 @@ internal class PreviewAudioFeatureLoader(context: Context) {
 
         try {
             if (sourceUri.scheme == "file") {
-                extractor.setDataSource(sourceUri.path ?: throw IllegalArgumentException("Musiqi faylının yolu tapılmadı."))
+                val selectedRoot = File(appContext.filesDir, "selected-media")
+                val selectedFile = File(sourceUri.path ?: throw IllegalArgumentException("Musiqi faylının yolu tapılmadı."))
+                require(isCanonicalFileWithinRoot(selectedFile, selectedRoot)) {
+                    "file:// preview audio URI-si yalnız tətbiqin selected-media qovluğundakı mövcud fayla aid ola bilər."
+                }
+                extractor.setDataSource(selectedFile.absolutePath)
             } else {
                 require(sourceUri.scheme == "content") {
                     "Dəstəklənməyən audio URI sxemi: " + sourceUri.scheme
@@ -81,6 +83,7 @@ internal class PreviewAudioFeatureLoader(context: Context) {
             }
             require(selectedTrack >= 0) { "Seçilən faylda audio axını tapılmadı." }
             extractor.selectTrack(selectedTrack)
+            val pcmStream = PcmDecoderStream(sourceRate, sourceChannels)
             if (clipStartUs > 0L) {
                 extractor.seekTo(max(0L, clipStartUs - 500_000L), MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
                 if (extractor.sampleTime > clipStartUs) {
@@ -95,51 +98,11 @@ internal class PreviewAudioFeatureLoader(context: Context) {
             decoder!!.configure(format, null, null, 0)
             decoder!!.start()
 
-            fun processPcm(buffer: ByteBuffer, info: MediaCodec.BufferInfo) {
+            fun processPcm(buffer: java.nio.ByteBuffer, info: MediaCodec.BufferInfo) {
                 if (info.size <= 0) return
-                val outputFormat = decoder!!.outputFormat
-                sourceRate = outputFormat.intOr(MediaFormat.KEY_SAMPLE_RATE, sourceRate).coerceAtLeast(1)
-                sourceChannels = outputFormat.intOr(MediaFormat.KEY_CHANNEL_COUNT, sourceChannels).coerceIn(1, 8)
-                pcmEncoding = outputFormat.intOr(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
-                require(
-                    pcmEncoding == AudioFormat.ENCODING_PCM_16BIT ||
-                        pcmEncoding == AudioFormat.ENCODING_PCM_FLOAT
-                ) { "Audio decoder dəstəklənməyən PCM formatı qaytardı: $pcmEncoding" }
-
-                val bytesPerSample = if (pcmEncoding == AudioFormat.ENCODING_PCM_FLOAT) 4 else 2
-                val bytesPerFrame = sourceChannels * bytesPerSample
-                val framesInBuffer = info.size / bytesPerFrame
-                if (framesInBuffer <= 0) return
-
-                val bufferEndLimit = info.offset + info.size
-                val startUs = AudioPcmMath.adjustBufferStartUs(
-                    info.presentationTimeUs, decoderCursorUs, sourceRate
-                )
-                val endUs = startUs + framesInBuffer.toDouble() * 1_000_000.0 / sourceRate
-                if (decoderCursorUs.isFinite() && startUs == decoderCursorUs &&
-                    info.presentationTimeUs.toDouble() < decoderCursorUs - 500_000.0 / sourceRate
-                ) {
-                    Log.w("HTML2MP4", "Preview decoder PTS overlap exceeded half a source frame; clamped.")
-                }
-                decoderCursorUs = AudioPcmMath.advanceCursorUs(decoderCursorUs, endUs)
-                buffer.order(ByteOrder.LITTLE_ENDIAN)
-
-                fun channel(frame: Int, channelIndex: Int): Float {
-                    val byteIndex = info.offset + frame * bytesPerFrame +
-                        channelIndex.coerceIn(0, sourceChannels - 1) * bytesPerSample
-                    if (byteIndex + bytesPerSample > bufferEndLimit) return 0f
-                    return if (pcmEncoding == AudioFormat.ENCODING_PCM_FLOAT) {
-                        val value = buffer.getFloat(byteIndex)
-                        if (value.isFinite()) value.coerceIn(-1f, 1f) else 0f
-                    } else {
-                        buffer.getShort(byteIndex).toFloat() / 32768f
-                    }
-                }
-
-                fun stereo(frame: Int, right: Boolean): Float =
-                    AudioPcmMath.foldDownStereo(sourceChannels, right) { channelIndex ->
-                        channel(frame, channelIndex)
-                    }
+                val decoded = pcmStream.decode(buffer, info, decoder!!.outputFormat) ?: return
+                val startUs = decoded.startUs
+                val endUs = decoded.endUs
 
                 while (nextSampleFrame < maxSamples) {
                     checkCancelled()
@@ -149,13 +112,9 @@ internal class PreviewAudioFeatureLoader(context: Context) {
                     if (targetUs < startUs) {
                         analyser.accept(0f, active = isPcmSampleActive(timestampGap = true, silentTail = false))
                     } else {
-                        val sourcePosition = (targetUs - startUs) * sourceRate / 1_000_000.0
-                        val left = AudioPcmMath.resample(
-                            sourcePosition, framesInBuffer, sourceRate, pcmHistory.samplesForChannel(0)
-                        ) { frame -> stereo(frame, false) }
-                        val right = AudioPcmMath.resample(
-                            sourcePosition, framesInBuffer, sourceRate, pcmHistory.samplesForChannel(1)
-                        ) { frame -> stereo(frame, true) }
+                        val sourcePosition = (targetUs - startUs) * decoded.sampleRate / 1_000_000.0
+                        val left = decoded.resample(sourcePosition, right = false)
+                        val right = decoded.resample(sourcePosition, right = true)
                         analyser.accept((left + right) * 0.5f, active = isPcmSampleActive(timestampGap = false, silentTail = false))
                     }
                     nextSampleFrame++
@@ -163,9 +122,7 @@ internal class PreviewAudioFeatureLoader(context: Context) {
                         appendReadyFrames()
                     }
                 }
-                pcmHistory.capture(framesInBuffer) { frame, channelIndex ->
-                    stereo(frame, channelIndex == 1)
-                }
+                decoded.captureHistory()
             }
 
             while (!decoderEos && nextSampleFrame < maxSamples) {
@@ -196,10 +153,7 @@ internal class PreviewAudioFeatureLoader(context: Context) {
                     when {
                         outputIndex == MediaCodec.INFO_TRY_AGAIN_LATER -> break
                         outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                            val outputFormat = decoder!!.outputFormat
-                            sourceRate = outputFormat.intOr(MediaFormat.KEY_SAMPLE_RATE, sourceRate).coerceAtLeast(1)
-                            sourceChannels = outputFormat.intOr(MediaFormat.KEY_CHANNEL_COUNT, sourceChannels).coerceIn(1, 8)
-                            pcmEncoding = outputFormat.intOr(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
+                            // PcmDecoderStream reads the latest decoder output format per buffer.
                             didWork = true
                         }
                         outputIndex >= 0 -> {
