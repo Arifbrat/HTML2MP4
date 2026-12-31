@@ -970,12 +970,15 @@ class LiquidGlassShader {
         val scaled = if (w != source.width || h != source.height) {
             Bitmap.createScaledBitmap(source, w, h, true)
         } else source
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, id)
-        GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 4)
-        GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, scaled, 0)
-        if (mipmap) GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
-        if (scaled !== source) scaled.recycle()
-        return Pair(w.toFloat(), h.toFloat())
+        try {
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, id)
+            GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 4)
+            GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, scaled, 0)
+            if (mipmap) GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
+            return Pair(w.toFloat(), h.toFloat())
+        } finally {
+            if (scaled !== source && !scaled.isRecycled) scaled.recycle()
+        }
     }
 
     private fun uploadOverlay(id: Int, source: Bitmap) {

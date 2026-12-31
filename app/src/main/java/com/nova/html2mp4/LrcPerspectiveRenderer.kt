@@ -743,49 +743,6 @@ class LrcPerspectiveRenderer(private val context: Context) {
             "LRC glyph texture exceeds the 56 MiB GPU cache budget after word wrapping."
         }
 
-        val shadowBitmap = Bitmap.createBitmap(
-            shadowBitmapWidth, shadowBitmapHeight, Bitmap.Config.ARGB_8888
-        )
-        shadowBitmap.setHasAlpha(true)
-        shadowBitmap.setPremultiplied(true)
-        val shadowCanvas = Canvas(shadowBitmap)
-        shadowCanvas.scale(shadowRasterScale, shadowRasterScale)
-        val shadowDrawX = (shadowWidth - rawWidth) * 0.5f
-        val shadowBaseline = shadowHeight * 0.5f - (metrics.ascent + metrics.descent) * 0.5f
-
-        paint.color = Color.argb(
-            (LrcTextShadowStyle.ACCENT_GLOW_ALPHA * 255f).roundToInt(),
-            Color.red(accent), Color.green(accent), Color.blue(accent)
-        )
-        paint.maskFilter = BlurMaskFilter(
-            cssBlurToSkiaRadius(LrcTextShadowStyle.ACCENT_GLOW_BLUR_CSS_PX, scale),
-            BlurMaskFilter.Blur.NORMAL
-        )
-        shadowCanvas.drawText(word, shadowDrawX, shadowBaseline, paint)
-        paint.color = Color.argb(
-            (LrcTextShadowStyle.DEPTH_ALPHA * 255f).roundToInt(), 0, 0, 0
-        )
-        paint.maskFilter = BlurMaskFilter(
-            cssBlurToSkiaRadius(LrcTextShadowStyle.DEPTH_BLUR_CSS_PX, scale),
-            BlurMaskFilter.Blur.NORMAL
-        )
-        shadowCanvas.drawText(
-            word, shadowDrawX,
-            shadowBaseline + LrcTextShadowStyle.DEPTH_OFFSET_Y_CSS_PX * scale,
-            paint
-        )
-        paint.maskFilter = null
-
-        // Keep the white glyph at native output resolution with only a tiny safety pad.
-        val sharpBitmap = Bitmap.createBitmap(sharpWidth, sharpHeight, Bitmap.Config.ARGB_8888)
-        sharpBitmap.setHasAlpha(true)
-        sharpBitmap.setPremultiplied(true)
-        val sharpCanvas = Canvas(sharpBitmap)
-        paint.color = Color.WHITE
-        val sharpDrawX = (sharpWidth - rawWidth) * 0.5f
-        val sharpBaseline = sharpHeight * 0.5f - (metrics.ascent + metrics.descent) * 0.5f
-        sharpCanvas.drawText(word, sharpDrawX, sharpBaseline, paint)
-
         fun uploadGlyphLayer(bitmap: Bitmap): Int {
             val texture = IntArray(1)
             try {
@@ -805,18 +762,65 @@ class LrcPerspectiveRenderer(private val context: Context) {
             }
         }
 
+        var shadowBitmap: Bitmap? = null
+        var sharpBitmap: Bitmap? = null
         var shadowTexture = 0
         var sharpTexture = 0
         try {
-            shadowTexture = uploadGlyphLayer(shadowBitmap)
-            sharpTexture = uploadGlyphLayer(sharpBitmap)
+            val shadow = Bitmap.createBitmap(
+                shadowBitmapWidth, shadowBitmapHeight, Bitmap.Config.ARGB_8888
+            )
+            shadowBitmap = shadow
+            shadow.setHasAlpha(true)
+            shadow.setPremultiplied(true)
+            val shadowCanvas = Canvas(shadow)
+            shadowCanvas.scale(shadowRasterScale, shadowRasterScale)
+            val shadowDrawX = (shadowWidth - rawWidth) * 0.5f
+            val shadowBaseline = shadowHeight * 0.5f - (metrics.ascent + metrics.descent) * 0.5f
+
+            paint.color = Color.argb(
+                (LrcTextShadowStyle.ACCENT_GLOW_ALPHA * 255f).roundToInt(),
+                Color.red(accent), Color.green(accent), Color.blue(accent)
+            )
+            paint.maskFilter = BlurMaskFilter(
+                cssBlurToSkiaRadius(LrcTextShadowStyle.ACCENT_GLOW_BLUR_CSS_PX, scale),
+                BlurMaskFilter.Blur.NORMAL
+            )
+            shadowCanvas.drawText(word, shadowDrawX, shadowBaseline, paint)
+            paint.color = Color.argb(
+                (LrcTextShadowStyle.DEPTH_ALPHA * 255f).roundToInt(), 0, 0, 0
+            )
+            paint.maskFilter = BlurMaskFilter(
+                cssBlurToSkiaRadius(LrcTextShadowStyle.DEPTH_BLUR_CSS_PX, scale),
+                BlurMaskFilter.Blur.NORMAL
+            )
+            shadowCanvas.drawText(
+                word, shadowDrawX,
+                shadowBaseline + LrcTextShadowStyle.DEPTH_OFFSET_Y_CSS_PX * scale,
+                paint
+            )
+
+            // Keep the white glyph at native output resolution with only a tiny safety pad.
+            val sharp = Bitmap.createBitmap(sharpWidth, sharpHeight, Bitmap.Config.ARGB_8888)
+            sharpBitmap = sharp
+            sharp.setHasAlpha(true)
+            sharp.setPremultiplied(true)
+            val sharpCanvas = Canvas(sharp)
+            paint.color = Color.WHITE
+            val sharpDrawX = (sharpWidth - rawWidth) * 0.5f
+            val sharpBaseline = sharpHeight * 0.5f - (metrics.ascent + metrics.descent) * 0.5f
+            sharpCanvas.drawText(word, sharpDrawX, sharpBaseline, paint)
+
+            shadowTexture = uploadGlyphLayer(shadow)
+            sharpTexture = uploadGlyphLayer(sharp)
         } catch (error: Throwable) {
             if (shadowTexture != 0) runCatching { GLES30.glDeleteTextures(1, intArrayOf(shadowTexture), 0) }
             if (sharpTexture != 0) runCatching { GLES30.glDeleteTextures(1, intArrayOf(sharpTexture), 0) }
             throw error
         } finally {
-            if (!shadowBitmap.isRecycled) shadowBitmap.recycle()
-            if (!sharpBitmap.isRecycled) sharpBitmap.recycle()
+            paint.maskFilter = null
+            shadowBitmap?.let { if (!it.isRecycled) it.recycle() }
+            sharpBitmap?.let { if (!it.isRecycled) it.recycle() }
         }
 
         val item = WordTexture(

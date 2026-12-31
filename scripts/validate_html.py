@@ -100,6 +100,8 @@ REQUIRED_MARKERS = {
     "LiquidGlassShader.kt": (
         "GL_ONE",
         "GL_ONE_MINUS_SRC_ALPHA",
+        "finally {",
+        "if (scaled !== source && !scaled.isRecycled) scaled.recycle()",
         "LrcPerspectiveRenderer",
         "liquid_glass.frag",
     ),
@@ -113,6 +115,7 @@ REQUIRED_MARKERS = {
         "cache.maxBytes",
         "texture[0] != 0",
         "cache.get(key) === item",
+        "shadowBitmap?.let { if (!it.isRecycled) it.recycle() }",
     ),
     "FxOverlayRenderer.kt": (
         "drawIntro",
