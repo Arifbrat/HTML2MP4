@@ -250,7 +250,8 @@ class AudioTrackProcessor(
             var lastEncodedAudioPts = -1L
             var primingOffsetUs = 0L
             var primingOffsetSet = false
-            var sourceDecodedEndUs = 0.0
+            var totalDecodedFrames = 0L
+            var decodedSampleRate = sourceRate
             val clipStartUs = (timeline.safeClipStartSec * 1_000_000.0).toLong()
             if (shouldSeekAudioClipStart(clipStartUs)) {
                 try {
@@ -392,7 +393,8 @@ class AudioTrackProcessor(
                 val decoded = pcmStream.decode(buffer, info, decoder!!.outputFormat) ?: return
                 val bufferStartUs = decoded.startUs
                 val bufferEndUs = decoded.endUs
-                sourceDecodedEndUs = max(sourceDecodedEndUs, bufferEndUs)
+                totalDecodedFrames = Math.addExact(totalDecodedFrames, decoded.frameCount.toLong())
+                decodedSampleRate = decoded.sampleRate
 
                 if (shouldSkipPcmBufferBeforeClip(bufferEndUs, clipStartUs)) {
                     decoded.captureHistory()
@@ -543,7 +545,7 @@ class AudioTrackProcessor(
                 frameFeatures = features.take(timeline.totalFrames),
                 sampleFrames = samplesQueued,
                 encoderName = encoder.name,
-                sourceDecodedDurationSec = sourceDecodedEndUs / 1_000_000.0
+                sourceDecodedDurationSec = totalDecodedFrames.toDouble() / decodedSampleRate.coerceAtLeast(1)
             )
         } finally {
             runCatching { decoder?.stop() }
