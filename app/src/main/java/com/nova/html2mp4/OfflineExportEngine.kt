@@ -41,6 +41,10 @@ import kotlin.math.roundToInt
 private const val AUDIO_DURATION_PROBE_TIMEOUT_MS = 180_000L
 private const val EGL_OPENGL_ES3_BIT_KHR = 0x0040
 private const val EGL_RECORDABLE_ANDROID = 0x3142
+internal const val MAX_MUX_SAMPLE_BYTES = 64L * 1024L * 1024L
+
+internal fun isMuxSampleSizeSafe(sampleSize: Long): Boolean =
+    sampleSize in 0L..MAX_MUX_SAMPLE_BYTES
 
 internal fun audioDurationToleranceSec(durationSec: Double): Double {
     val relativeTolerance = durationSec.takeIf { it.isFinite() }
@@ -154,7 +158,10 @@ class OfflineExportEngine(
             } catch (error: Throwable) {
                 if (eglSurface != EGL14.EGL_NO_SURFACE) runCatching { EGL14.eglDestroySurface(display, eglSurface) }
                 if (eglContext != EGL14.EGL_NO_CONTEXT) runCatching { EGL14.eglDestroyContext(display, eglContext) }
-                if (initialized) runCatching { EGL14.eglReleaseThread() }
+                if (initialized) {
+                    runCatching { EGL14.eglReleaseThread() }
+                    runCatching { EGL14.eglTerminate(display) }
+                }
                 throw error
             }
         }
@@ -177,6 +184,7 @@ class OfflineExportEngine(
             if (eglSurface != EGL14.EGL_NO_SURFACE) runCatching { EGL14.eglDestroySurface(display, eglSurface) }
             if (eglContext != EGL14.EGL_NO_CONTEXT) runCatching { EGL14.eglDestroyContext(display, eglContext) }
             runCatching { EGL14.eglReleaseThread() }
+            runCatching { EGL14.eglTerminate(display) }
             eglSurface = EGL14.EGL_NO_SURFACE
             eglContext = EGL14.EGL_NO_CONTEXT
         }
@@ -888,8 +896,10 @@ class OfflineExportEngine(
                 val extractor = if (isVideo) ve else ae
                 val time = extractor.sampleTime
                 val sampleSize = extractor.sampleSize
-                if (sampleSize > 256L * 1024L * 1024L) {
-                    throw IOException("MP4 sample ölçüsü təhlükəsiz yaddaş limitini keçir.")
+                if (!isMuxSampleSizeSafe(sampleSize)) {
+                    throw IOException(
+                        "MP4 sample ölçüsü təhlükəsiz ${MAX_MUX_SAMPLE_BYTES / (1024L * 1024L)} MB yaddaş limitini keçir."
+                    )
                 }
                 if (isVideo && sampleSize > vBuf.capacity()) {
                     vBuf = ByteBuffer.allocateDirect(sampleSize.toInt())

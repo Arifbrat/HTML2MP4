@@ -42,3 +42,20 @@ For acceptance captures, compare at least:
 - Portrait and landscape, at both HD and FHD dimensions.
 
 Do not interpret scores from captures taken at different timestamps or with different browser/OS font rasterizers as implementation-only differences.
+
+
+## Local, edge and region analysis
+
+The comparison JSON also reports non-overlapping local SSIM windows (64×64 by default), including the mean, minimum and coordinates of the worst window. This is a tile-level SSIM diagnostic; it is separate from the full-frame `ssim_global` score. The edge metrics compare grayscale edge maps and are supplementary diagnostics, not a substitute for exact changed-pixel counts.
+
+For named UI regions such as title, transport controls, lyrics or blurred glass, pass a JSON file with pixel-space rectangles. Coordinates are `[x, y, width, height]`, must fit inside the original images, and images are never resized. Example `regions.json`:
+
+```json
+{
+  "title": [180, 420, 360, 120],
+  "lyrics": [80, 760, 560, 300],
+  "controls": [120, 1040, 480, 180]
+}
+```
+
+Run `python3 scripts/compare_render_frames.py reference.png native.png --regions regions.json --ssim-window 64 --diff-out frame-diff.png --json`. Every named region receives the same exact-pixel, error, global/local SSIM and edge metrics as the full frame.

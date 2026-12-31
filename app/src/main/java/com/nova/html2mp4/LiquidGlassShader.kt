@@ -116,78 +116,86 @@ class LiquidGlassShader {
 
     fun initialize(context: Context) {
         if (initialized) return
-        debugBuild = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
-        val version = GLES30.glGetString(GLES30.GL_VERSION).orEmpty()
-        check(version.contains("OpenGL ES 3")) { "Bu cihazda OpenGL ES 3.0 yoxdur. Native export üçün ES3 tələb olunur." }
-        val fragment = context.assets.open("shaders/liquid_glass.frag").bufferedReader().use { it.readText() }
-        sceneProgram = link(VERTEX_SHADER, fragment)
-        lrcRenderer = LrcPerspectiveRenderer(context).apply { initialize() }
-        overlayProgram = link(VERTEX_SHADER, OVERLAY_FRAGMENT_SHADER)
-        uOverlayLoc = GLES30.glGetUniformLocation(overlayProgram, "uOverlay")
-        uOverlayBlurLoc = GLES30.glGetUniformLocation(overlayProgram, "uBlurPixels")
-        uOverlayBlurDirectionLoc = GLES30.glGetUniformLocation(overlayProgram, "uBlurDirection")
-        uOverlayBlurScaleLoc = GLES30.glGetUniformLocation(overlayProgram, "uBlurScale")
-        uOverlayOutputSizeLoc = GLES30.glGetUniformLocation(overlayProgram, "uOutputSize")
-        uOverlayFlipYLoc = GLES30.glGetUniformLocation(overlayProgram, "uFlipY")
-        controlBlurProgram = link(VERTEX_SHADER, CONTROL_BLUR_FRAGMENT_SHADER)
-        uControlBlur12Loc = GLES30.glGetUniformLocation(controlBlurProgram, "uBlur12")
-        uControlBlur14Loc = GLES30.glGetUniformLocation(controlBlurProgram, "uBlur14")
-        uControlBlurSizeLoc = GLES30.glGetUniformLocation(controlBlurProgram, "uOutputSize")
-        uControlEqRectLoc = GLES30.glGetUniformLocation(controlBlurProgram, "uEqRect")
-        uControlEqRadiusLoc = GLES30.glGetUniformLocation(controlBlurProgram, "uEqRadius")
-        uControlSkipLeftLoc = GLES30.glGetUniformLocation(controlBlurProgram, "uSkipLeft")
-        uControlSkipRightLoc = GLES30.glGetUniformLocation(controlBlurProgram, "uSkipRight")
-        uControlPrimaryLoc = GLES30.glGetUniformLocation(controlBlurProgram, "uPrimary")
-        introCompositeProgram = link(VERTEX_SHADER, INTRO_COMPOSITE_FRAGMENT_SHADER)
-        uIntroSourceLoc = GLES30.glGetUniformLocation(introCompositeProgram, "uSource")
-        uIntroOutputSizeLoc = GLES30.glGetUniformLocation(introCompositeProgram, "uOutputSize")
-        uIntroStageCenterLoc = GLES30.glGetUniformLocation(introCompositeProgram, "uStageCenter")
-        uIntroStageScaleLoc = GLES30.glGetUniformLocation(introCompositeProgram, "uStageScale")
-        uIntroStageOffsetLoc = GLES30.glGetUniformLocation(introCompositeProgram, "uStageOffsetY")
-        uIntroMaskRectLoc = GLES30.glGetUniformLocation(introCompositeProgram, "uMaskRect")
-        uIntroMaskRadiusLoc = GLES30.glGetUniformLocation(introCompositeProgram, "uMaskRadius")
-        uIntroAlphaLoc = GLES30.glGetUniformLocation(introCompositeProgram, "uAlpha")
-
-        val vaoIds = IntArray(1)
-        GLES30.glGenVertexArrays(1, vaoIds, 0)
-        vao = vaoIds[0]
-        check(vao != 0) { "OpenGL vertex array yaradıla bilmədi." }
-        GLES30.glGenTextures(3, textures, 0)
-        textures.forEachIndexed { index, texture ->
-            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texture)
-            val wrap = if (index == 2) GLES30.GL_CLAMP_TO_EDGE else GLES30.GL_MIRRORED_REPEAT
-            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, wrap)
-            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, wrap)
-            GLES30.glTexParameteri(
-                GLES30.GL_TEXTURE_2D,
-                GLES30.GL_TEXTURE_MIN_FILTER,
-                if (index == 2) GLES30.GL_LINEAR else GLES30.GL_LINEAR_MIPMAP_LINEAR
+        try {
+            debugBuild = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+            val version = GLES30.glGetString(GLES30.GL_VERSION).orEmpty()
+            check(version.contains("OpenGL ES 3")) { "Bu cihazda OpenGL ES 3.0 yoxdur. Native export üçün ES3 tələb olunur." }
+            val fragment = context.assets.open("shaders/liquid_glass.frag").bufferedReader().use { it.readText() }
+            sceneProgram = link(VERTEX_SHADER, fragment)
+            lrcRenderer = LrcPerspectiveRenderer(context)
+            lrcRenderer?.initialize()
+            overlayProgram = link(VERTEX_SHADER, OVERLAY_FRAGMENT_SHADER)
+            uOverlayLoc = GLES30.glGetUniformLocation(overlayProgram, "uOverlay")
+            uOverlayBlurLoc = GLES30.glGetUniformLocation(overlayProgram, "uBlurPixels")
+            uOverlayBlurDirectionLoc = GLES30.glGetUniformLocation(overlayProgram, "uBlurDirection")
+            uOverlayBlurScaleLoc = GLES30.glGetUniformLocation(overlayProgram, "uBlurScale")
+            uOverlayOutputSizeLoc = GLES30.glGetUniformLocation(overlayProgram, "uOutputSize")
+            uOverlayFlipYLoc = GLES30.glGetUniformLocation(overlayProgram, "uFlipY")
+            controlBlurProgram = link(VERTEX_SHADER, CONTROL_BLUR_FRAGMENT_SHADER)
+            uControlBlur12Loc = GLES30.glGetUniformLocation(controlBlurProgram, "uBlur12")
+            uControlBlur14Loc = GLES30.glGetUniformLocation(controlBlurProgram, "uBlur14")
+            uControlBlurSizeLoc = GLES30.glGetUniformLocation(controlBlurProgram, "uOutputSize")
+            uControlEqRectLoc = GLES30.glGetUniformLocation(controlBlurProgram, "uEqRect")
+            uControlEqRadiusLoc = GLES30.glGetUniformLocation(controlBlurProgram, "uEqRadius")
+            uControlSkipLeftLoc = GLES30.glGetUniformLocation(controlBlurProgram, "uSkipLeft")
+            uControlSkipRightLoc = GLES30.glGetUniformLocation(controlBlurProgram, "uSkipRight")
+            uControlPrimaryLoc = GLES30.glGetUniformLocation(controlBlurProgram, "uPrimary")
+            introCompositeProgram = link(VERTEX_SHADER, INTRO_COMPOSITE_FRAGMENT_SHADER)
+            uIntroSourceLoc = GLES30.glGetUniformLocation(introCompositeProgram, "uSource")
+            uIntroOutputSizeLoc = GLES30.glGetUniformLocation(introCompositeProgram, "uOutputSize")
+            uIntroStageCenterLoc = GLES30.glGetUniformLocation(introCompositeProgram, "uStageCenter")
+            uIntroStageScaleLoc = GLES30.glGetUniformLocation(introCompositeProgram, "uStageScale")
+            uIntroStageOffsetLoc = GLES30.glGetUniformLocation(introCompositeProgram, "uStageOffsetY")
+            uIntroMaskRectLoc = GLES30.glGetUniformLocation(introCompositeProgram, "uMaskRect")
+            uIntroMaskRadiusLoc = GLES30.glGetUniformLocation(introCompositeProgram, "uMaskRadius")
+            uIntroAlphaLoc = GLES30.glGetUniformLocation(introCompositeProgram, "uAlpha")
+    
+            val vaoIds = IntArray(1)
+            GLES30.glGenVertexArrays(1, vaoIds, 0)
+            vao = vaoIds[0]
+            check(vao != 0) { "OpenGL vertex array yaradıla bilmədi." }
+            GLES30.glGenTextures(3, textures, 0)
+            textures.forEachIndexed { index, texture ->
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texture)
+                val wrap = if (index == 2) GLES30.GL_CLAMP_TO_EDGE else GLES30.GL_MIRRORED_REPEAT
+                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, wrap)
+                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, wrap)
+                GLES30.glTexParameteri(
+                    GLES30.GL_TEXTURE_2D,
+                    GLES30.GL_TEXTURE_MIN_FILTER,
+                    if (index == 2) GLES30.GL_LINEAR else GLES30.GL_LINEAR_MIPMAP_LINEAR
+                )
+                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+            }
+    
+            val names = arrayOf(
+                "uRes", "uTime", "uPointer", "uPointerActive", "uPlaying", "uBass",
+                "uCoverTex", "uFlipCoverY", "uCoverSize", "uBgTex", "uFlipBgY", "uBgSize", "uAccent", "uVertical", "uLrcMode",
+                "uCardRect", "uCardRad", "uArtRect", "uArtRad", "uVolRect", "uRipple", "uScale",
+                "uCssScale", "uStageScale", "uStageCenter", "uStageOffsetY", "uCardAlpha", "uCardBlur",
+                "uLrcArtRect", "uLrcArtRad", "uLrcInnerArtRect", "uLrcInnerArtRad",
+                "uLrcMetaRect", "uLrcMetaRad", "uLrcZoom",
+                "uBackdropBlurTex", "uBackdropBlur12Tex", "uUseBackdropBlur", "uBackdropPass",
+                "uLrcEqRect", "uLrcEqRadius"
             )
-            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+            sceneLocations.clear()
+            names.forEach { sceneLocations[it] = GLES30.glGetUniformLocation(sceneProgram, it) }
+            GLES30.glUseProgram(sceneProgram)
+            GLES30.glUniform1i(loc("uCoverTex"), 0)
+            GLES30.glUniform1i(loc("uBgTex"), 0)
+            GLES30.glUniform1i(loc("uBackdropBlurTex"), 2)
+            GLES30.glUniform1i(loc("uBackdropBlur12Tex"), 3)
+            uniform1("uUseBackdropBlur", 0f)
+            uniform1("uBackdropPass", 0f)
+            uniform1("uFlipCoverY", 1f)
+            uniform1("uFlipBgY", 1f)
+            initialized = true
+        } catch (error: Throwable) {
+            runCatching { release() }.onFailure { cleanupError ->
+                error.addSuppressed(cleanupError)
+            }
+            throw error
         }
-
-        val names = arrayOf(
-            "uRes", "uTime", "uPointer", "uPointerActive", "uPlaying", "uBass",
-            "uCoverTex", "uFlipCoverY", "uCoverSize", "uBgTex", "uFlipBgY", "uBgSize", "uAccent", "uVertical", "uLrcMode",
-            "uCardRect", "uCardRad", "uArtRect", "uArtRad", "uVolRect", "uRipple", "uScale",
-            "uCssScale", "uStageScale", "uStageCenter", "uStageOffsetY", "uCardAlpha", "uCardBlur",
-            "uLrcArtRect", "uLrcArtRad", "uLrcInnerArtRect", "uLrcInnerArtRad",
-            "uLrcMetaRect", "uLrcMetaRad", "uLrcZoom",
-            "uBackdropBlurTex", "uBackdropBlur12Tex", "uUseBackdropBlur", "uBackdropPass",
-            "uLrcEqRect", "uLrcEqRadius"
-        )
-        sceneLocations.clear()
-        names.forEach { sceneLocations[it] = GLES30.glGetUniformLocation(sceneProgram, it) }
-        GLES30.glUseProgram(sceneProgram)
-        GLES30.glUniform1i(loc("uCoverTex"), 0)
-        GLES30.glUniform1i(loc("uBgTex"), 0)
-        GLES30.glUniform1i(loc("uBackdropBlurTex"), 2)
-        GLES30.glUniform1i(loc("uBackdropBlur12Tex"), 3)
-        uniform1("uUseBackdropBlur", 0f)
-        uniform1("uBackdropPass", 0f)
-        uniform1("uFlipCoverY", 1f)
-        uniform1("uFlipBgY", 1f)
-        initialized = true
     }
 
     fun drawFrame(
@@ -1000,19 +1008,29 @@ class LiquidGlassShader {
     private fun uniform2(name: String, x: Float, y: Float) = GLES30.glUniform2f(loc(name), x, y)
 
     private fun link(vertex: String, fragment: String): Int {
-        val vs = compile(GLES30.GL_VERTEX_SHADER, vertex)
-        val fs = compile(GLES30.GL_FRAGMENT_SHADER, fragment)
-        val program = GLES30.glCreateProgram()
-        GLES30.glAttachShader(program, vs)
-        GLES30.glAttachShader(program, fs)
-        GLES30.glLinkProgram(program)
-        val status = IntArray(1)
-        GLES30.glGetProgramiv(program, GLES30.GL_LINK_STATUS, status, 0)
-        val log = GLES30.glGetProgramInfoLog(program)
-        GLES30.glDeleteShader(vs)
-        GLES30.glDeleteShader(fs)
-        check(status[0] == GLES30.GL_TRUE) { "OpenGL program link failed: $log" }
-        return program
+        val shaders = IntArray(2)
+        var linkedProgram = 0
+        try {
+            shaders[0] = compile(GLES30.GL_VERTEX_SHADER, vertex)
+            shaders[1] = compile(GLES30.GL_FRAGMENT_SHADER, fragment)
+            linkedProgram = GLES30.glCreateProgram()
+            check(linkedProgram != 0) { "OpenGL program allocation failed." }
+            GLES30.glAttachShader(linkedProgram, shaders[0])
+            GLES30.glAttachShader(linkedProgram, shaders[1])
+            GLES30.glLinkProgram(linkedProgram)
+            val status = IntArray(1)
+            GLES30.glGetProgramiv(linkedProgram, GLES30.GL_LINK_STATUS, status, 0)
+            val log = GLES30.glGetProgramInfoLog(linkedProgram)
+            check(status[0] == GLES30.GL_TRUE) { "OpenGL program link failed: $log" }
+            return linkedProgram
+        } catch (error: Throwable) {
+            if (linkedProgram != 0) runCatching { GLES30.glDeleteProgram(linkedProgram) }
+            throw error
+        } finally {
+            shaders.filter { it != 0 }.forEach { shader ->
+                runCatching { GLES30.glDeleteShader(shader) }
+            }
+        }
     }
 
     private fun compile(type: Int, source: String): Int {
@@ -1030,15 +1048,17 @@ class LiquidGlassShader {
     }
 
     fun release() {
-        if (!initialized) return
-        lrcRenderer?.release()
+        lrcRenderer?.let { renderer ->
+            runCatching { renderer.release() }
+        }
         lrcRenderer = null
-        GLES30.glDeleteProgram(sceneProgram)
-        GLES30.glDeleteProgram(overlayProgram)
+        if (sceneProgram != 0) GLES30.glDeleteProgram(sceneProgram)
+        if (overlayProgram != 0) GLES30.glDeleteProgram(overlayProgram)
         if (controlBlurProgram != 0) GLES30.glDeleteProgram(controlBlurProgram)
         if (introCompositeProgram != 0) GLES30.glDeleteProgram(introCompositeProgram)
-        GLES30.glDeleteVertexArrays(1, intArrayOf(vao), 0)
-        GLES30.glDeleteTextures(3, textures, 0)
+        if (vao != 0) GLES30.glDeleteVertexArrays(1, intArrayOf(vao), 0)
+        if (textures.any { it != 0 }) GLES30.glDeleteTextures(textures.size, textures, 0)
+        textures.fill(0)
         if (blurFramebuffers.any { it != 0 }) GLES30.glDeleteFramebuffers(2, blurFramebuffers, 0)
         if (blurTextures.any { it != 0 }) GLES30.glDeleteTextures(2, blurTextures, 0)
         if (backdropBlurFramebuffers.any { it != 0 }) {

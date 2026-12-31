@@ -252,47 +252,54 @@ class LrcPerspectiveRenderer(private val context: Context) {
 
     fun initialize() {
         if (initialized) return
-        font = InterFonts.load(context, 44f).bold
-        program = link(VERTEX_SHADER, FRAGMENT_SHADER)
-        uTextureLoc = GLES30.glGetUniformLocation(program, "uTexture")
-        uOpacityLoc = GLES30.glGetUniformLocation(program, "uOpacity")
-        uMvpLoc = GLES30.glGetUniformLocation(program, "uMvp")
-        blurProgram = link(BLUR_VERTEX_SHADER, BLUR_FRAGMENT_SHADER)
-        blurTextureLoc = GLES30.glGetUniformLocation(blurProgram, "uTexture")
-        blurPixelsLoc = GLES30.glGetUniformLocation(blurProgram, "uBlurPixels")
-        blurDirectionLoc = GLES30.glGetUniformLocation(blurProgram, "uBlurDirection")
-        blurStepLoc = GLES30.glGetUniformLocation(blurProgram, "uSampleStepPixels")
-
-        val arrays = IntArray(1)
-        GLES30.glGenVertexArrays(1, arrays, 0)
-        vao = arrays[0]
-        val buffers = IntArray(1)
-        GLES30.glGenBuffers(1, buffers, 0)
-        vbo = buffers[0]
-
-        val quad = floatArrayOf(
-            -1f, -1f, 0f, 0f, 1f,
-             1f, -1f, 0f, 1f, 1f,
-            -1f,  1f, 0f, 0f, 0f,
-             1f,  1f, 0f, 1f, 0f
-        )
-        val quadBuffer = ByteBuffer.allocateDirect(quad.size * 4)
-            .order(ByteOrder.nativeOrder())
-            .asFloatBuffer()
-            .apply {
-                put(quad)
-                position(0)
+        try {
+            font = InterFonts.load(context, 44f).bold
+            program = link(VERTEX_SHADER, FRAGMENT_SHADER)
+            uTextureLoc = GLES30.glGetUniformLocation(program, "uTexture")
+            uOpacityLoc = GLES30.glGetUniformLocation(program, "uOpacity")
+            uMvpLoc = GLES30.glGetUniformLocation(program, "uMvp")
+            blurProgram = link(BLUR_VERTEX_SHADER, BLUR_FRAGMENT_SHADER)
+            blurTextureLoc = GLES30.glGetUniformLocation(blurProgram, "uTexture")
+            blurPixelsLoc = GLES30.glGetUniformLocation(blurProgram, "uBlurPixels")
+            blurDirectionLoc = GLES30.glGetUniformLocation(blurProgram, "uBlurDirection")
+            blurStepLoc = GLES30.glGetUniformLocation(blurProgram, "uSampleStepPixels")
+    
+            val arrays = IntArray(1)
+            GLES30.glGenVertexArrays(1, arrays, 0)
+            vao = arrays[0]
+            val buffers = IntArray(1)
+            GLES30.glGenBuffers(1, buffers, 0)
+            vbo = buffers[0]
+    
+            val quad = floatArrayOf(
+                -1f, -1f, 0f, 0f, 1f,
+                 1f, -1f, 0f, 1f, 1f,
+                -1f,  1f, 0f, 0f, 0f,
+                 1f,  1f, 0f, 1f, 0f
+            )
+            val quadBuffer = ByteBuffer.allocateDirect(quad.size * 4)
+                .order(ByteOrder.nativeOrder())
+                .asFloatBuffer()
+                .apply {
+                    put(quad)
+                    position(0)
+                }
+    
+            GLES30.glBindVertexArray(vao)
+            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vbo)
+            GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, quad.size * 4, quadBuffer, GLES30.GL_STATIC_DRAW)
+            GLES30.glEnableVertexAttribArray(0)
+            GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, 5 * 4, 0)
+            GLES30.glEnableVertexAttribArray(1)
+            GLES30.glVertexAttribPointer(1, 2, GLES30.GL_FLOAT, false, 5 * 4, 3 * 4)
+            GLES30.glBindVertexArray(0)
+            initialized = true
+        } catch (error: Throwable) {
+            runCatching { release() }.onFailure { cleanupError ->
+                error.addSuppressed(cleanupError)
             }
-
-        GLES30.glBindVertexArray(vao)
-        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vbo)
-        GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, quad.size * 4, quadBuffer, GLES30.GL_STATIC_DRAW)
-        GLES30.glEnableVertexAttribArray(0)
-        GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, 5 * 4, 0)
-        GLES30.glEnableVertexAttribArray(1)
-        GLES30.glVertexAttribPointer(1, 2, GLES30.GL_FLOAT, false, 5 * 4, 3 * 4)
-        GLES30.glBindVertexArray(0)
-        initialized = true
+            throw error
+        }
     }
 
     fun drawFrame(
@@ -810,19 +817,29 @@ class LrcPerspectiveRenderer(private val context: Context) {
     }
 
     private fun link(vertex: String, fragment: String): Int {
-        val vs = compile(GLES30.GL_VERTEX_SHADER, vertex)
-        val fs = compile(GLES30.GL_FRAGMENT_SHADER, fragment)
-        val result = GLES30.glCreateProgram()
-        GLES30.glAttachShader(result, vs)
-        GLES30.glAttachShader(result, fs)
-        GLES30.glLinkProgram(result)
-        val status = IntArray(1)
-        GLES30.glGetProgramiv(result, GLES30.GL_LINK_STATUS, status, 0)
-        val log = GLES30.glGetProgramInfoLog(result)
-        GLES30.glDeleteShader(vs)
-        GLES30.glDeleteShader(fs)
-        check(status[0] == GLES30.GL_TRUE) { "T07/W18 shader link xətası: $log" }
-        return result
+        val shaders = IntArray(2)
+        var linkedProgram = 0
+        try {
+            shaders[0] = compile(GLES30.GL_VERTEX_SHADER, vertex)
+            shaders[1] = compile(GLES30.GL_FRAGMENT_SHADER, fragment)
+            linkedProgram = GLES30.glCreateProgram()
+            check(linkedProgram != 0) { "T07/W18 shader program ayırmaq mümkün olmadı." }
+            GLES30.glAttachShader(linkedProgram, shaders[0])
+            GLES30.glAttachShader(linkedProgram, shaders[1])
+            GLES30.glLinkProgram(linkedProgram)
+            val status = IntArray(1)
+            GLES30.glGetProgramiv(linkedProgram, GLES30.GL_LINK_STATUS, status, 0)
+            val log = GLES30.glGetProgramInfoLog(linkedProgram)
+            check(status[0] == GLES30.GL_TRUE) { "T07/W18 shader link xətası: $log" }
+            return linkedProgram
+        } catch (error: Throwable) {
+            if (linkedProgram != 0) runCatching { GLES30.glDeleteProgram(linkedProgram) }
+            throw error
+        } finally {
+            shaders.filter { it != 0 }.forEach { shader ->
+                runCatching { GLES30.glDeleteShader(shader) }
+            }
+        }
     }
 
     private fun compile(type: Int, source: String): Int {
@@ -840,14 +857,13 @@ class LrcPerspectiveRenderer(private val context: Context) {
     }
 
     fun release() {
-        if (!initialized) return
         cache.clear().forEach {
             GLES30.glDeleteTextures(1, intArrayOf(it.shadowTexture, it.sharpTexture), 0)
         }
-        GLES30.glDeleteProgram(program)
+        if (program != 0) GLES30.glDeleteProgram(program)
         if (blurProgram != 0) GLES30.glDeleteProgram(blurProgram)
-        if (blurFramebuffers.any { it != 0 }) GLES30.glDeleteFramebuffers(4, blurFramebuffers, 0)
-        if (blurTextures.any { it != 0 }) GLES30.glDeleteTextures(4, blurTextures, 0)
+        if (blurFramebuffers.any { it != 0 }) GLES30.glDeleteFramebuffers(blurFramebuffers.size, blurFramebuffers, 0)
+        if (blurTextures.any { it != 0 }) GLES30.glDeleteTextures(blurTextures.size, blurTextures, 0)
         blurFramebuffers.fill(0)
         blurTextures.fill(0)
         blurTargetWidth = 0
@@ -856,8 +872,8 @@ class LrcPerspectiveRenderer(private val context: Context) {
         blurSmallWidth = 0
         blurSmallHeight = 0
         blurProgram = 0
-        GLES30.glDeleteBuffers(1, intArrayOf(vbo), 0)
-        GLES30.glDeleteVertexArrays(1, intArrayOf(vao), 0)
+        if (vbo != 0) GLES30.glDeleteBuffers(1, intArrayOf(vbo), 0)
+        if (vao != 0) GLES30.glDeleteVertexArrays(1, intArrayOf(vao), 0)
         program = 0
         vao = 0
         vbo = 0

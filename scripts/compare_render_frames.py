@@ -11,7 +11,7 @@ import math
 from pathlib import Path
 from typing import Any
 
-from PIL import Image, ImageChops, ImageStat
+from PIL import Image, ImageChops, ImageFilter, ImageStat
 
 EXPECTED_SIZES = ((720, 1280), (1080, 1920), (1280, 720), (1920, 1080))
 
@@ -43,6 +43,8 @@ def _compare_converted(
     b: Image.Image,
     *,
     changed_threshold: int = 0,
+    regions: dict[str, list[int] | tuple[int, int, int, int]] | None = None,
+    window_size: int = 64,
 ) -> dict[str, Any]:
     """Compare images already converted to the same RGB/RGBA mode."""
     if a.size != b.size:
@@ -53,6 +55,8 @@ def _compare_converted(
         raise ValueError("Preconverted images must use the same RGB or RGBA mode.")
     if not 0 <= changed_threshold <= 255:
         raise ValueError("changed_threshold must be between 0 and 255")
+    if window_size <= 0:
+        raise ValueError("window_size must be positive")
 
     diff = ImageChops.difference(a, b)
     channels_a = a.split()
@@ -76,7 +80,71 @@ def _compare_converted(
         _global_ssim(x, y) for x, y in zip(channels_a, channels_b)
     ) / channel_count
 
-    return {
+    # Non-overlapping local windows prevent a large, unchanged background from
+    # masking a small but important text/icon mismatch in the global score.
+    local_scores: list[float] = []
+    worst_window: dict[str, int | float] | None = None
+    for top in range(0, a.height, window_size):
+        for left in range(0, a.width, window_size):
+            right = min(a.width, left + window_size)
+            bottom = min(a.height, top + window_size)
+            score = sum(
+                _global_ssim(
+                    channel_a.crop((left, top, right, bottom)),
+                    channel_b.crop((left, top, right, bottom)),
+                )
+                for channel_a, channel_b in zip(channels_a, channels_b)
+            ) / channel_count
+            local_scores.append(score)
+            if worst_window is None or score < worst_window["ssim"]:
+                worst_window = {
+                    "left": left,
+                    "top": top,
+                    "width": right - left,
+                    "height": bottom - top,
+                    "ssim": score,
+                }
+
+    # Edge metrics are calculated on grayscale edge maps. They supplement, but
+    # never replace, exact RGB/RGBA pixel metrics.
+    edge_a = a.convert("RGB").convert("L").filter(ImageFilter.FIND_EDGES)
+    edge_b = b.convert("RGB").convert("L").filter(ImageFilter.FIND_EDGES)
+    edge_diff = ImageChops.difference(edge_a, edge_b)
+    edge_histogram = edge_diff.histogram()
+    edge_changed_pixels = sum(edge_histogram[changed_threshold + 1:])
+    edge_mae = ImageStat.Stat(edge_diff).mean[0]
+
+    region_metrics: dict[str, dict[str, Any]] = {}
+    if regions is not None:
+        if not isinstance(regions, dict):
+            raise ValueError("regions must be a JSON object mapping names to [x, y, width, height].")
+        for name, rectangle in regions.items():
+            if not isinstance(name, str) or not name.strip():
+                raise ValueError("Every region must have a non-empty string name.")
+            if (
+                not isinstance(rectangle, (list, tuple))
+                or len(rectangle) != 4
+                or any(type(value) is not int for value in rectangle)
+            ):
+                raise ValueError(f"Region {name!r} must be [x, y, width, height] integers.")
+            left, top, region_width, region_height = rectangle
+            right = left + region_width
+            bottom = top + region_height
+            if (
+                left < 0 or top < 0 or region_width <= 0 or region_height <= 0
+                or right > a.width or bottom > a.height
+            ):
+                raise ValueError(
+                    f"Region {name!r} is outside image bounds {a.width}x{a.height}."
+                )
+            region_metrics[name] = _compare_converted(
+                a.crop((left, top, right, bottom)),
+                b.crop((left, top, right, bottom)),
+                changed_threshold=changed_threshold,
+                window_size=window_size,
+            )
+
+    result = {
         "width": a.width,
         "height": a.height,
         "pixels": total_pixels,
@@ -89,8 +157,19 @@ def _compare_converted(
         "max_channel_error": max_channel.getextrema()[1],
         "psnr_db": psnr,
         "ssim_global": global_ssim,
-        "ssim_note": "Global image-level SSIM; not a local/windowed SSIM score.",
+        "ssim_local_mean": sum(local_scores) / len(local_scores),
+        "ssim_local_min": min(local_scores),
+        "ssim_local_windows": len(local_scores),
+        "ssim_local_window_size": window_size,
+        "ssim_local_worst_window": worst_window,
+        "edge_changed_pixels": edge_changed_pixels,
+        "edge_changed_percent": (edge_changed_pixels / total_pixels) * 100.0,
+        "edge_mae": edge_mae,
+        "ssim_note": "ssim_global is full-frame; ssim_local_* are non-overlapping window scores.",
     }
+    if region_metrics:
+        result["regions"] = region_metrics
+    return result
 
 
 def compare_images(
@@ -99,12 +178,16 @@ def compare_images(
     *,
     ignore_alpha: bool = False,
     changed_threshold: int = 0,
+    regions: dict[str, list[int] | tuple[int, int, int, int]] | None = None,
+    window_size: int = 64,
 ) -> dict[str, Any]:
     """Return image-difference metrics. Inputs are never resized."""
     mode = "RGB" if ignore_alpha else "RGBA"
     a = reference.convert(mode)
     b = rendered.convert(mode)
-    return _compare_converted(a, b, changed_threshold=changed_threshold)
+    return _compare_converted(
+        a, b, changed_threshold=changed_threshold, regions=regions, window_size=window_size
+    )
 
 
 def compare_files(
@@ -114,6 +197,8 @@ def compare_files(
     ignore_alpha: bool = False,
     changed_threshold: int = 0,
     expected_size: tuple[int, int] | None = None,
+    regions: dict[str, list[int] | tuple[int, int, int, int]] | None = None,
+    window_size: int = 64,
 ) -> tuple[dict[str, Any], Image.Image]:
     with Image.open(reference_path) as reference_image, Image.open(rendered_path) as rendered_image:
         reference_image.load()
@@ -127,7 +212,11 @@ def compare_files(
         reference = reference_image.convert(mode)
         rendered = rendered_image.convert(mode)
         metrics = _compare_converted(
-            reference, rendered, changed_threshold=changed_threshold
+            reference,
+            rendered,
+            changed_threshold=changed_threshold,
+            regions=regions,
+            window_size=window_size,
         )
         diff = ImageChops.difference(reference, rendered).copy()
         return metrics, diff
@@ -163,6 +252,17 @@ def main() -> int:
         help="Count a pixel as changed only when max channel error exceeds this value",
     )
     parser.add_argument("--diff-out", type=Path, help="Write a 4x amplified difference image")
+    parser.add_argument(
+        "--ssim-window",
+        type=int,
+        default=64,
+        help="Non-overlapping local SSIM window size in pixels (default: 64)",
+    )
+    parser.add_argument(
+        "--regions",
+        type=Path,
+        help="JSON file mapping region names to [x, y, width, height] rectangles",
+    )
     parser.add_argument("--json", action="store_true", help="Print metrics as JSON")
     parser.add_argument(
         "--require-exact",
@@ -172,12 +272,15 @@ def main() -> int:
     args = parser.parse_args()
 
     try:
+        regions = json.loads(args.regions.read_text(encoding="utf-8")) if args.regions else None
         metrics, diff = compare_files(
             args.reference,
             args.rendered,
             ignore_alpha=args.ignore_alpha,
             changed_threshold=args.changed_threshold,
             expected_size=args.expect,
+            regions=regions,
+            window_size=args.ssim_window,
         )
     except (OSError, ValueError) as error:
         parser.error(str(error))
@@ -204,6 +307,20 @@ def main() -> int:
             f"PSNR: {metrics['psnr_db']:.4f} dB | "
             f"global SSIM: {metrics['ssim_global']:.8f}"
         )
+        print(
+            f"Local SSIM: mean={metrics['ssim_local_mean']:.8f}, "
+            f"min={metrics['ssim_local_min']:.8f} "
+            f"({metrics['ssim_local_windows']} windows)"
+        )
+        print(
+            f"Edge differences: {metrics['edge_changed_pixels']} / {metrics['pixels']} "
+            f"({metrics['edge_changed_percent']:.6f}%), edge MAE={metrics['edge_mae']:.6f}"
+        )
+        if metrics.get("regions"):
+            print("Region metrics: " + ", ".join(
+                f"{name}={values['changed_pixels']} changed, local SSIM min={values['ssim_local_min']:.8f}"
+                for name, values in metrics["regions"].items()
+            ))
         print(metrics["ssim_note"])
         if args.diff_out:
             print(f"Difference image: {args.diff_out}")

@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from compare_render_frames import compare_images
 
@@ -49,6 +49,42 @@ class CompareRenderFramesTests(unittest.TestCase):
         self.assertEqual(0, thresholded["changed_pixels"])
         self.assertFalse(thresholded["exact_match"])
         self.assertEqual(1, compare_images(reference, rendered, changed_threshold=1)["changed_pixels"])
+
+    def test_local_ssim_and_named_regions_reveal_small_text_mismatch(self) -> None:
+        reference = Image.new("RGB", (128, 128), (0, 0, 0))
+        rendered = reference.copy()
+        ImageDraw.Draw(rendered).rectangle((5, 5, 20, 20), fill=(255, 255, 255))
+
+        metrics = compare_images(
+            reference,
+            rendered,
+            regions={
+                "text": [0, 0, 32, 32],
+                "unchanged_background": [64, 64, 64, 64],
+            },
+        )
+
+        self.assertLess(metrics["ssim_local_min"], 1.0)
+        self.assertGreater(metrics["ssim_local_mean"], metrics["ssim_local_min"])
+        self.assertEqual(4, metrics["ssim_local_windows"])
+        self.assertFalse(metrics["regions"]["text"]["exact_match"])
+        self.assertTrue(metrics["regions"]["unchanged_background"]["exact_match"])
+        self.assertEqual(0, metrics["regions"]["unchanged_background"]["changed_pixels"])
+
+    def test_edge_metrics_detect_shifted_line(self) -> None:
+        reference = Image.new("RGB", (32, 32), (0, 0, 0))
+        rendered = reference.copy()
+        ImageDraw.Draw(reference).line((8, 2, 8, 29), fill=(255, 255, 255), width=1)
+        ImageDraw.Draw(rendered).line((9, 2, 9, 29), fill=(255, 255, 255), width=1)
+
+        metrics = compare_images(reference, rendered)
+        self.assertGreater(metrics["edge_changed_pixels"], 0)
+        self.assertGreater(metrics["edge_mae"], 0.0)
+
+    def test_region_outside_image_bounds_is_rejected(self) -> None:
+        image = Image.new("RGB", (8, 8), (0, 0, 0))
+        with self.assertRaisesRegex(ValueError, "outside image bounds"):
+            compare_images(image, image.copy(), regions={"invalid": [-1, 0, 2, 2]})
 
 
 if __name__ == "__main__":

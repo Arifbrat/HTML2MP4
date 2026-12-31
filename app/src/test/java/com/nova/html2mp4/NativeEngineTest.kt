@@ -360,6 +360,14 @@ class NativeEngineTest {
     }
 
     @Test
+    fun muxSampleAllocationRejectsNegativeAndOversizedSamples() {
+        assertTrue(isMuxSampleSizeSafe(8L * 1024L * 1024L))
+        assertTrue(isMuxSampleSizeSafe(MAX_MUX_SAMPLE_BYTES))
+        assertFalse(isMuxSampleSizeSafe(MAX_MUX_SAMPLE_BYTES + 1L))
+        assertFalse(isMuxSampleSizeSafe(-1L))
+    }
+
+    @Test
     fun lrcPreviousLineIsNotSelectedAtClipStart() {
         assertTrue(!shouldUsePreviousLrcLine(1, 0.0, 0.0, 0.05, 0.0, 2.15, 0.21))
         assertTrue(shouldUsePreviousLrcLine(1, 3.8, 4.0, 4.05, 0.0, 2.15, 0.21))

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import hashlib
 import re
 import sys
 
@@ -11,6 +12,7 @@ MAIN = ROOT / "app" / "src" / "main"
 JAVA = MAIN / "java" / "com" / "nova" / "html2mp4"
 ASSETS = MAIN / "assets"
 MANIFEST = MAIN / "AndroidManifest.xml"
+REFERENCE_SHA256 = "c4b5319cd07307046e9c839bb8679a48e5e18e10ce9564a1412a04b1702b911c"
 
 REQUIRED_FILES = (
     "MainActivity.kt",
@@ -28,6 +30,9 @@ REQUIRED_FILES = (
     "OverlayRenderer.kt",
     "OfflineExportEngine.kt",
     "ExportService.kt",
+    "HdrToneMapping.kt",
+    "PreviewAudioFeatureLoader.kt",
+    "TimeFormat.kt",
 )
 FORBIDDEN = (
     "MediaProjection",
@@ -162,7 +167,15 @@ def main() -> int:
         if missing:
             fail(name + " daxilində tələblər çatışmır: " + ", ".join(missing))
 
-    reference = (ROOT / "Referans.html").read_text(encoding="utf-8")
+    reference_path = ROOT / "Referans.html"
+    reference_bytes = reference_path.read_bytes()
+    reference_sha256 = hashlib.sha256(reference_bytes).hexdigest()
+    if reference_sha256 != REFERENCE_SHA256:
+        fail(
+            "Referans.html dəyişib: gözlənilən SHA-256 " + REFERENCE_SHA256 +
+            ", faktiki " + reference_sha256
+        )
+    reference = reference_bytes.decode("utf-8")
     timeline = (JAVA / "ExactTimeline.kt").read_text(encoding="utf-8")
     timing_constants = ("INTRO_DUR", "OUTRO_DUR", "AUDIO_FADE_OUT", "INTRO_GATHER_T", "INTRO_OPEN_T")
     for name in timing_constants:
@@ -200,6 +213,7 @@ def main() -> int:
 
     print("Native project structural validation passed.")
     print("Validated " + str(len(REQUIRED_FILES)) + " Kotlin files, shader, Inter font, and manifest.")
+    print("Referans.html SHA-256 verified: " + reference_sha256)
     print("lintDebug and assembleDebug remain mandatory CI gates.")
     return 0
 
