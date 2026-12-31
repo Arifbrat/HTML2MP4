@@ -8,8 +8,6 @@ import math
 from pathlib import Path
 from typing import Any
 
-from PIL import Image, ImageEnhance
-
 from compare_render_frames import compare_files
 
 

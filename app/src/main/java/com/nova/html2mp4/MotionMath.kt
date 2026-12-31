@@ -1,5 +1,7 @@
 package com.nova.html2mp4
 
+import kotlin.math.pow
+
 internal object MotionMath {
     private fun normalize(start: Double, end: Double, value: Double): Double {
         if (!start.isFinite() || !end.isFinite() || !value.isFinite() || start == end) {

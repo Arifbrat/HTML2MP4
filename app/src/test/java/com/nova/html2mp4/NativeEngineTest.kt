@@ -685,7 +685,8 @@ class NativeEngineTest {
         assertEquals(0f, lrcZoomProgressAt(21.1, 20.0), 0.0001f)
         assertEquals(0f, lrcZoomProgressAt(5.0, 0.0), 0.0001f)
         assertEquals(lrcZoomProgressAt(0.5, 0.5), lrcZoomProgressAt(0.5, 0.5), 0.0001f)
-        assertEquals(0f, lrcZoomProgressAt(0.76, 0.5), 0.0001f)
+        assertTrue(lrcZoomProgressAt(0.76, 0.5) > 0f)
+        assertEquals(0f, lrcZoomProgressAt(1.6, 0.5), 0.0001f)
     }
 
     @Test
