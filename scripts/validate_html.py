@@ -235,14 +235,14 @@ def main() -> int:
     media_parsers = (JAVA / "MediaParsers.kt").read_text(encoding="utf-8")
 
     def integer_product_constant(source: str, name: str) -> int:
-        expression = r"([0-9]+(?:\s*\*\s*[0-9]+)*)"
+        expression = r"([0-9]+[lL]?(?:\s*\*\s*[0-9]+[lL]?)*)"
         match = re.search(
             r"\bconst\s+(?:val\s+)?" + re.escape(name) + r"\s*=\s*" + expression,
             source
         )
         if match is None:
             fail(name + " byte-limit sabiti Referans.html/Kotlin mənbəyində tapılmadı.")
-        factors = [int(part.strip()) for part in match.group(1).split("*")]
+        factors = [int(part.strip().rstrip("lL")) for part in match.group(1).split("*")]
         result = 1
         for factor in factors:
             result *= factor
