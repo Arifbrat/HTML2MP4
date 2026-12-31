@@ -99,7 +99,7 @@ class ExportService : Service() {
         }
 
         val config = runCatching {
-            ExportConfig.fromIntent(intent, filesDir).validated(context.filesDir)
+            ExportConfig.fromIntent(intent, filesDir).validated(filesDir)
         }.getOrElse {
             sendTerminalStatus(run, STATE_FAILED, 0, 0, it.message ?: "Parametrlər düzgün deyil.", null)
             updateNotification(it.message ?: "İxrac parametrləri düzgün deyil", null, finished = true)
