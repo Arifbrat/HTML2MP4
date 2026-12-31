@@ -246,7 +246,7 @@ class AudioTrackProcessor(
             val decoderInfo = MediaCodec.BufferInfo()
             val encoderInfo = MediaCodec.BufferInfo()
             val decodeEntireSourceForDuration = timeline.config.clipDurationSec <= 0.0
-            val decoderEosDeadline = SystemClock.elapsedRealtime() + AUDIO_SOURCE_EOS_TIMEOUT_MS
+            val decodeGuard = PcmDecodeTimeoutGuard(totalTimeoutMs = AUDIO_SOURCE_EOS_TIMEOUT_MS, inactivityTimeoutMs = 60_000L)
             var lastEncodedAudioPts = -1L
             var primingOffsetUs = 0L
             var primingOffsetSet = false
@@ -456,10 +456,10 @@ class AudioTrackProcessor(
             val inputBufferTimeoutUs = 10_000L
             while (!decoderEos) {
                 if (cancelled()) throw CancellationException("İxrac ləğv edildi.")
-                if (decodeEntireSourceForDuration &&
-                    SystemClock.elapsedRealtime() >= decoderEosDeadline
-                ) {
-                    throw IOException("Audio decoder EOS-a 180 saniyə ərzində çatmadı; VBR müddəti etibarlı ölçülmədi.")
+                if (decodeEntireSourceForDuration) {
+                    decodeGuard.failureMessage()?.let {
+                        throw IOException("Audio decoder EOS-a vaxtında çatmadı: $it")
+                    }
                 }
                 var didWork = false
                 val inputIndex = if (!inputEos) {
@@ -477,6 +477,7 @@ class AudioTrackProcessor(
                         decoder.queueInputBuffer(inputIndex, 0, size, extractor.sampleTime.coerceAtLeast(0L), 0)
                         extractor.advance()
                     }
+                    decodeGuard.markProgress()
                     didWork = true
                 }
 
@@ -487,6 +488,7 @@ class AudioTrackProcessor(
                         outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                             // PcmDecoderStream refreshes format values from decoder.outputFormat
                             // for every decoded output buffer.
+                            decodeGuard.markProgress()
                             didWork = true
                         }
                         outputIndex >= 0 -> {
@@ -495,6 +497,7 @@ class AudioTrackProcessor(
                             val eos = decoderInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
                             decoder.releaseOutputBuffer(outputIndex, false)
                             if (eos) decoderEos = true
+                            decodeGuard.markProgress()
                             didWork = true
                         }
                         else -> break

@@ -259,7 +259,7 @@ class OfflineExportEngine(
             val joinedOutput = File.createTempFile("offline-joined-", ".mp4", context.cacheDir)
                 .also { joinedFile = it }
             if (config.bgIsVideo && config.bgUri != null) {
-                bgReader = BgVideoFrameReader(context, config.bgUri, 768, isOfflineExport = true)
+                bgReader = BgVideoFrameReader(context, config.bgUri, BackgroundVideoDecodeConfig.OFFLINE_EXPORT_MAX_EDGE, isOfflineExport = true)
             }
 
             val audioUri = config.audioUri ?: throw IllegalArgumentException("Musiqi faylı seçilməyib.")

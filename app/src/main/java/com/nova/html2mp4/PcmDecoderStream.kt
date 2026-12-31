@@ -5,12 +5,33 @@ import android.media.MediaCodec
 import android.media.MediaFormat
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import android.os.SystemClock
 
 /**
  * Shared decoder-output adapter used by preview EQ analysis and offline AAC export.
  * It owns PTS continuity, PCM format decoding, channel fold-down, resampling and
  * the eight-sample cross-buffer history.
  */
+internal class PcmDecodeTimeoutGuard(
+    private val totalTimeoutMs: Long,
+    private val inactivityTimeoutMs: Long,
+    private val startedAtMs: Long = SystemClock.elapsedRealtime()
+) {
+    private var lastProgressAtMs = startedAtMs
+
+    fun markProgress(nowMs: Long = SystemClock.elapsedRealtime()) {
+        lastProgressAtMs = nowMs
+    }
+
+    fun failureMessage(nowMs: Long = SystemClock.elapsedRealtime()): String? = when {
+        nowMs - startedAtMs >= totalTimeoutMs ->
+            "Audio decoder total processing time exceeded ${totalTimeoutMs} ms."
+        nowMs - lastProgressAtMs >= inactivityTimeoutMs ->
+            "Audio decoder made no progress for ${inactivityTimeoutMs} ms."
+        else -> null
+    }
+}
+
 internal fun shouldSkipPcmBufferBeforeClip(bufferEndUs: Double, clipStartUs: Long): Boolean =
     bufferEndUs <= clipStartUs.toDouble()
 

@@ -59,12 +59,17 @@ internal fun backgroundVideoFrameSlotUs(
  * Call initializeGl() only after the export/preview EGL context is current, and
  * releaseGl() before that context is destroyed.
  */
+internal object BackgroundVideoDecodeConfig {
+    const val HTML_PARITY_MAX_EDGE = 384
+    const val OFFLINE_EXPORT_MAX_EDGE = 768
+}
+
 internal fun isEmptyVideoEosBuffer(size: Int, eos: Boolean): Boolean = size == 0 && eos
 
 class BgVideoFrameReader(
     context: Context,
     private val uri: Uri,
-    private val maxEdge: Int = 384,
+    private val maxEdge: Int = BackgroundVideoDecodeConfig.HTML_PARITY_MAX_EDGE,
     private val isOfflineExport: Boolean = false
 ) : AutoCloseable {
     private val appContext = context.applicationContext
@@ -568,7 +573,7 @@ class BgVideoFrameReader(
         if (outputTransfer == null && HdrToneMapping.isHdrTransfer(sourceColorTransfer)) {
             Log.w("HTML2MP4", "Decoder output format omitted COLOR_TRANSFER; using source metadata and accepted SDR request as fallback.")
         }
-        val toneMapRequestApplied = inputTransferRequest == MediaFormat.COLOR_TRANSFER_SDR_VIDEO
+        val toneMapRequestApplied = outputTransfer == MediaFormat.COLOR_TRANSFER_SDR_VIDEO
         toneMapTransfer = if (
             HdrToneMapping.shouldToneMap(sourceColorTransfer, resolvedOutputTransfer, toneMapRequestApplied)
         ) {

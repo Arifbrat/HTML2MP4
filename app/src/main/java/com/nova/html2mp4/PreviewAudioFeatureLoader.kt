@@ -7,6 +7,8 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
 import android.util.Log
+import android.os.SystemClock
+import java.io.IOException
 import kotlin.math.floor
 import kotlin.math.max
 
@@ -62,6 +64,7 @@ internal class PreviewAudioFeatureLoader(context: Context) {
         val maxSamples = (analysisDurationSec * ExactTimeline.AUDIO_SAMPLE_RATE).toLong()
             .coerceIn(1L, MAX_PREVIEW_DURATION_SEC.toLong() * ExactTimeline.AUDIO_SAMPLE_RATE)
         val decoderInfo = MediaCodec.BufferInfo()
+        val decodeGuard = PcmDecodeTimeoutGuard(totalTimeoutMs = 180_000L, inactivityTimeoutMs = 60_000L)
 
         fun checkCancelled() {
             if (cancelled() || Thread.currentThread().isInterrupted) {
@@ -147,6 +150,7 @@ internal class PreviewAudioFeatureLoader(context: Context) {
 
             while (!decoderEos && nextSampleFrame < maxSamples) {
                 checkCancelled()
+                decodeGuard.failureMessage()?.let { throw IOException(it) }
                 var didWork = false
                 if (!inputEos) {
                     val inputIndex = decoder!!.dequeueInputBuffer(10_000)
@@ -164,6 +168,7 @@ internal class PreviewAudioFeatureLoader(context: Context) {
                             decoder!!.queueInputBuffer(inputIndex, 0, size, extractor.sampleTime.coerceAtLeast(0L), 0)
                             extractor.advance()
                         }
+                        decodeGuard.markProgress()
                         didWork = true
                     }
                 }
@@ -174,6 +179,7 @@ internal class PreviewAudioFeatureLoader(context: Context) {
                         outputIndex == MediaCodec.INFO_TRY_AGAIN_LATER -> break
                         outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                             // PcmDecoderStream reads the latest decoder output format per buffer.
+                            decodeGuard.markProgress()
                             didWork = true
                         }
                         outputIndex >= 0 -> {
@@ -182,6 +188,7 @@ internal class PreviewAudioFeatureLoader(context: Context) {
                             val eos = decoderInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
                             decoder!!.releaseOutputBuffer(outputIndex, false)
                             if (eos) decoderEos = true
+                            decodeGuard.markProgress()
                             didWork = true
                         }
                         else -> break
