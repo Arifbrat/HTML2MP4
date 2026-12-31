@@ -1784,6 +1784,8 @@ class MainActivity : androidx.activity.ComponentActivity() {
                     previewStartPending = false
                     previewPlaybackConfirmedAt = 0L
                     previewPlaying = false
+                    listenOnlyMode = false
+                    previewRenderer?.setSuppressFx(false)
                     handler.removeCallbacks(previewTick)
                     previewTimeSec = 0.0
                     currentPosition?.setText(formatTime(0.0))
@@ -2233,12 +2235,15 @@ class MainActivity : androidx.activity.ComponentActivity() {
             val safeCover = savedCover.takeIf { isRestoredMediaUriValid(it) }
             val safeBg = savedBg.takeIf { isRestoredMediaUriValid(it) }
             val safeLrc = savedLrc.takeIf { isRestoredMediaUriValid(it) }
-            val id3 = if (safeAudio != null && (safeCover == null || !restoreTitleEdited || !restoreArtistEdited)) {
+            val restoreCoverWasCleared = preferences.getBoolean("coverCleared", false)
+            val needsId3TitleArtist = !restoreTitleEdited || !restoreArtistEdited
+            val needsId3Cover = safeCover == null && !restoreCoverWasCleared
+            val id3 = if (safeAudio != null && (needsId3TitleArtist || needsId3Cover)) {
                 runCatching { MediaParsers.readId3(this@MainActivity, safeAudio) }.getOrNull()
             } else null
             val restoredCover = if (safeCover != null) {
                 runCatching { decodePreviewBitmap(safeCover, 1024) }.getOrNull()
-            } else if (preferences.getBoolean("coverCleared", false)) {
+            } else if (restoreCoverWasCleared) {
                 null
             } else id3?.cover
             val restoredBg = if (safeBg != null && !savedBgIsVideo) {
@@ -2249,6 +2254,9 @@ class MainActivity : androidx.activity.ComponentActivity() {
                     MediaParsers.readLrc(contentResolver, it, File(filesDir, "selected-media"))
                 }.getOrDefault(emptyList())
             } ?: emptyList()
+            val restoredBgName = safeBg?.let {
+                runCatching { mediaImportRepository.queryDisplayName(it) }.getOrDefault(it.lastPathSegment ?: "background")
+            }
             runOnUiThread {
                 if (isFinishing || isDestroyed || audioUri != savedAudio || coverUri != savedCover ||
                     bgUri != savedBg || lrcUri != savedLrc
@@ -2287,7 +2295,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 bgLabel?.text = if (safeBg == null) {
                     "Arxa fon seçilməyib"
                 } else {
-                    displayName(safeBg) + if (savedBgIsVideo) " · video" else " · şəkil"
+                    (restoredBgName ?: displayName(safeBg)) + if (savedBgIsVideo) " · video" else " · şəkil"
                 }
                 previewRenderer?.updateConfig(previewTickConfig ?: ExportConfig(), lyrics)
                 updateSeekBounds(computePreviewDurationSec())
