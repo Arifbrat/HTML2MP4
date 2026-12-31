@@ -16,6 +16,7 @@ import android.media.MediaMetadataRetriever
 import android.media.MediaMuxer
 import android.net.Uri
 import android.opengl.EGL14
+import android.opengl.GLES30
 import android.opengl.EGLConfig
 import android.opengl.EGLContext
 import android.opengl.EGLDisplay
@@ -533,7 +534,7 @@ class OfflineExportEngine(
         val pts = LongArray(timeline.totalFrames)
         val info = MediaCodec.BufferInfo()
         val hasLrc = lyrics.isNotEmpty()
-        val preCodecCapturePrefs = if (BuildConfig.DEBUG) {
+        val preCodecCapturePrefs = if ((context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
             context.getSharedPreferences("html2mp4_debug", Context.MODE_PRIVATE)
         } else null
         val preCodecCaptureStart = preCodecCapturePrefs?.getInt("precodec_start_frame", 0)?.coerceAtLeast(0) ?: 0
