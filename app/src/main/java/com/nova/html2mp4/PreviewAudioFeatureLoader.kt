@@ -9,7 +9,6 @@ import android.net.Uri
 import android.util.Log
 import kotlin.math.floor
 import kotlin.math.max
-import kotlin.math.max
 
 /**
  * Decodes the selected local audio file to PCM on a worker thread and builds
@@ -19,6 +18,7 @@ import kotlin.math.max
  * preview does not request microphone access.
  */
 internal const val MAX_PREVIEW_CLIP_START_SEC = 36_000.0
+internal const val MAX_PREVIEW_DURATION_SEC = 600.0
 
 internal fun effectivePreviewAnalysisDurationSec(
     requestedDurationSec: Double,
@@ -203,10 +203,6 @@ internal class PreviewAudioFeatureLoader(context: Context) {
             runCatching { decoder?.release() }
             runCatching { extractor.release() }
         }
-    }
-
-    companion object {
-        private const val MAX_PREVIEW_DURATION_SEC = 600.0
     }
 
     private fun MediaFormat.intOr(key: String, fallback: Int): Int =
