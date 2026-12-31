@@ -818,7 +818,10 @@ class MainActivity : androidx.activity.ComponentActivity() {
             renderer.updateTime(previewTimeSec, previewPlaying)
         }
         if (audioUri != null && mediaPlayer == null) runCatching { resetPreviewPlayer() }
-        if (audioUri != null) scheduleAudioFeatureLoad(audioUri!!, readClipStart(), readDurationSec())
+        val requestedAnalysisDuration = readDurationSec()
+        if (audioUri != null && requestedAnalysisDuration.isFinite()) {
+            scheduleAudioFeatureLoad(audioUri!!, readClipStart(), requestedAnalysisDuration)
+        }
         if (isResumedState) resumePreviewSurface()
     }
 
