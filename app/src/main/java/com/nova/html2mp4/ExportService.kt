@@ -317,18 +317,19 @@ class ExportService : Service() {
             activeRun?.also { run ->
                 run.stoppedByTimeout = true
                 run.cancelled.set(true)
-                if (run.started) run.future?.cancel(true)
-                // Keep a not-yet-started Future queued: it must observe cancellation
-                // and execute finishRun() instead of leaving isExporting stuck.
+                run.future?.cancel(true)
+                run.executor.shutdownNow()
                 sendTerminalStatus(
                     run, STATE_FAILED, 0, 0,
                     "Android ixrac üçün vaxt limitini tətbiq etdi; natamam fayllar təmizlənəcək.",
                     null
                 )
+                activeRun = null
+                isExporting = false
             }
         }
         updateNotification("İxrac vaxt limiti ilə dayandırıldı", null, finished = true)
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopForeground(STOP_FOREGROUND_DETACH)
         stopSelf(timedOutRun?.serviceStartId ?: startId)
     }
 
@@ -337,9 +338,7 @@ class ExportService : Service() {
             activeRun?.also {
                 it.cancelled.set(true)
                 if (it.started) it.future?.cancel(true)
-                // shutdown() preserves a queued task so it can observe cancellation
-                // and execute its finally block instead of leaving isExporting stuck.
-                it.executor.shutdown()
+                it.executor.shutdownNow()
             }
         }
         if (run != null) {
