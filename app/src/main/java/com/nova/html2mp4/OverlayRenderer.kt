@@ -824,7 +824,7 @@ class OverlayRenderer(context: Context) {
         fxCanvas = null
         introDissolveBitmap?.recycle()
         introDissolveBitmap = null
-        introDissolveCacheKey = 0
+        introDissolveCacheKey = null
         overlayBitmap?.recycle()
         overlayBitmap = null
         overlayCanvas = null
