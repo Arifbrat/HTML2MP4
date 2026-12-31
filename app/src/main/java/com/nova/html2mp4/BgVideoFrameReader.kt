@@ -68,7 +68,7 @@ class BgVideoFrameReader(
     private val isOfflineExport: Boolean = false
 ) : AutoCloseable {
     private val appContext = context.applicationContext
-    private val retriever = MediaMetadataRetriever()
+    private var retriever: MediaMetadataRetriever? = null
     val durationSec: Double
     private val rotation: Int
 
@@ -120,15 +120,17 @@ class BgVideoFrameReader(
             require(isAllowedMediaUriScheme(uri.scheme)) {
                 "Dəstəklənməyən video URI sxemi: ${uri.scheme}"
             }
+            val initialRetriever = MediaMetadataRetriever()
+            retriever = initialRetriever
             if (uri.scheme == "file") {
                 val selectedRoot = java.io.File(appContext.filesDir, "selected-media")
                 val selectedFile = java.io.File(uri.path ?: throw IllegalArgumentException("Fon videosunun yolu tapılmadı."))
                 require(isCanonicalFileWithinRoot(selectedFile, selectedRoot)) {
                     "file:// video URI-si yalnız tətbiqin selected-media qovluğundakı mövcud fayla aid ola bilər."
                 }
-                retriever.setDataSource(selectedFile.absolutePath)
-            } else retriever.setDataSource(appContext, uri)
-            val metadataDuration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                initialRetriever.setDataSource(selectedFile.absolutePath)
+            } else initialRetriever.setDataSource(appContext, uri)
+            val metadataDuration = initialRetriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                 ?.toDoubleOrNull()?.div(1000.0) ?: 0.0
             durationSec = if (metadataDuration > 0.0) metadataDuration else runCatching {
                 val durationExtractor = MediaExtractor()
@@ -164,10 +166,11 @@ class BgVideoFrameReader(
                     it
                 )
             }.getOrDefault(0.0)
-            rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
+            rotation = initialRetriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
                 ?.toIntOrNull()?.let { ((it % 360) + 360) % 360 } ?: 0
         } catch (error: Throwable) {
-            runCatching { retriever.release() }
+            retriever?.let { runCatching { it.release() } }
+            retriever = null
             throw error
         }
     }
@@ -279,11 +282,14 @@ class BgVideoFrameReader(
             codec.start()
             if (sdrToneMapRequested) {
                 val acceptedRequest = runCatching {
-                    codec.inputFormat.getInteger(MediaFormat.KEY_COLOR_TRANSFER_REQUEST)
+                    codec.outputFormat.getInteger(MediaFormat.KEY_COLOR_TRANSFER_REQUEST)
                 }.getOrNull()
                 sdrToneMapRequested = acceptedRequest == MediaFormat.COLOR_TRANSFER_SDR_VIDEO
             }
             updateDecodedColorInfo(runCatching { codec.outputFormat }.getOrNull())
+            // Hardware decoding is ready; the metadata retriever is now only needed by fallback.
+            retriever?.let { runCatching { it.release() } }
+            retriever = null
 
             fboTexture = IntArray(1).also { GLES30.glGenTextures(1, it, 0) }[0]
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, fboTexture)
@@ -609,8 +615,30 @@ class BgVideoFrameReader(
         }, handler)
     }
 
+    private fun metadataRetriever(): MediaMetadataRetriever {
+        retriever?.let { return it }
+        val created = MediaMetadataRetriever()
+        try {
+            if (uri.scheme == "file") {
+                val selectedRoot = java.io.File(appContext.filesDir, "selected-media")
+                val selectedFile = java.io.File(uri.path ?: throw IllegalArgumentException("Fon videosunun yolu tapılmadı."))
+                require(isCanonicalFileWithinRoot(selectedFile, selectedRoot)) {
+                    "file:// video URI-si yalnız tətbiqin selected-media qovluğundakı mövcud fayla aid ola bilər."
+                }
+                created.setDataSource(selectedFile.absolutePath)
+            } else {
+                created.setDataSource(appContext, uri)
+            }
+            retriever = created
+            return created
+        } catch (error: Throwable) {
+            runCatching { created.release() }
+            throw error
+        }
+    }
+
     private fun fallbackFrameAt(slotUs: Long): Bitmap? {
-        val frame = retriever.getFrameAtTime(slotUs, MediaMetadataRetriever.OPTION_CLOSEST)
+        val frame = metadataRetriever().getFrameAtTime(slotUs, MediaMetadataRetriever.OPTION_CLOSEST)
             ?: return cachedFallbackFrame
         var working: Bitmap? = null
         try {
@@ -707,7 +735,8 @@ class BgVideoFrameReader(
         cachedFallbackSlot = Long.MIN_VALUE
         cachedSlot = Long.MIN_VALUE
         releaseDecoder()
-        runCatching { retriever.release() }
+        retriever?.let { runCatching { it.release() } }
+        retriever = null
     }
 
     private fun link(vertex: String, fragment: String): Int {
