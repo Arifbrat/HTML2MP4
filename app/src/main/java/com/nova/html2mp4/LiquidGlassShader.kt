@@ -35,11 +35,14 @@ internal fun referenceBackdropDownsampleFactor(width: Int, height: Int): Int =
     if (min(width, height) >= 1080) 4 else 2
 
 internal fun gaussianBlurSigmaInTargetPixels(
-    sigmaCssPx: Float,
+    blurCssPx: Float,
     cssScale: Float,
     downsampleFactor: Int
-): Float = sigmaCssPx.coerceAtLeast(0f) * cssScale.coerceAtLeast(0f) /
+): Float = 0.5f * blurCssPx.coerceAtLeast(0f) * cssScale.coerceAtLeast(0f) /
     downsampleFactor.coerceAtLeast(1)
+
+internal fun backgroundTextureFlipY(isHardwareVideo: Boolean): Float =
+    if (isHardwareVideo) 0f else 1f
 
 internal fun gaussianBlurTapStep(sigmaTargetPx: Float): Float =
     sigmaTargetPx.coerceAtLeast(0.5f) / 4f
@@ -291,6 +294,7 @@ class LiquidGlassShader {
         uniform2("uRes", width.toFloat(), height.toFloat())
         uniform2("uCoverSize", coverTexW, coverTexH)
         uniform2("uBgSize", bgTexW, bgTexH)
+        uniform1("uFlipBgY", backgroundTextureFlipY(backgroundTextureId != 0))
         uniform1("uTime", timeSec.toFloat())
         GLES30.glUniform3f(loc("uAccent"), palette.vec[0], palette.vec[1], palette.vec[2])
         uniform1("uVertical", if (config.formatMode == VideoFormatMode.PORTRAIT_916) 1f else 0f)
@@ -462,16 +466,19 @@ class LiquidGlassShader {
             drawOverlayPass(
                 textures[2], blurPixels, 1f, 0f, blurFramebuffers[0],
                 blurSmallWidth, blurSmallHeight, 1f
-            )
+            ,
+        flipY = true)
             drawOverlayPass(
                 blurTextures[0], blurPixels, 0f, 1f, blurFramebuffers[1],
                 blurSmallWidth, blurSmallHeight, 1f / downsampleFactor
-            )
+            ,
+        flipY = true)
             compositeTexture = blurTextures[1]
         }
         GLES30.glEnable(GLES30.GL_BLEND)
         GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA)
-        drawOverlayPass(compositeTexture, 0f, 0f, 0f, 0, width, height, 1f)
+        drawOverlayPass(compositeTexture, 0f, 0f, 0f, 0, width, height, 1f,
+        flipY = true)
         GLES30.glDisable(GLES30.GL_BLEND)
         GLES30.glBindVertexArray(0)
         if (debugBuild) check(GLES30.glGetError() == GLES30.GL_NO_ERROR) { "OpenGL frame render xətası." }
@@ -637,29 +644,33 @@ class LiquidGlassShader {
             1f, flipY = false
         )
 
-        val blurScale = 2f / factor
-        val blurPixels12 = 12f * cssScale
-        val blurPixels14 = 14f * cssScale
+        val blurScale = 1f / factor
+        val blurPixels12 = 28f * cssScale
+        val blurPixels14 = 28f * cssScale
         drawOverlayPass(
             backdropBlurTextures[0], blurPixels12, 1f, 0f,
             backdropBlurFramebuffers[1], backdropSmallWidth, backdropSmallHeight,
             blurScale
-        )
+        ,
+        flipY = true)
         drawOverlayPass(
             backdropBlurTextures[1], blurPixels12, 0f, 1f,
             backdropBlurFramebuffers[2], backdropSmallWidth, backdropSmallHeight,
             blurScale
-        )
+        ,
+        flipY = true)
         drawOverlayPass(
             backdropBlurTextures[0], blurPixels14, 1f, 0f,
             backdropBlurFramebuffers[1], backdropSmallWidth, backdropSmallHeight,
             blurScale
-        )
+        ,
+        flipY = true)
         drawOverlayPass(
             backdropBlurTextures[1], blurPixels14, 0f, 1f,
             backdropBlurFramebuffers[3], backdropSmallWidth, backdropSmallHeight,
             blurScale
-        )
+        ,
+        flipY = true)
 
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
         GLES30.glViewport(0, 0, width, height)
@@ -699,27 +710,31 @@ class LiquidGlassShader {
             backdropBlurFramebuffers[0], backdropSmallWidth, backdropSmallHeight,
             1f, flipY = false
         )
-        val blurScale = 2f / factor
+        val blurScale = 1f / factor
         drawOverlayPass(
             backdropBlurTextures[0], 12f * cssScale, 1f, 0f,
             backdropBlurFramebuffers[1], backdropSmallWidth, backdropSmallHeight,
             blurScale
-        )
+        ,
+        flipY = true)
         drawOverlayPass(
             backdropBlurTextures[1], 12f * cssScale, 0f, 1f,
             backdropBlurFramebuffers[2], backdropSmallWidth, backdropSmallHeight,
             blurScale
-        )
+        ,
+        flipY = true)
         drawOverlayPass(
             backdropBlurTextures[0], 14f * cssScale, 1f, 0f,
             backdropBlurFramebuffers[1], backdropSmallWidth, backdropSmallHeight,
             blurScale
-        )
+        ,
+        flipY = true)
         drawOverlayPass(
             backdropBlurTextures[1], 14f * cssScale, 0f, 1f,
             backdropBlurFramebuffers[3], backdropSmallWidth, backdropSmallHeight,
             blurScale
-        )
+        ,
+        flipY = true)
 
         drawOverlayPass(
             sceneTargetTexture[0], 0f, 0f, 0f, 0,
@@ -830,7 +845,7 @@ class LiquidGlassShader {
         uniform1("uCardAlpha", 1f)
         uniform1("uCardBlur", 0f)
         uniform1("uUseBackdropBlur", if (hasLrc) 1f else 0f)
-        bindSceneInputTextures(backgroundTextureId = 0, useCustomBg = false)
+        bindSceneInputTextures(useCustomBg, backgroundTextureId)
         if (hasLrc) {
             GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, backdropBlurTextures[3])
@@ -868,7 +883,8 @@ class LiquidGlassShader {
         GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA)
         drawOverlayPass(
             textures[2], 0f, 0f, 0f, sceneTargetFramebuffer[0], width, height, 1f
-        )
+        ,
+        flipY = true)
         GLES30.glDisable(GLES30.GL_BLEND)
 
         val blurPixels = (cardBlur * cssScale).coerceIn(0f, 48f)
@@ -880,20 +896,36 @@ class LiquidGlassShader {
                 backdropBlurFramebuffers[0], backdropSmallWidth, backdropSmallHeight,
                 1f, flipY = false
             )
-            val blurScale = 2f / factor
+            val blurScale = 1f / factor
             drawOverlayPass(
                 backdropBlurTextures[0], blurPixels, 1f, 0f,
                 backdropBlurFramebuffers[1], backdropSmallWidth, backdropSmallHeight,
                 blurScale
-            )
+            ,
+        flipY = true)
             drawOverlayPass(
                 backdropBlurTextures[1], blurPixels, 0f, 1f,
                 backdropBlurFramebuffers[0], backdropSmallWidth, backdropSmallHeight,
                 blurScale
-            )
+            ,
+        flipY = true)
         }
 
-        val sourceRect = RectF(classic?.cardRect ?: lrcLayout!!.portalRect)
+        val sourceRect = if (classic != null) {
+            RectF(classic.cardRect)
+        } else {
+            val layout = lrcLayout!!
+            val lyricHalfHeight = layout.lyricLineHeight * max(1, lyricRowCount) * 0.5f
+            RectF(layout.artRect).apply {
+                union(layout.metaRect)
+                union(
+                    layout.lyricZoneLeft,
+                    layout.lyricCenterY - lyricHalfHeight,
+                    layout.lyricZoneLeft + layout.lyricZoneWidth,
+                    layout.lyricCenterY + lyricHalfHeight
+                )
+            }
+        }
         val padCss = if (hasLrc) 144f else 180f
         val padPx = max(padCss * cssScale, blurPixels * 3f)
         sourceRect.inset(-padPx, -padPx)
@@ -904,7 +936,7 @@ class LiquidGlassShader {
         val maskCenterY = stageCenterGlY + (sourceCenterGlY - stageCenterGlY) * stageScale + offsetGlY
         val maskWidth = sourceRect.width() * 0.5f * stageScale
         val maskHeight = sourceRect.height() * 0.5f * stageScale
-        val baseRadius = classic?.cardRad ?: lrcLayout!!.portalRad
+        val baseRadius = classic?.cardRad ?: lrcLayout!!.metaRad
         val maskRadius = (baseRadius + padPx) * stageScale
 
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
@@ -946,7 +978,7 @@ class LiquidGlassShader {
         outputWidth: Int,
         outputHeight: Int,
         blurScale: Float,
-        flipY: Boolean = true
+        flipY: Boolean
     ) {
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, framebufferId)
         GLES30.glViewport(0, 0, outputWidth, outputHeight)
@@ -967,9 +999,13 @@ class LiquidGlassShader {
         val ratio = min(1.0, maxEdge.toDouble() / max(source.width, source.height).coerceAtLeast(1))
         val w = max(1, (source.width * ratio).roundToInt())
         val h = max(1, (source.height * ratio).roundToInt())
-        val scaled = if (w != source.width || h != source.height) {
-            Bitmap.createScaledBitmap(source, w, h, true)
+        val argbSource = if (source.config != Bitmap.Config.ARGB_8888) {
+            source.copy(Bitmap.Config.ARGB_8888, false)
+                ?: throw IllegalArgumentException("Bitmap ARGB_8888 çevrilə bilmədi.")
         } else source
+        val scaled = if (w != argbSource.width || h != argbSource.height) {
+            Bitmap.createScaledBitmap(argbSource, w, h, true)
+        } else argbSource
         try {
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, id)
             GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 4)
@@ -977,7 +1013,8 @@ class LiquidGlassShader {
             if (mipmap) GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
             return Pair(w.toFloat(), h.toFloat())
         } finally {
-            if (scaled !== source && !scaled.isRecycled) scaled.recycle()
+            if (scaled !== argbSource && !scaled.isRecycled) scaled.recycle()
+            if (argbSource !== source && !argbSource.isRecycled) argbSource.recycle()
         }
     }
 

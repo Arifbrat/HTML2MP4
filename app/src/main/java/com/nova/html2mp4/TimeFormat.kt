@@ -5,7 +5,9 @@ import kotlin.math.roundToLong
 
 internal object TimeFormat {
     fun parse(value: String): Double {
-        val parts = value.trim().split(":")
+        val trimmed = value.trim()
+        if (trimmed.startsWith("-")) return Double.NaN
+        val parts = trimmed.split(":")
         val parsed = when (parts.size) {
             1 -> parts[0].replace(',', '.').toDoubleOrNull()
             2 -> {

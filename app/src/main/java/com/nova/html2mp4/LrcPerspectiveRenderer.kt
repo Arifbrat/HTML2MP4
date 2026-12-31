@@ -170,14 +170,12 @@ internal class ByteBoundedLruCache<K, V>(
     fun get(key: K): V? = entries[key]
 
     fun put(key: K, value: V): List<V> {
+        val weight = sizeOf(value).coerceAtLeast(0L)
+        if (weight !in 1L..maxBytes) return listOf(value)
         val evicted = ArrayList<V>()
         entries.remove(key)?.let {
             currentBytes -= sizeOf(it).coerceAtLeast(0L)
             evicted += it
-        }
-        val weight = sizeOf(value).coerceAtLeast(0L)
-        require(weight in 1L..maxBytes) {
-            "LRC texture cache entry exceeds its byte budget."
         }
         entries[key] = value
         currentBytes += weight
@@ -213,7 +211,7 @@ class LrcPerspectiveRenderer(private val context: Context) {
         val byteSize: Long
     )
 
-    private val cache = ByteBoundedLruCache<String, WordTexture>(56L * 1024L * 1024L) { it.byteSize }
+    private val cache = ByteBoundedLruCache<String, WordTexture>(24L * 1024L * 1024L) { it.byteSize }
     private var currentBlurPx = 0f
     private var program = 0
     private var vao = 0

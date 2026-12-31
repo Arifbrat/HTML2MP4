@@ -427,8 +427,20 @@ void main() {
     if (uUseBackdropBlur > 0.5) {
       float eqDistance = sdRoundedBox(px - uLrcEqRect.xy, uLrcEqRect.zw, uLrcEqRadius);
       float eqMask = 1.0 - smoothstep(-aa, aa, eqDistance);
-      vec3 eqBackdrop = texture(uBackdropBlur12Tex, px / max(uRes, vec2(1.0))).rgb;
-      col = mix(col, eqBackdrop, eqMask);
+      vec2 eqUv = clamp(
+        (px - (uLrcEqRect.xy - uLrcEqRect.zw)) / max(2.0 * uLrcEqRect.zw, vec2(1.0)),
+        0.0, 1.0
+      );
+      float gradientT = clamp(dot(eqUv - 0.5, normalize(vec2(-0.94, 0.342))) + 0.5, 0.0, 1.0);
+      vec3 eqGradient = mix(
+        vec3(12.0, 16.0, 26.0) / 255.0,
+        vec3(29.0, 34.0, 49.0) / 255.0,
+        gradientT
+      );
+      vec3 eqGlass = mix(cssSaturate(col, 1.60), eqGradient, 0.48);
+      float eqBorder = 1.0 - smoothstep(0.0, max(1.0, aa * 1.5), abs(eqDistance));
+      eqGlass = mix(eqGlass, vec3(0.66, 0.76, 0.88), eqBorder * 0.22);
+      col = mix(col, eqGlass, eqMask);
     }
   }
 

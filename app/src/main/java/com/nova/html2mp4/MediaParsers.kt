@@ -71,19 +71,17 @@ internal fun isVideoMagicBytes(header: ByteArray): Boolean {
         fun brandAt(offset: Int): String =
             String(header, offset, 4, StandardCharsets.US_ASCII)
         val majorBrand = brandAt(8)
-        if (majorBrand in imageBrands) {
-            false
-        } else {
-            val brands = buildList {
-                add(majorBrand)
-                var offset = 16
-                while (offset + 4 <= header.size) {
-                    add(brandAt(offset))
-                    offset += 4
-                }
+        val brands = buildList {
+            add(majorBrand)
+            var offset = 16
+            while (offset + 4 <= header.size) {
+                add(brandAt(offset))
+                offset += 4
             }
-            brands.any { it in videoBrands }
         }
+        val containsImageBrand = brands.any { it in imageBrands }
+        val containsVideoBrand = brands.any { it in videoBrands }
+        !containsImageBrand && containsVideoBrand
     } else false
     val ebml = header.size >= 4 &&
         (header[0].toInt() and 0xFF) == 0x1A &&
