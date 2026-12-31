@@ -115,6 +115,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
     @Volatile private var bgUri: Uri? = null
     @Volatile private var lrcUri: Uri? = null
     private var bgIsVideo = false
+    private var coverCleared = false
     private var selectedDuration = 30.0
     private var themeMode = ThemeMode.ARCTIC
     private var formatMode = VideoFormatMode.PORTRAIT_916
@@ -248,6 +249,8 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 runCatching { mediaPlayer?.setVolume(0f, 0f) }
                 runCatching { mediaPlayer?.pause() }
                 previewAudioComplete = true
+                listenOnlyMode = false
+                previewRenderer?.setSuppressFx(false)
             }
             currentPosition?.setText(formatTime(previewTimeSec))
             previewRenderer?.updateTime(previewTimeSec, true)
@@ -637,7 +640,9 @@ class MainActivity : androidx.activity.ComponentActivity() {
         content.addView(actionRow("Albom şəkli", coverStatus, "ŞƏKİL SEÇ") { launchPicker(PICK_COVER) })
         content.addView(pillButton("Albom şəklini sil  ×") {
             coverUri = null
+            coverCleared = true
             coverBitmap = null
+            preferences.edit().putBoolean("coverCleared", true).apply()
             previewRenderer?.setBitmaps(null, bgBitmap)
             coverLabel?.text = "Albom şəkli seçilməyib"
             updatePreviewConfig()
@@ -762,8 +767,10 @@ class MainActivity : androidx.activity.ComponentActivity() {
             updateLiveSummary()
         }
         observeField(durationField) {
-            val parsed = durationField.text.toString().replace(',', '.').toDoubleOrNull()
-            if (parsed != null && parsed.isFinite() && parsed in 0.0..3600.0) selectedDuration = parsed
+            val raw = durationField.text.toString().trim()
+            val parsed = raw.replace(',', '.').toDoubleOrNull()
+            if (raw.isEmpty()) selectedDuration = 0.0
+            else if (parsed != null && parsed.isFinite() && parsed in 0.0..3600.0) selectedDuration = parsed
             updatePreviewConfig()
             updateLiveSummary()
         }
@@ -1198,7 +1205,10 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 val eq = if (activePlaying) {
                     val featureIndex = (t * ExactTimeline.FPS).toInt().coerceAtLeast(0)
                     val features = audioFeatures
-                    if (audioFeaturesUri == cfg.audioUri && featureIndex in features.indices) {
+                    if (audioFeaturesUri == cfg.audioUri &&
+                        kotlin.math.abs(audioFeaturesClipStartSec - cfg.clipStartSec) < 0.01 &&
+                        featureIndex in features.indices
+                    ) {
                         features[featureIndex]
                     } else {
                         EqFrame(floatArrayOf(0.24f, 0.44f, 0.64f, 0.44f, 0.24f), 0f)
@@ -1664,6 +1674,8 @@ class MainActivity : androidx.activity.ComponentActivity() {
         when (requestCode) {
             PICK_AUDIO -> {
                 audioUri = uri
+                coverCleared = false
+                preferences.edit().putBoolean("coverCleared", false).apply()
                 userEditedTitle = false
                 userEditedArtist = false
                 previewRecoveryRunnable?.let { handler.removeCallbacks(it) }
@@ -1698,6 +1710,8 @@ class MainActivity : androidx.activity.ComponentActivity() {
             }
             PICK_COVER -> {
                 val bitmap = prepared.bitmap ?: throw IOException("Albom şəkli hazırlanmadı.")
+                coverCleared = false
+                preferences.edit().putBoolean("coverCleared", false).apply()
                 coverUri = uri
                 updateCoverBitmap(bitmap)
                 coverLabel?.setText(originalName)
@@ -2061,6 +2075,8 @@ class MainActivity : androidx.activity.ComponentActivity() {
         previewStartPending = false
         previewPlaybackConfirmedAt = 0L
         previewPlaying = false
+        listenOnlyMode = false
+        previewRenderer?.setSuppressFx(false)
         handler.removeCallbacks(previewTick)
         runCatching { if (mediaPlayer?.isPlaying == true) mediaPlayer?.pause() }
         releasePreviewAudioFocus()
@@ -2202,9 +2218,14 @@ class MainActivity : androidx.activity.ComponentActivity() {
     }.getOrDefault(false)
 
     private fun updatePreviewConfig() {
-        val updatedConfig = buildConfig(false)
+        val parsedConfig = buildConfig(false)
+        val newClipStart = parsedConfig.clipStartSec.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
+        val clipDuration = parsedConfig.clipDurationSec.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
+        val updatedConfig = parsedConfig.copy(
+            clipStartSec = newClipStart,
+            clipDurationSec = clipDuration
+        )
         val oldClipStart = previewClipStartCacheSec
-        val newClipStart = updatedConfig.clipStartSec.coerceAtLeast(0.0)
         val clipStartChanged = kotlin.math.abs(newClipStart - oldClipStart) >= 0.005
         if (clipStartChanged) {
             val maxPreviewTime = if (previewTrackDurationSec > 0.0) {
@@ -2231,11 +2252,8 @@ class MainActivity : androidx.activity.ComponentActivity() {
         previewClipStartCacheSec = newClipStart
         previewTickConfig = updatedConfig
         previewRenderer?.updateConfig(updatedConfig, lyrics)
-        val requestedDuration = readDurationSec()
-        if (requestedDuration.isFinite()) {
-            audioUri?.let { uri ->
-                scheduleAudioFeatureLoad(uri, newClipStart, requestedDuration)
-            }
+        if (parsedConfig.clipDurationSec.isFinite()) {
+            audioUri?.let { uri -> scheduleAudioFeatureLoad(uri, newClipStart, clipDuration) }
         }
         updateSeekBounds(computePreviewDurationSec())
         previewSurface?.requestRender()
@@ -2249,6 +2267,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
     private fun restoreState() {
         audioUri = restoredMediaUri("audioUri")
         coverUri = restoredMediaUri("coverUri")
+        coverCleared = preferences.getBoolean("coverCleared", false)
         bgUri = restoredMediaUri("bgUri")
         lrcUri = restoredMediaUri("lrcUri")
         bgIsVideo = preferences.getBoolean("bgIsVideo", false)
@@ -2278,6 +2297,8 @@ class MainActivity : androidx.activity.ComponentActivity() {
             } else null
             val restoredCover = if (safeCover != null) {
                 runCatching { decodePreviewBitmap(safeCover, 1024) }.getOrNull()
+            } else if (preferences.getBoolean("coverCleared", false)) {
+                null
             } else id3?.cover
             val restoredBg = if (safeBg != null && !savedBgIsVideo) {
                 runCatching { decodePreviewBitmap(safeBg, 768) }.getOrNull()
@@ -2322,6 +2343,11 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 previewTickConfig = buildConfig(false)
                 previewClipStartCacheSec = previewTickConfig?.clipStartSec ?: 0.0
                 previewRenderer?.setBitmaps(coverBitmap, bgBitmap)
+                bgLabel?.text = if (safeBg == null) {
+                    "Arxa fon seçilməyib"
+                } else {
+                    displayName(safeBg) + if (savedBgIsVideo) " · video" else " · şəkil"
+                }
                 previewRenderer?.updateConfig(previewTickConfig ?: ExportConfig(), lyrics)
                 updateSeekBounds(computePreviewDurationSec())
                 if (safeAudio != null) {
@@ -2347,6 +2373,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
             .putString("audioUri", audioUri?.toString())
             .putString("coverUri", coverUri?.toString())
             .putString("bgUri", bgUri?.toString())
+            .putBoolean("coverCleared", coverCleared)
             .putString("lrcUri", lrcUri?.toString())
             .putBoolean("bgIsVideo", bgIsVideo)
             .putFloat(
@@ -2433,8 +2460,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
             }
         }
         button.setOnClickListener {
-            if (!repeated) changeStart(delta)
-            updatePreviewConfig()
+            if (!repeated) changeStart(delta) else updatePreviewConfig()
         }
         button.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(view: View) {}
