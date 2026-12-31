@@ -981,7 +981,7 @@ class OverlayRenderer(context: Context) {
         textPaint.isAntiAlias = true
         textPaint.isSubpixelText = true
         textPaint.textSize = layout.artistSize
-        textPaint.typeface = InterFonts.load(appContext, layout.artistSize).regular
+        textPaint.typeface = InterFonts.load(appContext, layout.artistSize / s).regular
         textPaint.color = Color.argb(189, 232, 240, 248) // var(--muted) rgba(232,240,248,.74)
         val artistDisplay = TextUtils.ellipsize(cfg.artist, textPaint, textMaxW, TextUtils.TruncateAt.END).toString()
         val artistFm = textPaint.fontMetrics

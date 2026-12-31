@@ -695,7 +695,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
         content.addView(sectionTitle("04  ·  Önizləmə və vaxt"))
         content.addView(text("Musiqinin başlama saniyəsini 0.01s dəqiqliklə seçin.", 12, MUTED))
         content.addView(text("Başlanğıc vaxtı", 11, MUTED), margin(2, 5, 0, 0))
-        val startField = editField("Başlanğıc vaxtı (MM:SS.cc)", formatTimeCentiseconds(readClipStart())).apply {
+        val startField = editField("Başlanğıc vaxtı (MM:SS.cc)", formatTime(readClipStart())).apply {
             setRawInputType(InputType.TYPE_CLASS_TEXT)
             keyListener = DigitsKeyListener.getInstance("0123456789:.,")
         }
@@ -709,7 +709,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
         stepRow.addView(plusStep, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(6) })
         stepRow.addView(pillButton("Cari yeri götür") {
             val seconds = mediaPlayer?.currentPosition?.div(1000.0) ?: previewTimeSec
-            startField.setText(formatTimeCentiseconds(seconds))
+            startField.setText(formatTime(seconds))
         }, LinearLayout.LayoutParams(0, dp(48), 1.3f))
         content.addView(startField)
         content.addView(stepRow, margin(0, 8, 0, 8))
@@ -2042,7 +2042,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
 
     private fun changeStart(delta: Double) {
         val next = (readClipStart() + delta).coerceAtLeast(0.0)
-        startEdit?.setText(formatTimeCentiseconds(next))
+        startEdit?.setText(formatTime(next))
     }
 
     private fun buildConfig(validate: Boolean): ExportConfig {
