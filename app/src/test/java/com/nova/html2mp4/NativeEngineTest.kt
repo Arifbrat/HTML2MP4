@@ -1009,10 +1009,10 @@ class NativeEngineTest {
     fun hdrMissingOutputTransferDoesNotTreatAnEchoedRequestAsConfirmedSdr() {
         assertEquals(
             6,
-            HdrToneMapping.resolveOutputTransfer(6, null, HdrToneMapping.TRANSFER_SDR)
+            HdrToneMapping.resolveOutputTransfer(6, null)
         )
-        assertEquals(6, HdrToneMapping.resolveOutputTransfer(6, null, null))
-        assertEquals(3, HdrToneMapping.resolveOutputTransfer(6, 3, null))
+        assertEquals(6, HdrToneMapping.resolveOutputTransfer(6, null))
+        assertEquals(3, HdrToneMapping.resolveOutputTransfer(6, 3))
     }
 
     @Test

@@ -561,17 +561,12 @@ class BgVideoFrameReader(
                 runCatching { it.getInteger(MediaFormat.KEY_COLOR_TRANSFER) }.getOrNull()
             } else null
         }
-        val inputTransferRequest = format?.let {
-            if (it.containsKey(MediaFormat.KEY_COLOR_TRANSFER_REQUEST)) {
-                runCatching { it.getInteger(MediaFormat.KEY_COLOR_TRANSFER_REQUEST) }.getOrNull()
-            } else null
-        }
         val resolvedOutputTransfer = HdrToneMapping.resolveOutputTransfer(
-            sourceColorTransfer, outputTransfer, inputTransferRequest
+            sourceColorTransfer, outputTransfer
         )
         val outputStandard = format?.getIntegerOrNull(MediaFormat.KEY_COLOR_STANDARD)
         if (outputTransfer == null && HdrToneMapping.isHdrTransfer(sourceColorTransfer)) {
-            Log.w("HTML2MP4", "Decoder output format omitted COLOR_TRANSFER; using source metadata and accepted SDR request as fallback.")
+            Log.w("HTML2MP4", "Decoder output format omitted COLOR_TRANSFER; retaining source HDR metadata and applying GLES tone mapping.")
         }
         val toneMapRequestApplied = outputTransfer == MediaFormat.COLOR_TRANSFER_SDR_VIDEO
         toneMapTransfer = if (

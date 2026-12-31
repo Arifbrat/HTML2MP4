@@ -34,11 +34,10 @@ internal object HdrToneMapping {
 
     fun resolveOutputTransfer(
         sourceTransfer: Int?,
-        reportedOutputTransfer: Int?,
-        inputTransferRequest: Int?
+        reportedOutputTransfer: Int?
     ): Int? {
-        // A request echoed by outputFormat does not prove the decoder really converted
-        // its pixels. Only an explicit output COLOR_TRANSFER=SDR is authoritative.
+        // Only an explicit output COLOR_TRANSFER value is authoritative. An echoed
+        // KEY_COLOR_TRANSFER_REQUEST is not proof that the decoder converted the pixels.
         return reportedOutputTransfer ?: sourceTransfer
     }
 
