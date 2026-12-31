@@ -6,14 +6,14 @@ import kotlin.math.max
 import kotlin.math.min
 
 class ExactTimeline(
-    config: ExportConfig,
-    trackDurationSec: Double
+    rawConfig: ExportConfig,
+    rawTrackDurationSec: Double
 ) {
-    val config: ExportConfig = config.copy(
-        clipStartSec = config.clipStartSec.takeIf { it.isFinite() } ?: 0.0,
-        clipDurationSec = config.clipDurationSec.takeIf { it.isFinite() } ?: 0.0
+    val config: ExportConfig = rawConfig.copy(
+        clipStartSec = rawConfig.clipStartSec.takeIf { it.isFinite() } ?: 0.0,
+        clipDurationSec = rawConfig.clipDurationSec.takeIf { it.isFinite() } ?: 0.0
     )
-    val trackDurationSec: Double = trackDurationSec.takeIf { it.isFinite() } ?: 0.0
+    val trackDurationSec: Double = rawTrackDurationSec.takeIf { it.isFinite() } ?: 0.0
     companion object {
         const val FPS = 60
         const val INTRO_DUR = 2.15
