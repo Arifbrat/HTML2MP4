@@ -880,6 +880,16 @@ class NativeEngineTest {
     }
 
     @Test
+    fun lrcTextureCacheRejectsAnOversizedGlyphBeforeItCanBeReturnedAsDeleted() {
+        val cache = ByteBoundedLruCache<String, Int>(4L) { it.toLong() }
+        val failure = runCatching { cache.put("too-large", 5) }.exceptionOrNull()
+        assertTrue(failure is IllegalArgumentException)
+        assertEquals(null, cache.get("too-large"))
+        assertEquals(0L, cache.currentBytes)
+        assertEquals(0, cache.size)
+    }
+
+    @Test
     fun lrcTexturePaddingTracksScaledGaussianShadowExtent() {
         assertTrue(lrcGlyphTexturePaddingPx(1f) >= 8)
         assertTrue(lrcGlyphTexturePaddingPx(3f) > lrcGlyphTexturePaddingPx(1f))

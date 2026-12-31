@@ -109,6 +109,10 @@ REQUIRED_MARKERS = {
         "-260.0 * scale",
         "perspective",
         "drawFrame",
+        "Math.multiplyExact",
+        "cache.maxBytes",
+        "texture[0] != 0",
+        "cache.get(key) === item",
     ),
     "FxOverlayRenderer.kt": (
         "drawIntro",

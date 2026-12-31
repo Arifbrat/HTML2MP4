@@ -176,12 +176,11 @@ internal class ByteBoundedLruCache<K, V>(
             evicted += it
         }
         val weight = sizeOf(value).coerceAtLeast(0L)
-        if (weight > 0L && weight <= maxBytes) {
-            entries[key] = value
-            currentBytes += weight
-        } else {
-            evicted += value
+        require(weight in 1L..maxBytes) {
+            "LRC texture cache entry exceeds its byte budget."
         }
+        entries[key] = value
+        currentBytes += weight
         val iterator = entries.entries.iterator()
         while (currentBytes > maxBytes && iterator.hasNext()) {
             val item = iterator.next()
@@ -732,6 +731,13 @@ class LrcPerspectiveRenderer(private val context: Context) {
         val sharpPad = 3
         val sharpWidth = max(1, ceil(rawWidth).toInt() + sharpPad * 2)
         val sharpHeight = max(1, rawHeight + sharpPad * 2)
+        val estimatedTextureBytes = Math.addExact(
+            Math.multiplyExact(Math.multiplyExact(shadowBitmapWidth.toLong(), shadowBitmapHeight.toLong()), 4L),
+            Math.multiplyExact(Math.multiplyExact(sharpWidth.toLong(), sharpHeight.toLong()), 4L)
+        )
+        require(estimatedTextureBytes in 1L..cache.maxBytes) {
+            "LRC glyph texture exceeds the 56 MiB GPU cache budget after word wrapping."
+        }
 
         // Rasterize the broad accent/depth shadows at 50% linear resolution.
         val shadowRasterScale = lrcShadowRasterScale(scale)
@@ -782,21 +788,36 @@ class LrcPerspectiveRenderer(private val context: Context) {
 
         fun uploadGlyphLayer(bitmap: Bitmap): Int {
             val texture = IntArray(1)
-            GLES30.glGenTextures(1, texture, 0)
-            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texture[0])
-            GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 4)
-            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
-            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
-            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
-            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
-            GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bitmap, 0)
-            return texture[0]
+            try {
+                GLES30.glGenTextures(1, texture, 0)
+                check(texture[0] != 0) { "LRC glyph texture allocation failed." }
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texture[0])
+                GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 4)
+                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
+                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+                GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bitmap, 0)
+                return texture[0]
+            } catch (error: Throwable) {
+                if (texture[0] != 0) runCatching { GLES30.glDeleteTextures(1, texture, 0) }
+                throw error
+            }
         }
 
-        val shadowTexture = uploadGlyphLayer(shadowBitmap)
-        val sharpTexture = uploadGlyphLayer(sharpBitmap)
-        shadowBitmap.recycle()
-        sharpBitmap.recycle()
+        var shadowTexture = 0
+        var sharpTexture = 0
+        try {
+            shadowTexture = uploadGlyphLayer(shadowBitmap)
+            sharpTexture = uploadGlyphLayer(sharpBitmap)
+        } catch (error: Throwable) {
+            if (shadowTexture != 0) runCatching { GLES30.glDeleteTextures(1, intArrayOf(shadowTexture), 0) }
+            if (sharpTexture != 0) runCatching { GLES30.glDeleteTextures(1, intArrayOf(sharpTexture), 0) }
+            throw error
+        } finally {
+            if (!shadowBitmap.isRecycled) shadowBitmap.recycle()
+            if (!sharpBitmap.isRecycled) sharpBitmap.recycle()
+        }
 
         val item = WordTexture(
             shadowTexture = shadowTexture,
@@ -806,12 +827,19 @@ class LrcPerspectiveRenderer(private val context: Context) {
             shadowBitmapHeight = shadowHeight.toFloat(),
             sharpBitmapWidth = sharpWidth.toFloat(),
             sharpBitmapHeight = sharpHeight.toFloat(),
-            byteSize = shadowBitmapWidth.toLong() * shadowBitmapHeight * 4L +
-                sharpWidth.toLong() * sharpHeight * 4L
+            byteSize = estimatedTextureBytes
         )
-        // Delete both GPU layers for every evicted or over-budget word.
-        cache.put(key, item).forEach { evicted ->
-            GLES30.glDeleteTextures(1, intArrayOf(evicted.shadowTexture, evicted.sharpTexture), 0)
+        val evicted = try {
+            cache.put(key, item)
+        } catch (error: Throwable) {
+            GLES30.glDeleteTextures(2, intArrayOf(shadowTexture, sharpTexture), 0)
+            throw error
+        }
+        // The byte preflight guarantees this new glyph remains cached; only older
+        // entries can be evicted. Never return texture handles deleted by the cache.
+        check(cache.get(key) === item) { "New LRC glyph was not retained by its bounded cache." }
+        evicted.forEach { old ->
+            GLES30.glDeleteTextures(2, intArrayOf(old.shadowTexture, old.sharpTexture), 0)
         }
         return item
     }
