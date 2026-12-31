@@ -1299,8 +1299,9 @@ class LiquidGlassShader {
                     px - uMaskRect.xy, uMaskRect.zw, uMaskRadius
                 );
                 float mask = 1.0 - smoothstep(-1.0, 1.0, distanceToMask);
-                vec3 color = texture(uSource, uv).rgb;
-                outColor = vec4(color, mask * clamp(uAlpha, 0.0, 1.0));
+                vec4 layer = texture(uSource, uv);
+                float alpha = mask * clamp(uAlpha, 0.0, 1.0) * layer.a;
+                outColor = vec4(layer.rgb * mask * clamp(uAlpha, 0.0, 1.0), alpha);
             }"""
         private const val OVERLAY_FRAGMENT_SHADER = """#version 300 es
             precision highp float;
