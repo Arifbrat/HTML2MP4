@@ -17,6 +17,55 @@ import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
 
+private fun appendSvgArc(
+    path: Path,
+    startX: Float,
+    startY: Float,
+    endX: Float,
+    endY: Float,
+    radius: Float
+) {
+    val dx = endX - startX
+    val dy = endY - startY
+    val chord = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat()
+    if (chord < 0.0001f) return
+    val safeRadius = max(radius, chord * 0.5f)
+    val offset = kotlin.math.sqrt(max(0f, safeRadius * safeRadius - chord * chord * 0.25f))
+    val midX = (startX + endX) * 0.5f
+    val midY = (startY + endY) * 0.5f
+    val normalX = dy / chord
+    val normalY = -dx / chord
+
+    fun arc(centerX: Float, centerY: Float): Pair<Float, Float> {
+        val startAngle = Math.toDegrees(
+            kotlin.math.atan2((startY - centerY).toDouble(), (startX - centerX).toDouble())
+        ).toFloat()
+        val endAngle = Math.toDegrees(
+            kotlin.math.atan2((endY - centerY).toDouble(), (endX - centerX).toDouble())
+        ).toFloat()
+        val sweep = ((endAngle - startAngle) % 360f + 360f) % 360f
+        return startAngle to sweep
+    }
+
+    val positiveCenter = arc(midX + normalX * offset, midY + normalY * offset)
+    val negativeCenter = arc(midX - normalX * offset, midY - normalY * offset)
+    val usePositive = positiveCenter.second <= negativeCenter.second
+    val centerX = if (usePositive) midX + normalX * offset else midX - normalX * offset
+    val centerY = if (usePositive) midY + normalY * offset else midY - normalY * offset
+    val selectedArc = if (usePositive) positiveCenter else negativeCenter
+    path.arcTo(
+        RectF(
+            centerX - safeRadius,
+            centerY - safeRadius,
+            centerX + safeRadius,
+            centerY + safeRadius
+        ),
+        selectedArc.first,
+        selectedArc.second,
+        false
+    )
+}
+
 internal fun rippleOutAlpha(progress: Double): Float {
     val p = progress.takeIf { it.isFinite() }?.coerceIn(0.0, 1.0) ?: 0.0
     val eased = if (p <= 0.12) {
@@ -1423,11 +1472,11 @@ class OverlayRenderer(context: Context) {
                 c.drawRoundRect(5f, 5.5f, 7f, 18.5f, 1f, 1f, p)
                 val tri = Path().apply {
                     moveTo(18.2f, 6.1f)
-                    quadTo(19.7f, 5.8f, 19.7f, 6.95f)
+                    appendSvgArc(this, 18.2f, 6.1f, 19.7f, 6.95f, 1f)
                     lineTo(19.7f, 17.05f)
-                    quadTo(19.7f, 18.2f, 18.2f, 17.9f)
+                    appendSvgArc(this, 19.7f, 17.05f, 18.2f, 17.9f, 1f)
                     lineTo(9.8f, 12.85f)
-                    quadTo(8.9f, 12.0f, 9.8f, 11.15f)
+                    appendSvgArc(this, 9.8f, 12.85f, 9.8f, 11.15f, 1f)
                     close()
                 }
                 c.drawPath(tri, p)
@@ -1435,11 +1484,11 @@ class OverlayRenderer(context: Context) {
                 c.drawRoundRect(17f, 5.5f, 19f, 18.5f, 1f, 1f, p)
                 val tri = Path().apply {
                     moveTo(5.8f, 6.1f)
-                    quadTo(4.3f, 5.8f, 4.3f, 6.95f)
+                    appendSvgArc(this, 5.8f, 6.1f, 4.3f, 6.95f, 1f)
                     lineTo(4.3f, 17.05f)
-                    quadTo(4.3f, 18.2f, 5.8f, 17.9f)
+                    appendSvgArc(this, 4.3f, 17.05f, 5.8f, 17.9f, 1f)
                     lineTo(14.2f, 12.85f)
-                    quadTo(15.1f, 12.0f, 14.2f, 11.15f)
+                    appendSvgArc(this, 14.2f, 12.85f, 14.2f, 11.15f, 1f)
                     close()
                 }
                 c.drawPath(tri, p)
