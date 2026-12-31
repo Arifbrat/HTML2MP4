@@ -195,6 +195,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
     private var audioPickerLauncher: ActivityResultLauncher<Array<String>>? = null
     private var lrcPickerLauncher: ActivityResultLauncher<Array<String>>? = null
     private var notificationPermissionLauncher: ActivityResultLauncher<String>? = null
+    private val mediaImportRepository by lazy { MediaImportRepository(this) }
     private val mediaImportLock = Any()
     private val activeRepeatCallbacks = mutableSetOf<Runnable>()
     private val mediaImportsInProgress = mutableSetOf<String>()
@@ -1499,7 +1500,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
             mediaImportExecutor.execute {
             try {
                 val result = runCatching {
-                    val sourceName = runCatching { displayName(sourceUri) }
+                    val sourceName = runCatching { mediaImportRepository.queryDisplayName(sourceUri) }
                         .getOrDefault(sourceUri.lastPathSegment ?: "media")
                     val localUri = copyPickedUriToAppStorage(sourceUri, requestCode, sourceName)
                     try {
@@ -1592,11 +1593,6 @@ class MainActivity : androidx.activity.ComponentActivity() {
     }
 
     private fun copyPickedUriToAppStorage(sourceUri: Uri, requestCode: Int, originalName: String): Uri {
-        val directory = File(filesDir, "selected-media")
-        if (!directory.exists() && !directory.mkdirs()) {
-            throw IOException("Tətbiqin yaddaşında media qovluğu yaratmaq mümkün olmadı.")
-        }
-
         val kind = when (requestCode) {
             PICK_AUDIO -> "audio"
             PICK_COVER -> "cover"
@@ -1604,57 +1600,13 @@ class MainActivity : androidx.activity.ComponentActivity() {
             PICK_LRC -> "lyrics"
             else -> "media"
         }
-        val extension = originalName.substringAfterLast('.', "")
-            .lowercase(Locale.ROOT)
-            .takeIf { it.length in 1..10 && it.all { character -> character.isLetterOrDigit() } }
-        val suffix = extension?.let { ".$it" } ?: ""
-        val unique = UUID.randomUUID().toString()
-        val target = File(directory, "$kind-$unique$suffix")
-        val temporary = File(directory, target.name + ".part")
         val maxBytes = when (requestCode) {
             PICK_LRC -> 2L * 1024L * 1024L
             PICK_COVER -> 25L * 1024L * 1024L
-            PICK_BACKGROUND -> 512L * 1024L * 1024L
-            PICK_AUDIO -> 512L * 1024L * 1024L
+            PICK_BACKGROUND, PICK_AUDIO -> 512L * 1024L * 1024L
             else -> 1024L * 1024L * 1024L
         }
-
-        try {
-            val reportedSize = runCatching {
-                contentResolver.query(
-                    sourceUri, arrayOf(OpenableColumns.SIZE), null, null, null
-                )?.use { cursor ->
-                    val column = cursor.getColumnIndex(OpenableColumns.SIZE)
-                    if (cursor.moveToFirst() && column >= 0) cursor.getLong(column) else -1L
-                } ?: -1L
-            }.getOrDefault(-1L)
-            if (reportedSize > maxBytes) throw IOException("Fayl ölçüsü icazə verilən həddi keçir.")
-            val input = contentResolver.openInputStream(sourceUri)
-                ?: throw IOException("Seçilmiş fayl oxunmadı. Faylı yenidən seçin.")
-            var copied = 0L
-            input.use { stream ->
-                temporary.outputStream().buffered().use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    while (true) {
-                        val count = stream.read(buffer)
-                        if (count < 0) break
-                        copied += count
-                        if (copied > maxBytes) throw IOException("Fayl ölçüsü icazə verilən həddi keçir.")
-                        output.write(buffer, 0, count)
-                    }
-                }
-            }
-            if (copied <= 0L) throw IOException("Seçilmiş fayl boşdur.")
-            if (!temporary.renameTo(target)) {
-                throw IOException("Faylı tətbiqin yaddaşına yazmaq mümkün olmadı.")
-            }
-            return Uri.fromFile(target)
-        } catch (error: Throwable) {
-            if (target.exists()) target.delete()
-            throw error
-        } finally {
-            if (temporary.exists()) temporary.delete()
-        }
+        return mediaImportRepository.copyPickedUriToAppStorage(sourceUri, kind, originalName, maxBytes)
     }
 
     private fun applyPickedUri(
@@ -2203,19 +2155,8 @@ class MainActivity : androidx.activity.ComponentActivity() {
         return isCanonicalFileWithinRoot(File(path), File(filesDir, "selected-media"))
     }
 
-    private fun isBackgroundVideoSource(localUri: Uri): Boolean = runCatching {
-        val path = localUri.path ?: return@runCatching false
-        File(path).inputStream().buffered().use { stream ->
-            val header = ByteArray(16)
-            var offset = 0
-            while (offset < header.size) {
-                val count = stream.read(header, offset, header.size - offset)
-                if (count <= 0) break
-                offset += count
-            }
-            isVideoMagicBytes(header.copyOf(offset))
-        }
-    }.getOrDefault(false)
+    private fun isBackgroundVideoSource(localUri: Uri): Boolean =
+        mediaImportRepository.isBackgroundVideoSource(localUri)
 
     private fun updatePreviewConfig() {
         val parsedConfig = buildConfig(false)
@@ -2604,8 +2545,20 @@ class MainActivity : androidx.activity.ComponentActivity() {
             .onFailure { toast("Video açmaq üçün uyğun tətbiq tapılmadı.") }
     }
 
-    private fun statusText(uri: Uri?, empty: String): TextView =
-        text(if (uri == null) empty else displayName(uri), 12, MUTED)
+    private fun statusText(uri: Uri?, empty: String): TextView {
+        val initial = if (uri == null) empty else displayName(uri)
+        val status = text(initial, 12, MUTED)
+        if (uri != null) {
+            status.tag = uri
+            mediaIoExecutor.execute {
+                val resolved = runCatching { mediaImportRepository.queryDisplayName(uri) }.getOrDefault(initial)
+                runOnUiThread {
+                    if (status.tag == uri && !isFinishing && !isDestroyed) status.text = resolved
+                }
+            }
+        }
+        return status
+    }
 
     private fun actionRow(title: String, status: TextView, actionLabel: String = "SEÇ", action: () -> Unit): View {
         val box = LinearLayout(this).apply {
@@ -2744,14 +2697,9 @@ class MainActivity : androidx.activity.ComponentActivity() {
         homeScrollContent?.setPadding(0, dp(8), 0, dp(if (show) 186 else 26))
     }
 
-    private fun displayName(uri: Uri): String {
-        var name = preferences.getString("filename:" + uri, null)
+    private fun displayName(uri: Uri): String =
+        preferences.getString("filename:" + uri, null)
             ?: uri.lastPathSegment ?: uri.toString()
-        if (uri.scheme != "file") contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-            if (it.moveToFirst()) name = it.getString(0) ?: name
-        }
-        return name
-    }
 
     private fun readClipStart(): Double {
         val field = startEdit ?: return preferences.getString("clipStart", "0:00.00")?.let { parseTime(it) } ?: 0.0
