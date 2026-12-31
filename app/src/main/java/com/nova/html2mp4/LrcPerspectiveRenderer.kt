@@ -171,7 +171,9 @@ internal class ByteBoundedLruCache<K, V>(
 
     fun put(key: K, value: V): List<V> {
         val weight = sizeOf(value).coerceAtLeast(0L)
-        if (weight !in 1L..maxBytes) return listOf(value)
+        require(weight in 1L..maxBytes) {
+            "Cache entry must use between 1 byte and maxBytes."
+        }
         val evicted = ArrayList<V>()
         entries.remove(key)?.let {
             currentBytes -= sizeOf(it).coerceAtLeast(0L)
@@ -738,7 +740,7 @@ class LrcPerspectiveRenderer(private val context: Context) {
             Math.multiplyExact(Math.multiplyExact(sharpWidth.toLong(), sharpHeight.toLong()), 4L)
         )
         require(estimatedTextureBytes in 1L..cache.maxBytes) {
-            "LRC glyph texture exceeds the 56 MiB GPU cache budget after word wrapping."
+            "LRC glyph texture exceeds the 24 MiB GPU cache budget after word wrapping."
         }
 
         fun uploadGlyphLayer(bitmap: Bitmap): Int {
