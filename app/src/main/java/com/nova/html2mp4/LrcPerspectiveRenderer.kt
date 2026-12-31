@@ -731,6 +731,10 @@ class LrcPerspectiveRenderer(private val context: Context) {
         val sharpPad = 3
         val sharpWidth = max(1, ceil(rawWidth).toInt() + sharpPad * 2)
         val sharpHeight = max(1, rawHeight + sharpPad * 2)
+        // Rasterize the broad accent/depth shadows at 50% linear resolution.
+        val shadowRasterScale = lrcShadowRasterScale(scale)
+        val shadowBitmapWidth = max(1, ceil(shadowWidth * shadowRasterScale).toInt())
+        val shadowBitmapHeight = max(1, ceil(shadowHeight * shadowRasterScale).toInt())
         val estimatedTextureBytes = Math.addExact(
             Math.multiplyExact(Math.multiplyExact(shadowBitmapWidth.toLong(), shadowBitmapHeight.toLong()), 4L),
             Math.multiplyExact(Math.multiplyExact(sharpWidth.toLong(), sharpHeight.toLong()), 4L)
@@ -739,10 +743,6 @@ class LrcPerspectiveRenderer(private val context: Context) {
             "LRC glyph texture exceeds the 56 MiB GPU cache budget after word wrapping."
         }
 
-        // Rasterize the broad accent/depth shadows at 50% linear resolution.
-        val shadowRasterScale = lrcShadowRasterScale(scale)
-        val shadowBitmapWidth = max(1, ceil(shadowWidth * shadowRasterScale).toInt())
-        val shadowBitmapHeight = max(1, ceil(shadowHeight * shadowRasterScale).toInt())
         val shadowBitmap = Bitmap.createBitmap(
             shadowBitmapWidth, shadowBitmapHeight, Bitmap.Config.ARGB_8888
         )
