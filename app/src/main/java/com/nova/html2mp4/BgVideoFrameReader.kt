@@ -106,6 +106,7 @@ class BgVideoFrameReader(
     private var cachedSlot = Long.MIN_VALUE
     private var consecutiveFrameFailures = 0
     private var fallbackWarningLogged = false
+    private var fallbackFailureLogged = false
     private var cachedFallbackFrame: Bitmap? = null
     private var cachedFallbackSlot = Long.MIN_VALUE
     private var lastFallbackQueryElapsed = 0L
@@ -152,6 +153,12 @@ class BgVideoFrameReader(
                 } finally {
                     durationExtractor.release()
                 }
+            }.onFailure {
+                Log.w(
+                    "HTML2MP4",
+                    "Background video duration metadata and extractor probes failed; video frames will be disabled.",
+                    it
+                )
             }.getOrDefault(0.0)
             rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
                 ?.toIntOrNull()?.let { ((it % 360) + 360) % 360 } ?: 0
@@ -363,7 +370,19 @@ class BgVideoFrameReader(
             return cachedFallbackFrame
         }
         lastFallbackQueryElapsed = now
-        val result = fallbackFrameAt(slot)
+        val result = try {
+            fallbackFrameAt(slot)
+        } catch (error: RuntimeException) {
+            if (!fallbackFailureLogged) {
+                Log.w(
+                    "HTML2MP4",
+                    "MediaMetadataRetriever background-frame fallback failed; retaining the last decoded frame.",
+                    error
+                )
+                fallbackFailureLogged = true
+            }
+            cachedFallbackFrame
+        }
         if (result != null) {
             cachedFallbackFrame?.takeIf { it !== result }?.recycle()
             cachedFallbackFrame = result

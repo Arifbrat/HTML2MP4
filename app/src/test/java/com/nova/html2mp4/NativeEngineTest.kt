@@ -360,6 +360,13 @@ class NativeEngineTest {
     }
 
     @Test
+    fun audioClipStartSeekIsSkippedWhenTimelineStartsAtZero() {
+        assertFalse(shouldSeekAudioClipStart(0L))
+        assertTrue(shouldSeekAudioClipStart(1L))
+        assertTrue(shouldSeekAudioClipStart(500_000L))
+    }
+
+    @Test
     fun muxSampleAllocationRejectsNegativeAndOversizedSamples() {
         assertTrue(isMuxSampleSizeSafe(8L * 1024L * 1024L))
         assertTrue(isMuxSampleSizeSafe(MAX_MUX_SAMPLE_BYTES))

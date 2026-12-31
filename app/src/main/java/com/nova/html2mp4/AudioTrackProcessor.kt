@@ -173,6 +173,8 @@ internal object AudioPcmMath {
  */
 private const val AUDIO_SOURCE_EOS_TIMEOUT_MS = 180_000L
 
+internal fun shouldSeekAudioClipStart(clipStartUs: Long): Boolean = clipStartUs > 0L
+
 class AudioTrackProcessor(
     private val context: Context,
     private val timeline: ExactTimeline,
@@ -253,11 +255,34 @@ class AudioTrackProcessor(
             var decoderCursorUs = Double.NaN
             var sourceDecodedEndUs = 0.0
             val clipStartUs = (timeline.safeClipStartSec * 1_000_000.0).toLong()
-            runCatching {
-                extractor.seekTo(max(0L, clipStartUs - 500_000L), MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
-                if (clipStartUs > 0L && extractor.sampleTime > clipStartUs) {
-                    Log.w("HTML2MP4", "Audio seek landed after clip start; decoding from the beginning to protect VBR timing")
-                    extractor.seekTo(0L, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            if (shouldSeekAudioClipStart(clipStartUs)) {
+                try {
+                    extractor.seekTo(
+                        max(0L, clipStartUs - 500_000L),
+                        MediaExtractor.SEEK_TO_PREVIOUS_SYNC
+                    )
+                    if (extractor.sampleTime > clipStartUs) {
+                        Log.w(
+                            "HTML2MP4",
+                            "Audio seek landed after clip start; decoding from the beginning to protect VBR timing."
+                        )
+                        extractor.seekTo(0L, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                    }
+                } catch (seekError: RuntimeException) {
+                    Log.w(
+                        "HTML2MP4",
+                        "Audio seek to clip start failed; retrying from the beginning to preserve clip timing.",
+                        seekError
+                    )
+                    try {
+                        extractor.seekTo(0L, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                    } catch (rewindError: RuntimeException) {
+                        seekError.addSuppressed(rewindError)
+                        throw IOException(
+                            "Audio source could not be rewound safely for the selected clip.",
+                            seekError
+                        )
+                    }
                 }
             }
 
