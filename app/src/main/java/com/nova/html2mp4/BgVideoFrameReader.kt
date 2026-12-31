@@ -593,18 +593,38 @@ class BgVideoFrameReader(
     }
 
     private fun fallbackFrameAt(slotUs: Long): Bitmap? {
-        val frame = retriever.getFrameAtTime(slotUs, MediaMetadataRetriever.OPTION_CLOSEST) ?: return cachedFallbackFrame
-        val rotated = if (rotation != 0) {
-            val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
-            Bitmap.createBitmap(frame, 0, 0, frame.width, frame.height, matrix, true)
-                .also { if (it !== frame) frame.recycle() }
-        } else frame
-        val ratio = min(1.0, maxEdge.toDouble() / max(rotated.width, rotated.height).toDouble())
-        val targetW = max(1, (rotated.width * ratio).roundToInt())
-        val targetH = max(1, (rotated.height * ratio).roundToInt())
-        return if (targetW != rotated.width || targetH != rotated.height) {
-            Bitmap.createScaledBitmap(rotated, targetW, targetH, true).also { if (it !== rotated) rotated.recycle() }
-        } else rotated
+        val frame = retriever.getFrameAtTime(slotUs, MediaMetadataRetriever.OPTION_CLOSEST)
+            ?: return cachedFallbackFrame
+        var working: Bitmap? = null
+        try {
+            val transformed = if (rotation != 0) {
+                val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
+                Bitmap.createBitmap(frame, 0, 0, frame.width, frame.height, matrix, true)
+            } else {
+                frame
+            }
+            working = transformed
+            if (transformed !== frame && !frame.isRecycled) frame.recycle()
+
+            val ratio = min(
+                1.0,
+                maxEdge.toDouble() / max(transformed.width, transformed.height).toDouble()
+            )
+            val targetW = max(1, (transformed.width * ratio).roundToInt())
+            val targetH = max(1, (transformed.height * ratio).roundToInt())
+            val output = if (targetW != transformed.width || targetH != transformed.height) {
+                Bitmap.createScaledBitmap(transformed, targetW, targetH, true)
+            } else {
+                transformed
+            }
+            working = output
+            if (output !== transformed && !transformed.isRecycled) transformed.recycle()
+            return output
+        } catch (error: Throwable) {
+            working?.let { if (!it.isRecycled) runCatching { it.recycle() } }
+            if (working !== frame && !frame.isRecycled) runCatching { frame.recycle() }
+            throw error
+        }
     }
 
     private fun findDecoder(mime: String): MediaCodecInfo? {
@@ -669,33 +689,48 @@ class BgVideoFrameReader(
     }
 
     private fun link(vertex: String, fragment: String): Int {
-        val vs = compile(GLES30.GL_VERTEX_SHADER, vertex)
-        val fs = compile(GLES30.GL_FRAGMENT_SHADER, fragment)
-        val id = GLES30.glCreateProgram()
-        GLES30.glAttachShader(id, vs)
-        GLES30.glAttachShader(id, fs)
-        GLES30.glLinkProgram(id)
-        val status = IntArray(1)
-        GLES30.glGetProgramiv(id, GLES30.GL_LINK_STATUS, status, 0)
-        val log = GLES30.glGetProgramInfoLog(id)
-        GLES30.glDeleteShader(vs)
-        GLES30.glDeleteShader(fs)
-        check(status[0] == GLES30.GL_TRUE) { "Background OES shader link xətası: $log" }
-        return id
+        var vertexShader = 0
+        var fragmentShader = 0
+        var programId = 0
+        try {
+            vertexShader = compile(GLES30.GL_VERTEX_SHADER, vertex)
+            fragmentShader = compile(GLES30.GL_FRAGMENT_SHADER, fragment)
+            programId = GLES30.glCreateProgram()
+            check(programId != 0) { "Background OES shader program allocation failed." }
+            GLES30.glAttachShader(programId, vertexShader)
+            GLES30.glAttachShader(programId, fragmentShader)
+            GLES30.glLinkProgram(programId)
+            val status = IntArray(1)
+            GLES30.glGetProgramiv(programId, GLES30.GL_LINK_STATUS, status, 0)
+            val log = GLES30.glGetProgramInfoLog(programId)
+            check(status[0] == GLES30.GL_TRUE) { "Background OES shader link xətası: $log" }
+            return programId
+        } catch (error: Throwable) {
+            if (programId != 0) runCatching { GLES30.glDeleteProgram(programId) }
+            throw error
+        } finally {
+            if (vertexShader != 0) runCatching { GLES30.glDeleteShader(vertexShader) }
+            if (fragmentShader != 0) runCatching { GLES30.glDeleteShader(fragmentShader) }
+        }
     }
 
     private fun compile(type: Int, source: String): Int {
-        val id = GLES30.glCreateShader(type)
-        GLES30.glShaderSource(id, source)
-        GLES30.glCompileShader(id)
-        val status = IntArray(1)
-        GLES30.glGetShaderiv(id, GLES30.GL_COMPILE_STATUS, status, 0)
-        val log = GLES30.glGetShaderInfoLog(id)
-        if (status[0] != GLES30.GL_TRUE) {
-            GLES30.glDeleteShader(id)
-            throw IllegalStateException("Background OES shader compile xətası: $log")
+        val shaderId = GLES30.glCreateShader(type)
+        check(shaderId != 0) { "Background OES shader allocation failed." }
+        try {
+            GLES30.glShaderSource(shaderId, source)
+            GLES30.glCompileShader(shaderId)
+            val status = IntArray(1)
+            GLES30.glGetShaderiv(shaderId, GLES30.GL_COMPILE_STATUS, status, 0)
+            val log = GLES30.glGetShaderInfoLog(shaderId)
+            check(status[0] == GLES30.GL_TRUE) {
+                "Background OES shader compile xətası: $log"
+            }
+            return shaderId
+        } catch (error: Throwable) {
+            runCatching { GLES30.glDeleteShader(shaderId) }
+            throw error
         }
-        return id
     }
 
     private fun MediaFormat.getIntegerOrNull(key: String): Int? =

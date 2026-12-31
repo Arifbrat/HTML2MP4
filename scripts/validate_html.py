@@ -96,6 +96,10 @@ REQUIRED_MARKERS = {
         "GL_FRAMEBUFFER",
         "MediaMetadataRetriever",
         "getTransformMatrix",
+        "var working: Bitmap? = null",
+        "GLES30.glDeleteProgram(programId)",
+        "GLES30.glDeleteShader(vertexShader)",
+        "GLES30.glDeleteShader(fragmentShader)",
     ),
     "LiquidGlassShader.kt": (
         "GL_ONE",
