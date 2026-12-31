@@ -115,7 +115,8 @@ data class AccentPalette(
 }
 
 object MediaParsers {
-    private const val MAX_LRC_BYTES = 2 * 1024 * 1024
+    internal const val MAX_LRC_BYTES = 2 * 1024 * 1024
+    internal const val MAX_COVER_BYTES = 25L * 1024L * 1024L
     private const val MAX_LRC_LINES = 50_000
     private const val MAX_LRC_ENTRIES = 20_000
     private const val MAX_LRC_LINE_CHARS = 4_096
@@ -639,18 +640,16 @@ object MediaParsers {
         }
         canvas.restore()
 
-        // Exact HTML two-circle vignette
-        bitmap.getPixels(pixels, 0, edge, 0, 0, edge, edge)
-        blendTwoCircleRadial(
-            pixels, edge,
-            edge * 0.50, edge * 0.44, edge * 0.14,
-            edge * 0.50, edge * 0.50, edge * 0.76,
-            arrayOf(
-                stop(0.0f, 0, 0, 0, 0.0f),
-                stop(1.0f, 2, 5, 12, 0.72f)
-            )
+        // Canvas radial vignette keeps the final pixel buffer limited to one
+        // getPixels/setPixels blend pass for the three two-circle ambient glows.
+        paint.shader = RadialGradient(
+            edge * 0.50f, edge * 0.50f, edge * 0.76f,
+            intArrayOf(Color.TRANSPARENT, Color.TRANSPARENT, Color.argb(184, 2, 5, 12)),
+            floatArrayOf(0f, (0.14f / 0.76f), 1f),
+            Shader.TileMode.CLAMP
         )
-        bitmap.setPixels(pixels, 0, edge, 0, 0, edge, edge)
+        canvas.drawRect(0f, 0f, edge.toFloat(), edge.toFloat(), paint)
+        paint.shader = null
 
         paint.color = Color.argb(235, 245, 250, 255)
         paint.textAlign = Paint.Align.LEFT
@@ -665,18 +664,6 @@ object MediaParsers {
         drawSpacedText(canvas, paint, "ECHOES", edge * .870f, 14f * k, edge * .5f)
         paint.clearShadowLayer()
 
-        bitmap.getPixels(pixels, 0, edge, 0, 0, edge, edge)
-        for (i in pixels.indices) {
-            val pixel = pixels[i]
-            val noise = ((random() - .5) * 10.0).roundToInt()
-            pixels[i] = Color.argb(
-                Color.alpha(pixel),
-                (Color.red(pixel) + noise).coerceIn(0, 255),
-                (Color.green(pixel) + noise).coerceIn(0, 255),
-                (Color.blue(pixel) + noise).coerceIn(0, 255)
-            )
-        }
-        bitmap.setPixels(pixels, 0, edge, 0, 0, edge, edge)
         return bitmap
     }
 
