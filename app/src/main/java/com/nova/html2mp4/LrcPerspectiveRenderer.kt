@@ -135,18 +135,21 @@ internal fun createLrcPerspectiveCamera(
     )
 }
 
-internal fun lrcShadowRasterScale(cssScale: Float): Float =
-    if (cssScale >= 3f) 0.5f else 1f
+internal fun lrcShadowRasterScale(cssScale: Float, parityCaptureFullResolution: Boolean = false): Float =
+    if (!parityCaptureFullResolution && cssScale >= 3f) 0.5f else 1f
 
 internal fun lrcGaussianSigmaTargetPixels(blurPixels: Float, downsampleFactor: Int): Float =
     (blurPixels.coerceAtLeast(0f) * 0.5f / downsampleFactor.coerceAtLeast(1))
         .coerceIn(0f, 24f)
 
 internal fun lrcGaussianSampleStepPixels(sigmaTargetPixels: Float, downsampleFactor: Int): Float =
-    max(
-        1.5f / downsampleFactor.coerceAtLeast(1),
-        sigmaTargetPixels.coerceAtLeast(0f) / 16f
-    ).coerceAtMost(1.5f)
+    min(
+        1f,
+        max(
+            0.25f,
+            sigmaTargetPixels.coerceAtLeast(0f) / 16f
+        )
+    )
 
 internal fun lrcGaussianTapRadius(sigmaTargetPixels: Float, sampleStepPixels: Float): Int =
     if (sigmaTargetPixels <= 0f) 0 else
@@ -890,7 +893,7 @@ class LrcPerspectiveRenderer(private val context: Context) {
 
     fun release() {
         cache.clear().forEach {
-            GLES30.glDeleteTextures(1, intArrayOf(it.shadowTexture, it.sharpTexture), 0)
+            GLES30.glDeleteTextures(2, intArrayOf(it.shadowTexture, it.sharpTexture), 0)
         }
         if (program != 0) GLES30.glDeleteProgram(program)
         if (blurProgram != 0) GLES30.glDeleteProgram(blurProgram)
