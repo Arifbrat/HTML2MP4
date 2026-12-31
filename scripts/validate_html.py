@@ -90,6 +90,11 @@ REQUIRED_MARKERS = {
         "isCanonicalFileWithinRoot",
         "MAX_PREVIEW_CLIP_START_SEC",
     ),
+    "ExportService.kt": (
+        "if (run.started) run.future?.cancel(true)",
+        "Keep a not-yet-started Future queued",
+        "finishRun(run)",
+    ),
     "BgVideoFrameReader.kt": (
         "SurfaceTexture",
         "samplerExternalOES",

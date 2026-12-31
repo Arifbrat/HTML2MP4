@@ -317,7 +317,9 @@ class ExportService : Service() {
             activeRun?.also { run ->
                 run.stoppedByTimeout = true
                 run.cancelled.set(true)
-                run.future?.cancel(true)
+                if (run.started) run.future?.cancel(true)
+                // Keep a not-yet-started Future queued: it must observe cancellation
+                // and execute finishRun() instead of leaving isExporting stuck.
                 sendTerminalStatus(
                     run, STATE_FAILED, 0, 0,
                     "Android ixrac üçün vaxt limitini tətbiq etdi; natamam fayllar təmizlənəcək.",
