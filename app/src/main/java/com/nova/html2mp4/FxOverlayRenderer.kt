@@ -1129,18 +1129,11 @@ class FxOverlayRenderer(private val context: Context) {
         val x = inv(a, b, t)
         return if (x <= 0.0 || x >= 1.0) 0.0 else sin(x * PI)
     }
-    private fun exp3(t: Double): Double = 1.0 - (1.0 - t.coerceIn(0.0, 1.0)).pow(3.0)
-    private fun exp5(t: Double): Double = 1.0 - (1.0 - t.coerceIn(0.0, 1.0)).pow(5.0)
-    private fun expIn3(t: Double) = t.coerceIn(0.0, 1.0).pow(3.0)
-    private fun expInOut(t: Double): Double {
-        val x = t.coerceIn(0.0, 1.0)
-        return if (x < 0.5) 4.0 * x * x * x else 1.0 - (-2.0 * x + 2.0).pow(3.0) / 2.0
-    }
-    private fun expEase(t: Double): Double {
-        val x = t.coerceIn(0.0, 1.0)
-        if (x == 0.0 || x == 1.0) return x
-        return if (x < 0.5) 2.0.pow(20.0 * x - 10.0) * 0.5 else (2.0 - 2.0.pow(-20.0 * x + 10.0)) * 0.5
-    }
+    private fun exp3(t: Double): Double = MotionMath.easeOutCubic(t)
+    private fun exp5(t: Double): Double = MotionMath.easeOutQuint(t)
+    private fun expIn3(t: Double) = MotionMath.easeInCubic(t)
+    private fun expInOut(t: Double): Double = MotionMath.easeInOutCubic(t)
+    private fun expEase(t: Double): Double = MotionMath.easeInOutExpo(t)
     private fun spring(t: Double): Double {
         val x = t.coerceIn(0.0, 1.0)
         if (x == 0.0 || x == 1.0) return x

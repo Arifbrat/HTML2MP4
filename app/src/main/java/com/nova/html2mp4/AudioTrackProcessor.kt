@@ -174,6 +174,10 @@ private const val AUDIO_SOURCE_EOS_TIMEOUT_MS = 180_000L
 
 internal fun shouldSeekAudioClipStart(clipStartUs: Long): Boolean = clipStartUs > 0L
 
+internal fun decodedPcmDurationSeconds(totalDecodedFrames: Long, sampleRate: Int): Double =
+    if (totalDecodedFrames <= 0L || sampleRate <= 0) 0.0
+    else totalDecodedFrames.toDouble() / sampleRate.toDouble()
+
 class AudioTrackProcessor(
     private val context: Context,
     private val timeline: ExactTimeline,
@@ -548,7 +552,7 @@ class AudioTrackProcessor(
                 frameFeatures = features.take(timeline.totalFrames),
                 sampleFrames = samplesQueued,
                 encoderName = encoder.name,
-                sourceDecodedDurationSec = totalDecodedFrames.toDouble() / decodedSampleRate.coerceAtLeast(1)
+                sourceDecodedDurationSec = decodedPcmDurationSeconds(totalDecodedFrames, decodedSampleRate)
             )
         } finally {
             runCatching { decoder?.stop() }

@@ -588,18 +588,23 @@ class NativeEngineTest {
     fun backgroundVideoMagicBytesUseFtypBrandsAndRejectImageContainers() {
         fun ftyp(major: String, compatible: List<String> = emptyList()): ByteArray {
             require(major.length == 4 && compatible.all { it.length == 4 })
-            val size = 16 + compatible.size * 4
-            return byteArrayOf(0, 0, 0, size.toByte()) +
-                "ftyp".toByteArray(StandardCharsets.US_ASCII) +
-                major.toByteArray(StandardCharsets.US_ASCII) +
-                byteArrayOf(0, 0, 0, 0) +
-                compatible.joinToString("").toByteArray(StandardCharsets.US_ASCII)
+            require(compatible.size <= 12)
+            val header = ByteArray(64)
+            header[3] = 64
+            "ftyp".toByteArray(StandardCharsets.US_ASCII).copyInto(header, 4)
+            major.toByteArray(StandardCharsets.US_ASCII).copyInto(header, 8)
+            byteArrayOf(0, 0, 0, 0).copyInto(header, 12)
+            compatible.joinToString("").toByteArray(StandardCharsets.US_ASCII).copyInto(header, 16)
+            return header
         }
         listOf("avif", "avis", "heic", "heix", "hevc", "hevx", "mif1", "msf1", "heif")
             .forEach { assertFalse("$it is an image format", isVideoMagicBytes(ftyp(it))) }
         assertTrue(isVideoMagicBytes(ftyp("isom", listOf("mp42"))))
         assertTrue(isVideoMagicBytes(ftyp("qt  ")))
         assertTrue(isVideoMagicBytes(ftyp("M4V ")))
+        assertTrue(isVideoMagicBytes(ftyp("isom", List(11) { "xxxx" } + "mp42")))
+        assertFalse(isVideoMagicBytes(ftyp("isom", listOf("avif", "mp42"))))
+        assertFalse(isVideoMagicBytes(ftyp("mif1", listOf("isom", "mp42"))))
         assertTrue(isVideoMagicBytes(byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte())))
         assertTrue(isVideoMagicBytes(byteArrayOf(
             'R'.code.toByte(), 'I'.code.toByte(), 'F'.code.toByte(), 'F'.code.toByte(),
@@ -676,7 +681,8 @@ class NativeEngineTest {
         assertEquals(0f, lrcZoomProgressAt(0.0, 20.0), 0.0001f)
         assertEquals(1f, lrcZoomProgressAt(1.1, 20.0), 0.0001f)
         assertEquals(1f, lrcZoomProgressAt(10.0, 20.0), 0.0001f)
-        assertEquals(0f, lrcZoomProgressAt(20.26, 20.0), 0.0001f)
+        assertTrue(lrcZoomProgressAt(20.26, 20.0) > 0f)
+        assertEquals(0f, lrcZoomProgressAt(21.1, 20.0), 0.0001f)
         assertEquals(0f, lrcZoomProgressAt(5.0, 0.0), 0.0001f)
         assertEquals(lrcZoomProgressAt(0.5, 0.5), lrcZoomProgressAt(0.5, 0.5), 0.0001f)
         assertEquals(0f, lrcZoomProgressAt(0.76, 0.5), 0.0001f)
@@ -999,9 +1005,9 @@ class NativeEngineTest {
     }
 
     @Test
-    fun hdrMissingOutputTransferUsesDecoderSdrRequestAsFallback() {
+    fun hdrMissingOutputTransferDoesNotTreatAnEchoedRequestAsConfirmedSdr() {
         assertEquals(
-            HdrToneMapping.TRANSFER_SDR,
+            6,
             HdrToneMapping.resolveOutputTransfer(6, null, HdrToneMapping.TRANSFER_SDR)
         )
         assertEquals(6, HdrToneMapping.resolveOutputTransfer(6, null, null))
@@ -1054,6 +1060,88 @@ class NativeEngineTest {
             resolveOutroStartAt(3.0, timeline.outroStartAt),
             0.000001
         )
+    }
+
+    @Test
+    fun playerLayoutComputesClassicAndLrcForAllRequiredOutputDimensions() {
+        val outputs = listOf(
+            Triple(720, 1280, VideoFormatMode.PORTRAIT_916),
+            Triple(1080, 1920, VideoFormatMode.PORTRAIT_916),
+            Triple(1280, 720, VideoFormatMode.LANDSCAPE_169),
+            Triple(1920, 1080, VideoFormatMode.LANDSCAPE_169)
+        )
+        for ((width, height, mode) in outputs) {
+            val classic = PlayerLayout.computeClassic(width, height, mode)
+            val scale = classic.cssScale
+            val cardWidthCss = classic.cardRect.width() / scale
+            val cqw = cardWidthCss / 100f
+            val multiplier = if (mode == VideoFormatMode.PORTRAIT_916) 4.6f else 2.05f
+            val expectedPadX = (multiplier * cqw + 1f) * scale
+            assertEquals("$width x $height volume padding", expectedPadX, classic.volPadX, 0.001f)
+            assertTrue(classic.volRect.width() > 0f)
+            val lrc = PlayerLayout.computeLrc(width, height, mode, lyricRowCount = 4)
+            assertTrue(lrc.artRect.width() > 0f)
+            assertTrue(lrc.metaRect.width() > 0f)
+            assertTrue(lrc.lyricZoneWidth > 0f)
+        }
+    }
+
+    @Test
+    fun svgSkipArcSweepFlagsProduceConvexOuterCorners() {
+        fun midpointCross(startX: Float, startY: Float, endX: Float, endY: Float, arc: SvgArcGeometry): Float {
+            val angle = Math.toRadians((arc.startDegrees + arc.sweepDegrees * 0.5f).toDouble())
+            val midX = arc.centerX + kotlin.math.cos(angle).toFloat() * arc.radius
+            val midY = arc.centerY + kotlin.math.sin(angle).toFloat() * arc.radius
+            val dx = endX - startX
+            val dy = endY - startY
+            return dx * (midY - startY) - dy * (midX - startX)
+        }
+        val previousTop = svgArcGeometry(5.8f, 6.1f, 4.3f, 6.95f, 1f, sweepClockwise = true)
+        val nextTop = svgArcGeometry(18.2f, 6.1f, 19.7f, 6.95f, 1f, sweepClockwise = false)
+        val previousBottom = svgArcGeometry(4.3f, 17.05f, 5.8f, 17.9f, 1f, sweepClockwise = true)
+        val nextBottom = svgArcGeometry(19.7f, 17.05f, 18.2f, 17.9f, 1f, sweepClockwise = false)
+        assertTrue(previousTop.sweepDegrees > 0f)
+        assertTrue(previousBottom.sweepDegrees > 0f)
+        assertTrue(nextTop.sweepDegrees < 0f)
+        assertTrue(nextBottom.sweepDegrees < 0f)
+        assertTrue(midpointCross(5.8f, 6.1f, 4.3f, 6.95f, previousTop) < 0f)
+        assertTrue(midpointCross(18.2f, 6.1f, 19.7f, 6.95f, nextTop) > 0f)
+    }
+
+    @Test
+    fun muxInterleaveUsesRebasedVideoTimeRatherThanVendorAbsoluteOffset() {
+        val videoOrigin = 720_000L
+        val video = longArrayOf(720_000L, 736_666L, 753_333L)
+        val audio = longArrayOf(0L, 12_000L, 24_000L, 36_000L)
+        val ordered = buildList {
+            var v = 0
+            var a = 0
+            while (v < video.size || a < audio.size) {
+                val vTime = if (v < video.size) rebaseMuxVideoPtsToOrigin(video[v], videoOrigin) else Long.MAX_VALUE
+                val aTime = if (a < audio.size) audio[a] else Long.MAX_VALUE
+                if (vTime <= aTime) add("v" to vTime).also { v++ }
+                else add("a" to aTime).also { a++ }
+            }
+        }
+        assertEquals(listOf("v", "a", "a", "v", "a", "v", "a"), ordered.map { it.first })
+        assertEquals(0L, ordered.first().second)
+    }
+
+    @Test
+    fun decodedPcmFrameDurationIsIndependentOfNonZeroInitialPresentationTimestamp() {
+        assertEquals(1.0, decodedPcmDurationSeconds(44_100L, 44_100), 0.000001)
+        assertEquals(1.0, decodedPcmDurationSeconds(48_000L, 48_000), 0.000001)
+        assertEquals(0.0, decodedPcmDurationSeconds(0L, 48_000), 0.0)
+        assertEquals(0.0, decodedPcmDurationSeconds(12L, 0), 0.0)
+    }
+
+    @Test
+    fun motionMathSharedEasingsPreserveEndpointsAndMidpoints() {
+        assertEquals(0.0, MotionMath.easeOutCubic(0.0), 0.0)
+        assertEquals(1.0, MotionMath.easeOutCubic(1.0), 0.0)
+        assertEquals(0.875, MotionMath.easeOutCubic(0.5), 0.000001)
+        assertEquals(0.125, MotionMath.easeInCubic(0.5), 0.000001)
+        assertEquals(0.5, MotionMath.easeInOutCubic(0.5), 0.000001)
     }
 
     @Test
