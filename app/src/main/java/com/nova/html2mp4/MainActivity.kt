@@ -1215,7 +1215,6 @@ class MainActivity : androidx.activity.ComponentActivity() {
                         backgroundTextureId = bgTextureId,
                         backgroundTextureWidth = videoReader?.textureWidth ?: 0,
                         backgroundTextureHeight = videoReader?.textureHeight ?: 0,
-                        animationClockSec = t
                     )
                 } finally {
                     // A frame has stopped using its captured textures; only now may old

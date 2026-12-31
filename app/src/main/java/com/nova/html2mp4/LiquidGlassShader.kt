@@ -19,9 +19,9 @@ internal fun lrcZoomProgressAt(timeSec: Double, availableMusicSec: Double): Floa
         progress.coerceIn(0.0, 1.0), 0.2, 0.75, 0.2, 1.0
     ).toFloat()
     if (musicEnd <= 0.0) return 0f
-    if (time < 1.1) return ease(time / 1.1)
-    if (time < musicEnd) return 1f
-    return 1f - ease((time - musicEnd) / 0.26)
+    val zoomAtMusicEnd = ease(minOf(musicEnd / 1.1, 1.0))
+    if (time < musicEnd) return if (time < 1.1) ease(time / 1.1) else 1f
+    return zoomAtMusicEnd * (1f - ease((time - musicEnd) / 0.26))
 }
 
 internal fun overlayBlurDownsampleFactor(blurPixels: Float): Int =

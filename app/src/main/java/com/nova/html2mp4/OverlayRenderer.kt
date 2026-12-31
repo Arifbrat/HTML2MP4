@@ -1129,10 +1129,7 @@ class OverlayRenderer(context: Context) {
         p.strokeWidth = max(0.8f, s)
         val borderIdle = Color.argb(66, 255, 255, 255)
         val borderActive = withAlpha(accentBright, 0.46)
-        val borderEase = ExactTimeline.cubicBezier(
-            glowProgress.toDouble(), 0.0, 0.0, 0.58, 1.0
-        ).toFloat()
-        p.color = interpolateArgb(borderIdle, borderActive, borderEase)
+        p.color = interpolateArgb(borderIdle, borderActive, glowProgress)
         val borderInset = p.strokeWidth * 0.5f
         val borderRect = RectF(rect).apply { inset(borderInset, borderInset) }
         val innerRadius = max(0f, radius - borderInset)
