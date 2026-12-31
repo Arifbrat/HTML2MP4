@@ -341,7 +341,7 @@ class ExportService : Service() {
                     sendTerminalStatus(
                         run, STATE_DONE, 100, 100,
                         "MP4 MediaStore-da uğurla yayımlandı.",
-                        run.publishedUri
+                        run.publishedUri?.toString()
                     )
                 } else {
                     run.stoppedByTimeout = true
