@@ -23,6 +23,7 @@ import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.charset.Charset
 import java.nio.charset.StandardCharsets
+import java.lang.ref.WeakReference
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -115,6 +116,10 @@ data class AccentPalette(
 }
 
 object MediaParsers {
+    private var accentBitmapRef = WeakReference<Bitmap>(null)
+    private var accentPaletteCache: AccentPalette? = null
+    private var accentCacheComputed = false
+
     internal const val MAX_LRC_BYTES = 2 * 1024 * 1024
     internal const val MAX_COVER_BYTES = 25L * 1024L * 1024L
     private const val MAX_LRC_LINES = 50_000
@@ -362,15 +367,23 @@ object MediaParsers {
             ((data[offset + 2].toInt() and 0xFF) shl 8) or
             (data[offset + 3].toInt() and 0xFF)
 
+    @Synchronized
     fun extractAccent(bitmap: Bitmap): AccentPalette? {
+        if (accentCacheComputed && accentBitmapRef.get() === bitmap) {
+            return accentPaletteCache
+        }
         val sample = Bitmap.createScaledBitmap(bitmap, 48, 48, true)
-        return try {
+        val palette = try {
             val pixels = IntArray(48 * 48)
             sample.getPixels(pixels, 0, 48, 0, 0, 48, 48)
             extractAccentFromPixels(pixels)
         } finally {
             if (sample !== bitmap && !sample.isRecycled) sample.recycle()
         }
+        accentBitmapRef = WeakReference(bitmap)
+        accentPaletteCache = palette
+        accentCacheComputed = true
+        return palette
     }
 
     internal fun extractAccentFromPixels(pixels: IntArray): AccentPalette? {
