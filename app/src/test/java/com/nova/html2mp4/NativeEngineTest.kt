@@ -911,6 +911,19 @@ class NativeEngineTest {
     }
 
     @Test
+    fun lrcFallbackIntroBoundsIncludeArtworkMetadataAndVisibleLyricZone() {
+        val bounds = lrcFallbackIntroBounds(
+            artLeft = 10f, artTop = 20f, artRight = 110f, artBottom = 120f,
+            metaLeft = 15f, metaTop = 125f, metaRight = 105f, metaBottom = 160f,
+            lyricLeft = 4f, lyricTop = 165f, lyricRight = 116f, lyricBottom = 210f
+        )
+        assertEquals(4f, bounds.left, 0f)
+        assertEquals(20f, bounds.top, 0f)
+        assertEquals(116f, bounds.right, 0f)
+        assertEquals(210f, bounds.bottom, 0f)
+    }
+
+    @Test
     fun hardwareVideoBackgroundStaysUprightWhileBitmapsAreFlipped() {
         assertEquals(0f, backgroundTextureFlipY(isHardwareVideo = true), 0f)
         assertEquals(1f, backgroundTextureFlipY(isHardwareVideo = false), 0f)
