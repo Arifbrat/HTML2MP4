@@ -9,8 +9,10 @@ uniform float uPointerActive;
 uniform float uPlaying;
 uniform float uBass;
 uniform sampler2D uCoverTex;
+uniform float uFlipCoverY;
 uniform vec2 uCoverSize;
 uniform sampler2D uBgTex;
+uniform float uFlipBgY;
 uniform vec2 uBgSize;
 uniform vec3 uAccent;
 uniform float uVertical;
@@ -36,6 +38,16 @@ uniform vec4 uLrcMetaRect;
 uniform float uLrcMetaRad;
 uniform float uLrcZoom;
 
+vec2 orientTextureUv(vec2 uv, float flipY) {
+  return vec2(uv.x, mix(uv.y, 1.0 - uv.y, step(0.5, flipY)));
+}
+vec4 sampleCoverTexture(vec2 uv, float lod) {
+  return textureLod(uCoverTex, orientTextureUv(uv, uFlipCoverY), lod);
+}
+vec4 sampleBackgroundTexture(vec2 uv, float lod) {
+  return textureLod(uBgTex, orientTextureUv(uv, uFlipBgY), lod);
+}
+
 float hash12(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
   p3 += dot(p3, p3.yzx + 33.33);
@@ -60,7 +72,7 @@ vec3 cssSaturate(vec3 col, float sat) {
 }
 
 vec3 blurBg(vec2 uv, float radiusUv, float lod) {
-  vec3 acc = textureLod(uBgTex, uv, lod).rgb * 0.16;
+  vec3 acc = sampleBackgroundTexture(uv, lod).rgb * 0.16;
   const vec2 k[12] = vec2[12](
     vec2( 0.440,  0.000), vec2(-0.415,  0.376), vec2( 0.056, -0.660),
     vec2( 0.484,  0.576), vec2(-0.818, -0.146), vec2( 0.720, -0.542),
@@ -70,7 +82,7 @@ vec3 blurBg(vec2 uv, float radiusUv, float lod) {
   for (int i = 0; i < 12; i++) {
     float w = (i < 6) ? 0.09 : 0.05;
     float rScale = (i < 6) ? 0.62 : 1.0;
-    acc += textureLod(uBgTex, uv + k[i] * radiusUv * rScale, lod).rgb * w;
+    acc += sampleBackgroundTexture(uv + k[i] * radiusUv * rScale, lod).rgb * w;
   }
   return acc;
 }
@@ -151,7 +163,7 @@ vec3 fastBgSample(vec2 px, float lodShift, float bright) {
   vec2 cuv = coverUV(uv + drift, uRes, uBgSize, zoom);
   float lod = clamp(3.85 + lodShift, 2.0, 5.8);
   float beatBright = bright * (1.0 + uBass * 0.14 * uPlaying);
-  return postAmbient(px, uv, boostSat(textureLod(uBgTex, cuv, lod).rgb, 1.24) * beatBright);
+  return postAmbient(px, uv, boostSat(sampleBackgroundTexture(cuv, lod).rgb, 1.24) * beatBright);
 }
 
 vec3 smokedColor(vec3 bg) {
@@ -163,7 +175,7 @@ vec3 sampleArtBox(vec2 pxCard, vec4 artRect, float zoom, float lod) {
   vec2 artMin = artRect.xy - artRect.zw;
   vec2 artSize = max(artRect.zw * 2.0, vec2(1.0));
   vec2 cuv = coverUV((pxCard - artMin) / artSize, artSize, uCoverSize, zoom);
-  return boostSat(textureLod(uCoverTex, cuv, lod).rgb, 1.06);
+  return boostSat(sampleCoverTexture(cuv, lod).rgb, 1.06);
 }
 
 vec3 sampleArt(vec2 pxCard, float zoom, float lod) {
@@ -227,8 +239,8 @@ vec3 drawLrcIslands(vec3 baseCol, vec2 px, vec2 scenePx) {
   float shadowSigma = max(35.0 * cs, 1.0);
   float artShadowDistance = max(dArtSh, 0.0);
   float metaShadowDistance = max(dMetaSh, 0.0);
-  float shArt = exp(-(artShadowDistance * artShadowDistance) / (2.0 * shadowSigma * shadowSigma)) * 0.50;
-  float shMeta = exp(-(metaShadowDistance * metaShadowDistance) / (2.0 * shadowSigma * shadowSigma)) * 0.50;
+  float shArt = exp(-(artShadowDistance * artShadowDistance) / (2.0 * shadowSigma * shadowSigma)) * 0.25;
+  float shMeta = exp(-(metaShadowDistance * metaShadowDistance) / (2.0 * shadowSigma * shadowSigma)) * 0.25;
   col *= (1.0 - shArt * alpha);
   col *= (1.0 - shMeta * alpha);
 

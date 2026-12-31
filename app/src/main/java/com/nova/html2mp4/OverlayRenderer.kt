@@ -38,24 +38,58 @@ internal object TransportGlyphTransition {
     private fun ease(progress: Double): Float =
         ExactTimeline.cubicBezier(progress.coerceIn(0.0, 1.0), 0.25, 0.1, 0.25, 1.0).toFloat()
 
-    private fun shouldAnimate(playingSmooth: Float, isSilentTail: Boolean): Boolean =
-        !isSilentTail && playingSmooth > 0.001f
+    private fun reverseTail(silentTailElapsedSec: Double, durationSec: Double): Float =
+        1f - ease(silentTailElapsedSec.coerceAtLeast(0.0) / durationSec)
 
-    fun playOpacity(timeSec: Double, playingSmooth: Float, isSilentTail: Boolean): Float =
-        if (!shouldAnimate(playingSmooth, isSilentTail)) 0f else ease(timeSec / 0.20)
+    private fun shouldAnimate(playingSmooth: Float): Boolean =
+        playingSmooth > 0.001f
 
-    fun playScale(timeSec: Double, playingSmooth: Float, isSilentTail: Boolean): Float =
-        if (!shouldAnimate(playingSmooth, isSilentTail)) 0f
+    fun playOpacity(
+        timeSec: Double,
+        playingSmooth: Float,
+        isSilentTail: Boolean,
+        silentTailElapsedSec: Double = 0.0
+    ): Float {
+        if (!shouldAnimate(playingSmooth)) return 0f
+        return if (isSilentTail) reverseTail(silentTailElapsedSec, 0.20)
+        else ease(timeSec / 0.20)
+    }
+
+    fun playScale(
+        timeSec: Double,
+        playingSmooth: Float,
+        isSilentTail: Boolean,
+        silentTailElapsedSec: Double = 0.0
+    ): Float {
+        if (!shouldAnimate(playingSmooth)) return 0f
+        return if (isSilentTail) reverseTail(silentTailElapsedSec, 0.26)
         else ExactTimeline.cubicBezier(
             (timeSec / 0.26).coerceIn(0.0, 1.0),
             0.22, 1.35, 0.36, 1.0, coerceY = false
         ).toFloat()
+    }
 
-    fun primaryFillGlow(timeSec: Double, playingSmooth: Float, isSilentTail: Boolean): Float =
-        if (!shouldAnimate(playingSmooth, isSilentTail)) 0f else ease(timeSec / 0.24)
+    fun primaryFillGlow(
+        timeSec: Double,
+        playingSmooth: Float,
+        isSilentTail: Boolean,
+        silentTailElapsedSec: Double = 0.0
+    ): Float {
+        if (!shouldAnimate(playingSmooth)) return 0f
+        return if (isSilentTail) reverseTail(silentTailElapsedSec, 0.20)
+        else ease(timeSec / 0.24)
+    }
 
-    fun primaryBorder(timeSec: Double, playingSmooth: Float, isSilentTail: Boolean): Float =
-        if (!shouldAnimate(playingSmooth, isSilentTail)) 0f else ease(timeSec / 0.26)
+    fun primaryBorder(
+        timeSec: Double,
+        playingSmooth: Float,
+        isSilentTail: Boolean,
+        silentTailElapsedSec: Double = 0.0
+    ): Float {
+        if (!shouldAnimate(playingSmooth)) return 0f
+        return if (isSilentTail) reverseTail(silentTailElapsedSec, 0.26)
+        else ease(timeSec / 0.26)
+    }
 }
 
 internal fun interpolateArgb(from: Int, to: Int, fraction: Float): Int {
@@ -625,10 +659,19 @@ class OverlayRenderer(context: Context) {
         ).coerceIn(0f, 1f)
         val isSilentTail = timeline.isSilentTail(timeSec)
         val isPlaying = playbackProgress > 0.001f
-        val playMorphOpacity = TransportGlyphTransition.playOpacity(timeSec, playbackProgress, isSilentTail)
-        val playMorphScale = TransportGlyphTransition.playScale(timeSec, playbackProgress, isSilentTail)
-        val primaryFillGlow = TransportGlyphTransition.primaryFillGlow(timeSec, playbackProgress, isSilentTail)
-        val primaryBorder = TransportGlyphTransition.primaryBorder(timeSec, playbackProgress, isSilentTail)
+        val silentTailElapsedSec = if (isSilentTail) max(0.0, timeSec - timeline.availableMusicSec) else 0.0
+        val playMorphOpacity = TransportGlyphTransition.playOpacity(
+            timeSec, playbackProgress, isSilentTail, silentTailElapsedSec
+        )
+        val playMorphScale = TransportGlyphTransition.playScale(
+            timeSec, playbackProgress, isSilentTail, silentTailElapsedSec
+        )
+        val primaryFillGlow = TransportGlyphTransition.primaryFillGlow(
+            timeSec, playbackProgress, isSilentTail, silentTailElapsedSec
+        )
+        val primaryBorder = TransportGlyphTransition.primaryBorder(
+            timeSec, playbackProgress, isSilentTail, silentTailElapsedSec
+        )
 
         val transform = if (showLiveIdle || suppressFx) {
             StageTransform()
@@ -825,7 +868,7 @@ class OverlayRenderer(context: Context) {
         textPaint.isAntiAlias = true
         textPaint.isSubpixelText = true
         textPaint.textSize = layout.artistSize
-        textPaint.typeface = InterFonts.load(appContext, layout.artistSize).medium
+        textPaint.typeface = InterFonts.load(appContext, layout.artistSize / s).medium
         textPaint.letterSpacing = -0.015f
         textPaint.color = Color.argb(209, 236, 242, 248) // rgba(236,242,248,.82)
         val artistDisplay = TextUtils.ellipsize(cfg.artist, textPaint, infoWidth, TextUtils.TruncateAt.END).toString()
@@ -966,7 +1009,7 @@ class OverlayRenderer(context: Context) {
         p.isSubpixelText = true
         p.color = Color.WHITE
         p.textSize = size
-        p.typeface = InterFonts.load(appContext, size).bold
+        p.typeface = InterFonts.load(appContext, size / cssScale).bold
         p.letterSpacing = letterSpacing
         p.textAlign = Paint.Align.LEFT
         if (withShadow) {
@@ -1077,22 +1120,32 @@ class OverlayRenderer(context: Context) {
         // Hairline glass border
         p.style = Paint.Style.STROKE
         p.strokeWidth = max(0.8f, s)
-        p.color = if (playing) withAlpha(accentBright, 0.46) else Color.argb(66, 255, 255, 255)
+        val borderIdle = Color.argb(66, 255, 255, 255)
+        val borderActive = withAlpha(accentBright, 0.46)
+        val borderEase = ExactTimeline.cubicBezier(
+            glowProgress.toDouble(), 0.0, 0.0, 0.58, 1.0
+        ).toFloat()
+        p.color = interpolateArgb(borderIdle, borderActive, borderEase)
         val borderInset = p.strokeWidth * 0.5f
         val borderRect = RectF(rect).apply { inset(borderInset, borderInset) }
-        c.drawRoundRect(borderRect, max(0f, radius - borderInset), max(0f, radius - borderInset), p)
+        val innerRadius = max(0f, radius - borderInset)
+        c.drawRoundRect(borderRect, innerRadius, innerRadius, p)
 
-        // Top specular inset line
-        val insetRect = RectF(borderRect)
-        p.shader = LinearGradient(
-            0f, insetRect.top, 0f, insetRect.top + 1.5f * s,
-            intArrayOf(Color.argb(if (playing) 71 else 66, 255, 255, 255), Color.TRANSPARENT),
-            null,
-            Shader.TileMode.CLAMP
-        )
-        c.drawRoundRect(insetRect, max(0f, radius - s), max(0f, radius - s), p)
-        p.shader = null
+        // A one-CSS-pixel specular strip clipped strictly to the inner border.
+        val highlightPath = Path().apply {
+            addRoundRect(borderRect, innerRadius, innerRadius, Path.Direction.CW)
+        }
+        c.save()
+        c.clipPath(highlightPath)
         p.style = Paint.Style.FILL
+        p.shader = LinearGradient(
+            0f, rect.top, 0f, rect.top + 2.5f * s,
+            intArrayOf(Color.argb(if (playing) 71 else 66, 255, 255, 255), Color.TRANSPARENT),
+            null, Shader.TileMode.CLAMP
+        )
+        c.drawRect(rect.left, rect.top, rect.right, rect.top + 2.5f * s, p)
+        p.shader = null
+        c.restore()
 
         // 5 symmetrical vertically centered bars with vertical gradient
         val innerH = (h - 2f * s) * 0.66f
@@ -1155,7 +1208,7 @@ class OverlayRenderer(context: Context) {
         p.isAntiAlias = true
         p.isSubpixelText = true
         p.textSize = timeSize
-        p.typeface = InterFonts.load(appContext, timeSize).regular
+        p.typeface = InterFonts.load(appContext, timeSize / s).regular
         p.fontFeatureSettings = "tnum"
         p.color = Color.argb(204, 232, 238, 246) // rgba(232,238,246,.80)
         val fm = p.fontMetrics
@@ -1304,15 +1357,25 @@ class OverlayRenderer(context: Context) {
             )
             c.drawCircle(center, cy, max(0f, skipRadius - p.strokeWidth * 0.5f), p)
 
-            // inset 0 1px 0 rgba(255,255,255,.26)
+            // CSS top inset is a clipped one-pixel strip, not a second full rim.
+            val insetRadius = max(1f, skipRadius - p.strokeWidth)
+            val highlightPath = Path().apply {
+                addCircle(center, cy, insetRadius, Path.Direction.CW)
+            }
+            c.save()
+            c.clipPath(highlightPath)
+            p.style = Paint.Style.FILL
             p.shader = LinearGradient(
                 0f, cy - skipRadius, 0f, cy - skipRadius * 0.35f,
                 intArrayOf(Color.argb(66, 255, 255, 255), Color.TRANSPARENT),
                 null, Shader.TileMode.CLAMP
             )
-            c.drawCircle(center, cy, max(1f, skipRadius - p.strokeWidth * 0.5f), p)
+            c.drawRect(
+                center - skipRadius, cy - skipRadius,
+                center + skipRadius, cy - skipRadius + 2f * s, p
+            )
             p.shader = null
-            p.style = Paint.Style.FILL
+            c.restore()
 
             // Exact HTML SVG skip icon (45% of button diameter, viewBox 24x24)
             val iconSize = skipRadius * 2f * 0.45f
@@ -1392,14 +1455,25 @@ class OverlayRenderer(context: Context) {
         )
         c.drawCircle(cx, cy, max(0f, primaryRadius - p.strokeWidth * 0.5f), p)
 
-        // inset 0 1px 0 rgba(255,255,255,.30/.34)
+        // CSS top inset is clipped inside the button's border, independently of its rim.
+        val primaryInsetPath = Path().apply {
+            addCircle(cx, cy, max(1f, primaryRadius - p.strokeWidth), Path.Direction.CW)
+        }
+        c.save()
+        c.clipPath(primaryInsetPath)
+        p.style = Paint.Style.FILL
         p.shader = LinearGradient(
             0f, cy - primaryRadius, 0f, cy - primaryRadius * 0.35f,
             intArrayOf(Color.argb((77f + 10f * playingMix).toInt(), 255, 255, 255), Color.TRANSPARENT),
             null, Shader.TileMode.CLAMP
         )
-        c.drawCircle(cx, cy, max(1f, primaryRadius - p.strokeWidth * 0.5f), p)
+        c.drawRect(
+            cx - primaryRadius, cy - primaryRadius,
+            cx + primaryRadius, cy - primaryRadius + 2f * s, p
+        )
         p.shader = null
+        c.restore()
+        p.style = Paint.Style.STROKE
 
         // Staggered 2.1s ease-out rippleOut rings
         if (primaryFillMix > 0.001f) {

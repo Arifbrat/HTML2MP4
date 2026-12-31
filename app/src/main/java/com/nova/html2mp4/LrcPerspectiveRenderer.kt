@@ -1,5 +1,27 @@
 package com.nova.html2mp4
 
+internal fun breakLongLrcWord(
+    word: String,
+    maxWidth: Float,
+    measure: (String) -> Float
+): List<String> {
+    if (word.isEmpty() || maxWidth <= 0f || measure(word) <= maxWidth) return listOf(word)
+    val result = ArrayList<String>()
+    var chunk = StringBuilder()
+    word.codePoints().toArray().forEach { codePoint ->
+        val glyph = String(Character.toChars(codePoint))
+        val candidate = chunk.toString() + glyph
+        if (chunk.isNotEmpty() && measure(candidate) > maxWidth) {
+            result += chunk.toString()
+            chunk = StringBuilder(glyph)
+        } else {
+            chunk.append(glyph)
+        }
+    }
+    if (chunk.isNotEmpty()) result += chunk.toString()
+    return result.ifEmpty { listOf(word) }
+}
+
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BlurMaskFilter
@@ -386,11 +408,11 @@ class LrcPerspectiveRenderer(private val context: Context) {
         stageOffsetYCss: Float
     ) {
         if (text.isBlank() || alpha <= 0.001f) return
-        val words = text.trim().split(WHITESPACE).filter { it.isNotEmpty() }
-        if (words.isEmpty()) return
+        val sourceWords = text.trim().split(WHITESPACE).filter { it.isNotEmpty() }
+        if (sourceWords.isEmpty()) return
 
         val fontPx = layout.lyricFontPx
-        font = InterFonts.load(context, fontPx).bold
+        font = InterFonts.load(context, fontPx / layout.cssScale).bold
         paint.typeface = font
         paint.textSize = fontPx
         paint.letterSpacing = LETTER_SPACING_EM
@@ -403,6 +425,9 @@ class LrcPerspectiveRenderer(private val context: Context) {
             fontPx,
             min(layout.lyricZoneWidth, chLimit * paint.measureText("0")) - 2f * 0.12f * fontPx
         )
+        val words = sourceWords.flatMap { word ->
+            breakLongLrcWord(word, wrapMaxW) { paint.measureText(it) }
+        }
 
         val textures = words.map { word -> wordTexture(word, fontPx, scale, padPx, accent) }
         val rows = ArrayList<MutableList<Int>>()
@@ -796,12 +821,12 @@ class LrcPerspectiveRenderer(private val context: Context) {
                     introDurationSec, EXIT_DUR_SEC
                 )
             ) previousLine else lines[active]
-            val words = selectedLine.text.trim().split(WHITESPACE).filter { it.isNotEmpty() }
-            if (words.isEmpty()) return 1
+            val sourceWords = selectedLine.text.trim().split(WHITESPACE).filter { it.isNotEmpty() }
+            if (sourceWords.isEmpty()) return 1
 
             val baseLayout = PlayerLayout.computeLrc(width, height, formatMode, 1)
             val measurePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
-                typeface = InterFonts.load(context, baseLayout.lyricFontPx).bold
+                typeface = InterFonts.load(context, baseLayout.lyricFontPx / baseLayout.cssScale).bold
                 textSize = baseLayout.lyricFontPx
                 letterSpacing = LETTER_SPACING_EM
             }
@@ -812,14 +837,17 @@ class LrcPerspectiveRenderer(private val context: Context) {
                 min(baseLayout.lyricZoneWidth, chLimit * measurePaint.measureText("0")) -
                     2f * 0.12f * baseLayout.lyricFontPx
             )
+            val words = sourceWords.flatMap { word ->
+                breakLongLrcWord(word, wrapMaxW) { measurePaint.measureText(it) }
+            }
             var rows = 1
             var currentW = 0f
             for (word in words) {
-                val ww = measurePaint.measureText(word)
-                val extra = if (currentW == 0f) ww else space + ww
+                val wordWidth = measurePaint.measureText(word)
+                val extra = if (currentW == 0f) wordWidth else space + wordWidth
                 if (currentW > 0f && currentW + extra > wrapMaxW) {
                     rows++
-                    currentW = ww
+                    currentW = wordWidth
                 } else {
                     currentW += extra
                 }

@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
 import android.graphics.Color
-import android.graphics.Matrix
 import android.graphics.RectF
 import android.opengl.GLES30
 import android.opengl.GLUtils
@@ -97,7 +96,7 @@ class LiquidGlassShader {
 
         val names = arrayOf(
             "uRes", "uTime", "uPointer", "uPointerActive", "uPlaying", "uBass",
-            "uCoverTex", "uCoverSize", "uBgTex", "uBgSize", "uAccent", "uVertical", "uLrcMode",
+            "uCoverTex", "uFlipCoverY", "uCoverSize", "uBgTex", "uFlipBgY", "uBgSize", "uAccent", "uVertical", "uLrcMode",
             "uCardRect", "uCardRad", "uArtRect", "uArtRad", "uVolRect", "uRipple", "uScale",
             "uCssScale", "uStageScale", "uStageCenter", "uStageOffsetY", "uCardAlpha", "uCardBlur",
             "uLrcArtRect", "uLrcArtRad", "uLrcInnerArtRect", "uLrcInnerArtRad",
@@ -108,6 +107,8 @@ class LiquidGlassShader {
         GLES30.glUseProgram(sceneProgram)
         GLES30.glUniform1i(loc("uCoverTex"), 0)
         GLES30.glUniform1i(loc("uBgTex"), 0)
+        uniform1("uFlipCoverY", 1f)
+        uniform1("uFlipBgY", 1f)
         initialized = true
     }
 
@@ -212,6 +213,7 @@ class LiquidGlassShader {
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textures[0])
         GLES30.glUniform1i(loc("uCoverTex"), 0)
+        uniform1("uFlipCoverY", 1f)
 
         if (useCustomBg) {
             GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
@@ -220,9 +222,11 @@ class LiquidGlassShader {
                 if (backgroundTextureId != 0) backgroundTextureId else textures[1]
             )
             GLES30.glUniform1i(loc("uBgTex"), 1)
+            uniform1("uFlipBgY", if (backgroundTextureId != 0) 0f else 1f)
             uniform2("uBgSize", bgTexW, bgTexH)
         } else {
             GLES30.glUniform1i(loc("uBgTex"), 0)
+            uniform1("uFlipBgY", 1f)
             uniform2("uBgSize", coverTexW, coverTexH)
         }
 
@@ -406,16 +410,10 @@ class LiquidGlassShader {
         val scaled = if (w != source.width || h != source.height) {
             Bitmap.createScaledBitmap(source, w, h, true)
         } else source
-        val matrix = Matrix().apply {
-            setScale(1f, -1f)
-            postTranslate(0f, h.toFloat())
-        }
-        val flipped = Bitmap.createBitmap(scaled, 0, 0, w, h, matrix, true)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, id)
         GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 4)
-        GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, flipped, 0)
+        GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, scaled, 0)
         if (mipmap) GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
-        if (flipped !== scaled) flipped.recycle()
         if (scaled !== source) scaled.recycle()
         return Pair(w.toFloat(), h.toFloat())
     }

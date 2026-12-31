@@ -522,6 +522,14 @@ class NativeEngineTest {
     }
 
     @Test
+    fun lrcLongSingleWordBreaksToMultipleMeasuredChunks() {
+        val chunks = breakLongLrcWord("supercalifragilistic", 40f) { it.length * 10f }
+        assertTrue(chunks.size > 1)
+        assertTrue(chunks.all { it.length * 10f <= 40f })
+        assertEquals("supercalifragilistic", chunks.joinToString(separator = ""))
+    }
+
+    @Test
     fun exactTimelineNormalizesNaNAndInfinityInputsToFiniteValues() {
         val timeline = ExactTimeline(
             ExportConfig(
@@ -564,6 +572,26 @@ class NativeEngineTest {
         jittered[60] += 8_000L
         assertFalse(validateCfrFrameTimestampSteps(jittered, jittered.size))
         assertFalse(validateCfrFrameTimestampSteps(longArrayOf(0L, 16_667L, 16_667L), 3))
+    }
+
+    @Test
+    fun transportGlyphMorphReversesSmoothlyAcrossSilentTail() {
+        val atTailStart = TransportGlyphTransition.playOpacity(
+            5.0, 0.8f, true, 0.0
+        )
+        val afterTail = TransportGlyphTransition.playOpacity(
+            5.2, 0.8f, true, 0.20
+        )
+        val scaleStart = TransportGlyphTransition.playScale(
+            5.0, 0.8f, true, 0.0
+        )
+        val scaleEnd = TransportGlyphTransition.playScale(
+            5.26, 0.8f, true, 0.26
+        )
+        assertEquals(1f, atTailStart, 0.001f)
+        assertEquals(0f, afterTail, 0.001f)
+        assertEquals(1f, scaleStart, 0.001f)
+        assertEquals(0f, scaleEnd, 0.001f)
     }
 
     @Test

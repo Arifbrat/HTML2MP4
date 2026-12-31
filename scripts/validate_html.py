@@ -165,9 +165,9 @@ def main() -> int:
     timeline = (JAVA / "ExactTimeline.kt").read_text(encoding="utf-8")
     timing_constants = ("INTRO_DUR", "OUTRO_DUR", "AUDIO_FADE_OUT", "INTRO_GATHER_T", "INTRO_OPEN_T")
     for name in timing_constants:
-        number = r"(-?(?:\\d+(?:\\.\\d*)?|\\.\\d+))"
-        html_match = re.search(r"\\bconst\\s+" + re.escape(name) + r"\\s*=\\s*" + number, reference)
-        kotlin_match = re.search(r"\\bconst\\s+val\\s+" + re.escape(name) + r"\\s*=\\s*" + number, timeline)
+        number = r"(-?(?:\d+(?:\.\d*)?|\.\d+))"
+        html_match = re.search(r"\bconst\s+" + re.escape(name) + r"\s*=\s*" + number, reference)
+        kotlin_match = re.search(r"\bconst\s+val\s+" + re.escape(name) + r"\s*=\s*" + number, timeline)
         if html_match is None or kotlin_match is None:
             fail(name + " sabiti Referans.html və ya ExactTimeline.kt daxilində tapılmadı.")
         if abs(float(html_match.group(1)) - float(kotlin_match.group(1))) > 1e-9:

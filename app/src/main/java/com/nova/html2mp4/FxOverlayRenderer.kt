@@ -729,10 +729,11 @@ class FxOverlayRenderer(private val context: Context) {
         val cx = sb.cx
         val maxW = min(sb.w * 0.88f, cap.rect.width() + 18f)
         fill.textAlign = Paint.Align.CENTER
+        val ctaTypeface = InterFonts.load(context, 14f).semiBold
         var fPx = if (sb.isVert) 13.5f else 14.5f
         var lines: List<String> = emptyList()
+        fill.typeface = ctaTypeface
         while (fPx >= 10.5f) {
-            fill.typeface = InterFonts.load(context, fPx).semiBold
             fill.textSize = fPx
             lines = wrap(clean, maxW, fill)
             val widest = lines.maxOfOrNull { fill.measureText(it) } ?: 0f
@@ -740,7 +741,7 @@ class FxOverlayRenderer(private val context: Context) {
             fPx -= 0.6f
         }
         fPx = max(10.5f, fPx)
-        fill.typeface = InterFonts.load(context, fPx).semiBold
+        fill.typeface = ctaTypeface
         fill.textSize = fPx
 
         val baseY = cap.capCy + cap.rect.height() * 0.5f + 32f + lerp(12.0, 0.0, cIn).toFloat()
