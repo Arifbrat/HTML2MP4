@@ -48,15 +48,22 @@ Do not interpret scores from captures taken at different timestamps or with diff
 
 For diagnosing renderer parity, prefer a PNG captured from the native GL frame **before** it is submitted to MediaCodec. An MP4-decoded frame includes H.264 quantization and YUV 4:2:0 chroma subsampling, so it is not a clean measurement of the Kotlin/OpenGL renderer.
 
-The project does not enable a production framebuffer dump by default. For a temporary debug-only capture, add a one-shot hook on the existing export GL thread immediately after the final native frame draw and **before** `eglSwapBuffers` on the encoder EGL surface:
+The debug-only hook is implemented in `OfflineExportEngine.EglOutput.capturePreCodecRgbaPng()`. It is completely disabled in release builds and defaults off in debug builds. It reads the encoder EGL surface **after** the final native draw and **before** `eglSwapBuffers`, so the image is pre-H.264 and pre-YUV conversion.
 
-1. Make the encoder EGL context current and render the exact frozen sequence timestamp using the same frame inputs as the export.
-2. Call `glFinish()`, then read the current framebuffer with `glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, buffer)`. Save and restore the prior `GL_PACK_ALIGNMENT`; use 1 if the row stride is not four-byte aligned.
-3. Reverse the row order when writing PNG, because GL's framebuffer origin is bottom-left and PNG bitmap storage is top-left. Preserve all four channels; do not downsample, resize, color-convert, or encode through MediaCodec.
-4. Dump only the requested frame(s), behind a debug/test-only flag. Keep the hook off in normal exports: readback is synchronous, can stall the GPU, and allocates a full-frame buffer.
-5. Compare that PNG against Chromium captured at the identical sequence timestamp, CSS viewport/DPR and assets. Keep the ordinary MP4-vs-Chromium comparison as a separate end-to-end test; do not mix its codec error into the native renderer pixel-diff.
+Enable it only in a debuggable build by setting these keys in the app's `html2mp4_debug` SharedPreferences:
 
-If the EGL surface does not expose a readable default framebuffer on a particular device/driver, render the same final pass into a temporary RGBA8 FBO, read that attachment, then continue the normal encoder-surface pass. Do not alter production shader output or `Referans.html` to obtain the capture.
+- `precodec_rgba_enabled=true`
+- `precodec_scene=<scene-id>` (safe filename characters only)
+- `precodec_start_frame=<first inclusive frame index>`
+- `precodec_end_frame=<last inclusive frame index>`
+
+For example, select a single frozen frame with start/end both set to its index. The hook writes one PNG per selected frame under `files/captures/precodec_rgba/`, with scene, output dimensions and frame index in each filename. The preference is ignored in production because the code checks `BuildConfig.DEBUG` first.
+
+The hook calls `glFinish()` and `glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, buffer)`, saves/restores `GL_PACK_ALIGNMENT`, converts the GL bottom-left row order to PNG top-left order, and preserves all four channels. It does not resize or pass the pixels through MediaCodec. Readback is synchronous and may stall the GPU, so only enable it for selected parity frames.
+
+Copy the captured PNGs into the scenario/size folders expected by `scripts/parity_scenarios.json`, capture matching Chromium screenshots at the exact same sequence timestamp, then run the batch comparison below. The separate `mp4_decoded_rgba` stage measures codec/output-path error and must not be conflated with pre-codec renderer parity.
+
+The hook currently reads the encoder EGL default framebuffer. If a device/driver cannot read that default framebuffer, the capture will report a GL readback error; an RGBA8 FBO fallback remains a device-specific follow-up rather than silently returning an invalid image. Do not alter production shader output or `Referans.html` to obtain the capture.
 
 ## Local, edge and region analysis
 

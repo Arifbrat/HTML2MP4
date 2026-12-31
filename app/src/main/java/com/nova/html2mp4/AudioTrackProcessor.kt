@@ -172,7 +172,10 @@ internal object AudioPcmMath {
  */
 private const val AUDIO_SOURCE_EOS_TIMEOUT_MS = 180_000L
 
-internal fun shouldSeekAudioClipStart(clipStartUs: Long): Boolean = clipStartUs > 0L
+internal fun shouldSeekAudioClipStart(
+    clipStartUs: Long,
+    decodeEntireSourceForDuration: Boolean = false
+): Boolean = clipStartUs > 0L && !decodeEntireSourceForDuration
 
 internal fun decodedPcmDurationSeconds(totalDecodedFrames: Long, sampleRate: Int): Double =
     if (totalDecodedFrames <= 0L || sampleRate <= 0) 0.0
@@ -257,7 +260,7 @@ class AudioTrackProcessor(
             var totalDecodedFrames = 0L
             var decodedSampleRate = sourceRate
             val clipStartUs = (timeline.safeClipStartSec * 1_000_000.0).toLong()
-            if (shouldSeekAudioClipStart(clipStartUs)) {
+            if (shouldSeekAudioClipStart(clipStartUs) && !decodeEntireSourceForDuration) {
                 try {
                     extractor.seekTo(
                         max(0L, clipStartUs - 500_000L),
