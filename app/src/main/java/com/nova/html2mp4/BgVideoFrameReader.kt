@@ -59,6 +59,8 @@ internal fun backgroundVideoFrameSlotUs(
  * Call initializeGl() only after the export/preview EGL context is current, and
  * releaseGl() before that context is destroyed.
  */
+internal fun isEmptyVideoEosBuffer(size: Int, eos: Boolean): Boolean = size == 0 && eos
+
 class BgVideoFrameReader(
     context: Context,
     private val uri: Uri,
@@ -75,6 +77,8 @@ class BgVideoFrameReader(
     private var decoderSurface: Surface? = null
     private var surfaceTexture: SurfaceTexture? = null
     private var frameThread: HandlerThread? = null
+    private var frameListenerHandler: Handler? = null
+    private var frameGeneration = 0L
     private var externalTexture = 0
     private var fboTexture = 0
     private var framebuffer = 0
@@ -238,16 +242,12 @@ class BgVideoFrameReader(
             val thread = HandlerThread("BgVideoFrameListener").apply { start() }
             frameThread = thread
             val listenerHandler = Handler(thread.looper)
+            frameListenerHandler = listenerHandler
 
             surfaceTexture = SurfaceTexture(externalTexture).apply {
                 setDefaultBufferSize(fboWidth, fboHeight)
-                setOnFrameAvailableListener({
-                    synchronized(frameLock) {
-                        frameAvailable = true
-                        frameLock.notifyAll()
-                    }
-                }, listenerHandler)
             }
+            installFrameAvailableListener()
             decoderSurface = Surface(surfaceTexture)
             if (sdrToneMapRequested) {
                 runCatching {
@@ -500,7 +500,10 @@ class BgVideoFrameReader(
                 out >= 0 -> {
                     val pts = normalizePts(info.presentationTimeUs)
                     val eos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
-                    if (info.size > 0 && pts <= targetUs) {
+                    if (isEmptyVideoEosBuffer(info.size, eos)) {
+                        outputEos = true
+                        codec.releaseOutputBuffer(out, false)
+                    } else if (info.size > 0 && pts <= targetUs) {
                         codec.releaseOutputBuffer(out, true)
                         awaitFrame()
                         surfaceTexture?.updateTexImage()
@@ -547,12 +550,10 @@ class BgVideoFrameReader(
                 runCatching { it.getInteger(MediaFormat.KEY_COLOR_TRANSFER) }.getOrNull()
             } else null
         }
-        val inputTransferRequest = decoder?.let { codec ->
-            runCatching {
-                if (codec.inputFormat.containsKey(MediaFormat.KEY_COLOR_TRANSFER_REQUEST)) {
-                    codec.inputFormat.getInteger(MediaFormat.KEY_COLOR_TRANSFER_REQUEST)
-                } else null
-            }.getOrNull()
+        val inputTransferRequest = format?.let {
+            if (it.containsKey(MediaFormat.KEY_COLOR_TRANSFER_REQUEST)) {
+                runCatching { it.getInteger(MediaFormat.KEY_COLOR_TRANSFER_REQUEST) }.getOrNull()
+            } else null
         }
         val resolvedOutputTransfer = HdrToneMapping.resolveOutputTransfer(
             sourceColorTransfer, outputTransfer, inputTransferRequest
@@ -586,10 +587,26 @@ class BgVideoFrameReader(
         decodedUntilUs = -1L
         basePtsUs = null
         synchronized(frameLock) {
+            frameGeneration += 1L
             frameAvailable = false
         }
-        source.seekTo(0L, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
         codec.flush()
+        installFrameAvailableListener()
+        source.seekTo(0L, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+    }
+
+    private fun installFrameAvailableListener() {
+        val texture = surfaceTexture ?: return
+        val handler = frameListenerHandler ?: return
+        val generation = synchronized(frameLock) { frameGeneration }
+        texture.setOnFrameAvailableListener({
+            synchronized(frameLock) {
+                if (frameGeneration == generation) {
+                    frameAvailable = true
+                    frameLock.notifyAll()
+                }
+            }
+        }, handler)
     }
 
     private fun fallbackFrameAt(slotUs: Long): Bitmap? {
@@ -652,6 +669,11 @@ class BgVideoFrameReader(
             runCatching { thread.join(500L) }
         }
         frameThread = null
+        frameListenerHandler = null
+        synchronized(frameLock) {
+            frameGeneration += 1L
+            frameAvailable = false
+        }
         runCatching { extractor?.release() }
         extractor = null
     }
@@ -813,7 +835,10 @@ class BgVideoFrameReader(
                     linear100Nit = vec3(
                         hlgEotf(encoded.r), hlgEotf(encoded.g), hlgEotf(encoded.b)
                     );
-                    float hlgLuma = dot(linear100Nit, vec3(0.2627, 0.6780, 0.0593));
+                    vec3 hlgLumaWeights = uToneMapStandard == 6
+                        ? vec3(0.2627, 0.6780, 0.0593)
+                        : vec3(0.2126, 0.7152, 0.0722);
+                    float hlgLuma = dot(linear100Nit, hlgLumaWeights);
                     linear100Nit *= pow(max(hlgLuma, 1e-6), 0.2) * 10.0;
                 }
                 if (uToneMapStandard == 6) {

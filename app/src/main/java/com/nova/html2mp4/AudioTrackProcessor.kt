@@ -258,7 +258,7 @@ class AudioTrackProcessor(
                         max(0L, clipStartUs - 500_000L),
                         MediaExtractor.SEEK_TO_PREVIOUS_SYNC
                     )
-                    if (extractor.sampleTime > clipStartUs) {
+                    if (extractor.sampleTime < 0L || extractor.sampleTime > clipStartUs) {
                         Log.w(
                             "HTML2MP4",
                             "Audio seek landed after clip start; decoding from the beginning to protect VBR timing."
@@ -334,7 +334,7 @@ class AudioTrackProcessor(
                                 } else adjustedPts.coerceAtLeast(0L)
                                 lastEncodedAudioPts = pts
                                 val info = MediaCodec.BufferInfo().apply {
-                                    set(0, encoderInfo.size, pts, encoderInfo.flags)
+                                    set(0, encoderInfo.size, pts, encoderInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM.inv())
                                 }
                                 muxer!!.writeSampleData(audioTrackIndex, encoded, info)
                             }

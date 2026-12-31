@@ -64,7 +64,7 @@ data class ExportConfig(
             ExportResolution.FHD_1080 -> if (formatMode == VideoFormatMode.PORTRAIT_916) 1920 else 1080
         }
 
-    fun validated(): ExportConfig {
+    fun validated(filesDir: File? = null): ExportConfig {
         val cleanTitle = trimAndValidateText(title, 100, "Musiqi adı")
         val cleanArtist = trimAndValidateText(artist, 80, "Sənətçi adı")
         val cleanHandle = trimAndValidateText(outroHandle, 30, "Səhifə adı")
@@ -74,6 +74,13 @@ data class ExportConfig(
         listOfNotNull(audioUri, coverUri, bgUri, lrcUri).forEach { uri ->
             require(isAllowedMediaUriScheme(uri.scheme)) {
                 "Yalnız content:// və tətbiqin selected-media file:// URI-ləri qəbul edilir."
+            }
+            if (filesDir != null && uri.scheme == "file") {
+                val selectedRoot = File(filesDir, "selected-media")
+                val selectedFile = File(uri.path ?: throw IllegalArgumentException("Seçilmiş media yolu tapılmadı."))
+                require(isCanonicalFileWithinRoot(selectedFile, selectedRoot)) {
+                    "file:// media URI-si yalnız tətbiqin selected-media qovluğundakı mövcud fayla aid ola bilər."
+                }
             }
         }
         require(audioUri != null) { "Tam ixrac üçün musiqi faylı seçilməlidir." }

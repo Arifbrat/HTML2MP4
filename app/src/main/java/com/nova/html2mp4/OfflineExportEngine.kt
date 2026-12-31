@@ -43,6 +43,9 @@ private const val EGL_OPENGL_ES3_BIT_KHR = 0x0040
 private const val EGL_RECORDABLE_ANDROID = 0x3142
 internal const val MAX_MUX_SAMPLE_BYTES = 64L * 1024L * 1024L
 
+internal fun rebaseMuxVideoPtsToOrigin(ptsUs: Long, firstVideoPtsUs: Long): Long =
+    (ptsUs - firstVideoPtsUs).coerceAtLeast(0L)
+
 internal fun isMuxSampleSizeSafe(sampleSize: Long): Boolean =
     sampleSize in 0L..MAX_MUX_SAMPLE_BYTES
 
@@ -194,7 +197,7 @@ class OfflineExportEngine(
         val startMs = SystemClock.elapsedRealtime()
         val config = input.validated()
         cleanupStalePending()
-        val trackDuration = config.audioUri?.let { durationOf(it) } ?: 0.0
+        val trackDuration = config.audioUri?.let { durationOf(it, config.clipDurationSec <= 0.0) } ?: 0.0
         var timeline = ExactTimeline(config, trackDuration)
         require(timeline.sequenceDurationSec > 0.0) {
             "Musiqi müddəti müəyyən edilmədi. Video müddətini saniyə ilə daxil edin."
@@ -203,11 +206,11 @@ class OfflineExportEngine(
         val expectedVideoBitrate = if (config.outputWidth >= 1080) 16_000_000.0 else 8_000_000.0
         val expectedAudioBitrate = 192_000.0
         val estimatedTempBytes = (
-            timeline.sequenceDurationSec * (expectedVideoBitrate * 2.0 + expectedAudioBitrate) / 8.0 * 1.15
+            timeline.sequenceDurationSec * (expectedVideoBitrate * 2.0 + expectedAudioBitrate * 2.0) / 8.0 * 1.15
         ).toLong().coerceAtLeast(0L)
         val reserveBytes = 64L * 1024L * 1024L
         val mediaStoreRequiredSpace = estimatedTempBytes + reserveBytes
-        val cacheRequiredSpace = estimatedTempBytes * 2L + reserveBytes
+        val cacheRequiredSpace = estimatedTempBytes + reserveBytes
         val availableSpace = context.cacheDir.usableSpace
         val mediaStoreAvailableSpace = runCatching {
             StatFs(Environment.getExternalStorageDirectory().path).availableBytes
@@ -389,7 +392,7 @@ class OfflineExportEngine(
         if (cancelled()) throw CancellationException("İxrac ləğv edildi.")
     }
 
-    private fun durationOf(uri: Uri): Double {
+    private fun durationOf(uri: Uri, decodeToEndForVbr: Boolean): Double {
         require(isAllowedMediaUriScheme(uri.scheme)) {
             "Dəstəklənməyən media URI sxemi: ${uri.scheme}"
         }
@@ -412,7 +415,7 @@ class OfflineExportEngine(
         }
 
         val decodedDuration = try {
-            decodedAudioDurationOf(uri)
+            if (decodeToEndForVbr) decodedAudioDurationOf(uri) else 0.0
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Throwable) {
@@ -802,6 +805,7 @@ class OfflineExportEngine(
                 attempted++
                 val codec = runCatching { MediaCodec.createByCodecName(info.name) }.getOrNull() ?: continue
                 var surface: Surface? = null
+                var codecStarted = false
                 val bitrate = if (profile.first == "minimal") {
                     max(if (fullHd) 10_000_000 else 6_000_000, targetBitrate / 2)
                 } else targetBitrate
@@ -815,8 +819,10 @@ class OfflineExportEngine(
                         setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
                         setInteger(MediaFormat.KEY_FRAME_RATE, ExactTimeline.FPS)
                         setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+                        if (Build.VERSION.SDK_INT >= 29) {
+                            setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
+                        }
                         if (profile.first != "minimal") {
-                            if (Build.VERSION.SDK_INT >= 29) setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
                             setFloat(MediaFormat.KEY_OPERATING_RATE, ExactTimeline.FPS.toFloat())
                         }
                         // Let the codec choose a compatible level for the requested dimensions and exact 60 FPS timestamps.
@@ -834,13 +840,14 @@ class OfflineExportEngine(
                     codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
                     surface = codec.createInputSurface()
                     codec.start()
+                    codecStarted = true
                     Log.i("HTML2MP4", "Selected AVC encoder ${info.name}, profile=${profile.first}, bitrate=${bitrate}, 60fps")
                     return EncoderChoice(codec, surface, profile.first, bitrate)
                 } catch (error: Throwable) {
                     lastFailure = "${info.name}/${profile.first}: ${error.message ?: error.javaClass.simpleName}"
                     Log.w("HTML2MP4", "AVC encoder candidate rejected: $lastFailure", error)
                     runCatching { surface?.release() }
-                    runCatching { codec.stop() }
+                    if (codecStarted) runCatching { codec.stop() }
                     runCatching { codec.release() }
                 }
             }
@@ -882,6 +889,7 @@ class OfflineExportEngine(
             muxer.start()
             var lastAudioPts = -1L
             var lastVideoPts = -1L
+            var firstVideoPtsOriginUs: Long? = null
             var videoDone = false
             var audioDone = false
             var vBuf = ByteBuffer.allocateDirect(8 * 1024 * 1024)
@@ -914,7 +922,11 @@ class OfflineExportEngine(
                     continue
                 }
                 val pts = if (isVideo) {
-                    if (time <= lastVideoPts) lastVideoPts + 1L else time.coerceAtLeast(0L)
+                    val origin = firstVideoPtsOriginUs ?: time.coerceAtLeast(0L).also {
+                        firstVideoPtsOriginUs = it
+                    }
+                    val rebased = rebaseMuxVideoPtsToOrigin(time, origin)
+                    if (rebased <= lastVideoPts) lastVideoPts + 1L else rebased
                 } else {
                     if (time <= lastAudioPts) lastAudioPts + 1L else time.coerceAtLeast(0L)
                 }

@@ -20,6 +20,22 @@ import kotlin.math.max
  */
 internal const val MAX_PREVIEW_CLIP_START_SEC = 36_000.0
 
+internal fun effectivePreviewAnalysisDurationSec(
+    requestedDurationSec: Double,
+    trackDurationSec: Double,
+    clipStartSec: Double
+): Double {
+    val safeStart = clipStartSec.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
+    val requested = if (requestedDurationSec.isFinite() && requestedDurationSec > 0.0) {
+        requestedDurationSec
+    } else if (trackDurationSec.isFinite() && trackDurationSec > 0.0) {
+        (trackDurationSec - safeStart).coerceAtLeast(0.0)
+    } else {
+        MAX_PREVIEW_DURATION_SEC
+    }
+    return requested.coerceIn(0.0, MAX_PREVIEW_DURATION_SEC)
+}
+
 internal class PreviewAudioFeatureLoader(context: Context) {
     private val appContext = context.applicationContext
 
@@ -86,7 +102,7 @@ internal class PreviewAudioFeatureLoader(context: Context) {
             val pcmStream = PcmDecoderStream(sourceRate, sourceChannels)
             if (clipStartUs > 0L) {
                 extractor.seekTo(max(0L, clipStartUs - 500_000L), MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
-                if (extractor.sampleTime > clipStartUs) {
+                if (extractor.sampleTime < 0L || extractor.sampleTime > clipStartUs) {
                     Log.w("HTML2MP4", "Preview audio seek skipped the requested clip start; decoding from zero.")
                     extractor.seekTo(0L, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
                 }
@@ -103,6 +119,10 @@ internal class PreviewAudioFeatureLoader(context: Context) {
                 val decoded = pcmStream.decode(buffer, info, decoder!!.outputFormat) ?: return
                 val startUs = decoded.startUs
                 val endUs = decoded.endUs
+                if (shouldSkipPcmBufferBeforeClip(endUs, clipStartUs)) {
+                    decoded.captureHistory()
+                    return
+                }
 
                 while (nextSampleFrame < maxSamples) {
                     checkCancelled()
