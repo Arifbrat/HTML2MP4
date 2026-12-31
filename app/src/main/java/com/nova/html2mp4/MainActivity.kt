@@ -1602,7 +1602,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
         }
         val maxBytes = when (requestCode) {
             PICK_LRC -> 2L * 1024L * 1024L
-            PICK_COVER -> 25L * 1024L * 1024L
+            PICK_COVER -> MediaParsers.MAX_COVER_BYTES
             PICK_BACKGROUND, PICK_AUDIO -> 512L * 1024L * 1024L
             else -> 1024L * 1024L * 1024L
         }

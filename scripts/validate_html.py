@@ -219,7 +219,10 @@ def main() -> int:
         )
     reference = reference_bytes.decode("utf-8")
     timeline = (JAVA / "ExactTimeline.kt").read_text(encoding="utf-8")
-    timing_constants = ("INTRO_DUR", "OUTRO_DUR", "AUDIO_FADE_OUT", "INTRO_GATHER_T", "INTRO_OPEN_T")
+    timing_constants = (
+        "INTRO_DUR", "FALLBACK_INTRO_DUR", "OUTRO_DUR", "OUTRO_CLOSE_DUR",
+        "AUDIO_FADE_OUT", "INTRO_GATHER_T", "INTRO_OPEN_T"
+    )
     for name in timing_constants:
         number = r"(-?(?:\d+(?:\.\d*)?|\.\d+))"
         html_match = re.search(r"\bconst\s+" + re.escape(name) + r"\s*=\s*" + number, reference)
@@ -228,6 +231,28 @@ def main() -> int:
             fail(name + " sabiti Referans.html və ya ExactTimeline.kt daxilində tapılmadı.")
         if abs(float(html_match.group(1)) - float(kotlin_match.group(1))) > 1e-9:
             fail(name + " sabiti Referans.html ilə ExactTimeline.kt arasında fərqlənir.")
+
+    media_parsers = (JAVA / "MediaParsers.kt").read_text(encoding="utf-8")
+
+    def integer_product_constant(source: str, name: str) -> int:
+        expression = r"([0-9]+(?:\s*\*\s*[0-9]+)*)"
+        match = re.search(
+            r"\bconst\s+(?:val\s+)?" + re.escape(name) + r"\s*=\s*" + expression,
+            source
+        )
+        if match is None:
+            fail(name + " byte-limit sabiti Referans.html/Kotlin mənbəyində tapılmadı.")
+        factors = [int(part.strip()) for part in match.group(1).split("*")]
+        result = 1
+        for factor in factors:
+            result *= factor
+        return result
+
+    for name in ("MAX_LRC_BYTES", "MAX_COVER_BYTES"):
+        html_value = integer_product_constant(reference, name)
+        kotlin_value = integer_product_constant(media_parsers, name)
+        if html_value != kotlin_value:
+            fail(name + " byte-limit sabiti Referans.html ilə MediaParsers.kt arasında fərqlənir.")
 
     picker_source = (JAVA / "MainActivity.kt").read_text(encoding="utf-8")
     if 'audioPickerLauncher?.launch(arrayOf("audio/*"))' not in picker_source:

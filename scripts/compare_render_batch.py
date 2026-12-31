@@ -8,7 +8,7 @@ import math
 from pathlib import Path
 from typing import Any
 
-from PIL import ImageEnhance
+from PIL import Image, ImageEnhance
 
 from compare_render_frames import compare_files
 
@@ -21,7 +21,6 @@ def aggregate_metrics(entries: list[dict[str, Any]], channels: int = 4) -> dict[
     total_pixels = sum(entry["metrics"]["pixels"] for entry in entries)
     if total_pixels <= 0:
         raise ValueError("Aggregate comparison contains no pixels.")
-    channel_pixels = total_pixels * channels
     mae = sum(entry["metrics"]["mae"] * entry["metrics"]["pixels"] for entry in entries) / total_pixels
     mse = sum(entry["metrics"]["rmse"] ** 2 * entry["metrics"]["pixels"] for entry in entries) / total_pixels
     rmse = math.sqrt(mse)
@@ -102,7 +101,7 @@ def compare_batch(
             window_size=window_size,
         )
         if diff_dir is not None:
-            ImageEnhance.Brightness(diff).enhance(4.0).save(diff_dir / f"{scene_id}--{output_id}.png")
+            diff.convert("RGB").point(lambda v: min(255, v * 4)).save(diff_dir / f"{scene_id}--{output_id}.png")
         results.append({
             "scene_id": scene_id,
             "output_id": output_id,

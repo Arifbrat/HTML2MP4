@@ -31,13 +31,13 @@ No feature is marked **EXACT** because there are currently no paired Chromium/na
 | 11 | Audio-reactive EQ and preview analysis | `PreviewAudioFeatureLoader.kt`, `AudioTrackProcessor.kt` | PARTIAL | Silent native EQ rests while HTML may use synthetic idle motion |
 | 12 | Clip start, duration and exact 60 FPS timeline | `ExactTimeline.kt`, `ExportConfig.kt`, audio engine | UNVERIFIED | Boundary captures, decoded audio alignment and long-offset tests |
 | 13 | I-04 intro gather/depth movement | `FxOverlayRenderer.kt`, `ExactTimeline.kt` | UNVERIFIED | Paired frame sequence across intro |
-| 14 | Intro portal opening and dissolve | `FxOverlayRenderer.kt`, `LiquidGlassShader.kt` | PARTIAL | Fallback compositing is not one shared blur FBO pass |
+| 14 | Intro portal opening and dissolve | `FxOverlayRenderer.kt`, `LiquidGlassShader.kt` | PARTIAL | The fallback player layer now composites through a transparent FBO; verify alpha edges and classic control masks with paired captures |
 | 15 | Fallback intro when I-04 is disabled | `FxOverlayRenderer.kt`, `ExactTimeline.kt` | PARTIAL | Capture the 0.85s path at every output size |
 | 16 | O-06 outro rings, sparks and cursor effects | `FxOverlayRenderer.kt` | UNVERIFIED | Timed ring, spark, cursor and caustic captures |
 | 17 | Outro end anchoring, handle, CTA and buttons | `ExactTimeline.kt`, `FxOverlayRenderer.kt`, `ExportConfig.kt` | PARTIAL | Short-clip intro/outro overlap and CTA timing capture |
 | 18 | LRC parsing, offsets, timestamps and encodings | `MediaParsers.kt` | CLOSE | Browser/native parser fixture comparison |
 | 19 | #16 perspective layout and T07 line flip/exit | `LrcPerspectiveRenderer.kt` | UNVERIFIED | Text baseline, camera, depth and transition diffs |
-| 20 | W18 word-timed reveal/highlight | `LrcPerspectiveRenderer.kt` | UNVERIFIED | Word timestamp and progress phase captures |
+| 20 | W18 synthesized word depth stagger (`<mm:ss>` tags are stripped in both HTML and native) | `LrcPerspectiveRenderer.kt` | UNVERIFIED | Verify synthesized word timing and depth stagger against paired frames |
 | 21 | Long-word splitting and multiline lyric wrap | `LrcPerspectiveRenderer.kt` | UNVERIFIED | Same long-word fixtures at all output sizes |
 | 22 | LRC glass blur and dual text shadows | `LrcPerspectiveRenderer.kt`, `LiquidGlassShader.kt` | PARTIAL | Skia masks differ from CSS/GPU filters; inspect regions and edges |
 | 23 | Fullscreen and system-bar visibility | `MainActivity.kt` | UNVERIFIED | Android window/inset capture |
