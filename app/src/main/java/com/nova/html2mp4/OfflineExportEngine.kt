@@ -195,7 +195,7 @@ class OfflineExportEngine(
 
     fun export(input: ExportConfig): ExportReport {
         val startMs = SystemClock.elapsedRealtime()
-        val config = input.validated()
+        val config = input.validated(context.filesDir)
         cleanupStalePending()
         val trackDuration = config.audioUri?.let { durationOf(it, config.clipDurationSec <= 0.0) } ?: 0.0
         var timeline = ExactTimeline(config, trackDuration)
