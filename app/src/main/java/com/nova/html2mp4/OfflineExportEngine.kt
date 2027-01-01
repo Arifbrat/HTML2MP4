@@ -408,6 +408,14 @@ class OfflineExportEngine(
 
             onProgress(0, 100, "Audio 48 kHz PCM və AAC-LC hazırlanır")
             var audioResult = encodeAudioPass()
+            if (audioResult.primingOffsetUs > 0L) {
+                Log.w(
+                    "HTML2MP4",
+                    "AAC mux origin was shifted by " +
+                        String.format(java.util.Locale.US, "%.3f ms", audioResult.primingOffsetUs / 1_000.0) +
+                        " to avoid negative timestamps. Video origin is unchanged pending hardware A/V sync measurement."
+                )
+            }
             var durationCorrectionPass = 0
             while (
                 shouldReconcileDecodedAudioDuration(
@@ -433,6 +441,9 @@ class OfflineExportEngine(
                     throw IOException("VBR duration correction üçün əvvəlki AAC müvəqqəti faylı silinə bilmədi.")
                 }
                 audioResult = encodeAudioPass()
+                if (audioResult.primingOffsetUs > 0L) {
+                    Log.w("HTML2MP4", "Re-encoded AAC priming offset: " + String.format(java.util.Locale.US, "%.3f ms", audioResult.primingOffsetUs / 1_000.0) + ".")
+                }
                 durationCorrectionPass++
             }
             if (shouldReconcileDecodedAudioDuration(
