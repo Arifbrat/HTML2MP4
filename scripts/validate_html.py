@@ -283,6 +283,26 @@ def main() -> int:
     ):
         fail("Portrait classic card width does not match body.frame-916 specificity.")
 
+    inset_arc_at = overlay.find("c.drawPath(insetTopArc, p)")
+    previous_icon_at = overlay.find("c.drawRoundRect(5f, 5.5f", inset_arc_at)
+    previous_fill_at = overlay.rfind("p.style = Paint.Style.FILL", inset_arc_at, previous_icon_at)
+    next_icon_at = overlay.find("c.drawRoundRect(17f, 5.5f", previous_icon_at)
+    next_fill_at = overlay.rfind("p.style = Paint.Style.FILL", previous_icon_at, next_icon_at)
+    if (
+        inset_arc_at < 0 or previous_icon_at < 0 or previous_fill_at <= inset_arc_at or
+        next_icon_at < 0 or next_fill_at <= previous_icon_at
+    ):
+        fail("Skip icon bars must explicitly restore Paint.Style.FILL after insetTopArc.")
+
+    lrc_renderer = (JAVA / "LrcPerspectiveRenderer.kt").read_text(encoding="utf-8")
+    word_texture_start = lrc_renderer.find("private fun wordTexture(")
+    word_texture_end = lrc_renderer.find("\\n    private fun ", word_texture_start + 1)
+    word_texture_source = lrc_renderer[word_texture_start:word_texture_end if word_texture_end >= 0 else len(lrc_renderer)]
+    sharp_draw_at = word_texture_source.find("sharpCanvas.drawText(")
+    mask_reset_at = word_texture_source.rfind("paint.maskFilter = null", 0, sharp_draw_at)
+    if word_texture_start < 0 or sharp_draw_at < 0 or mask_reset_at < 0 or mask_reset_at > sharp_draw_at:
+        fail("LRC sharp glyph must reset Paint.maskFilter before sharpCanvas.drawText.")
+
     fragment = (ASSETS / "shaders" / "liquid_glass.frag").read_text(encoding="utf-8")
     # The original page draws these CSS backdrop-filter islands as DOM.
     # The native engine emulates them in GLES so the LRC layout remains visible.
@@ -324,6 +344,9 @@ def main() -> int:
     composite_at = fallback_source.find("uIntroAlphaLoc")
     if fallback_start < 0 or control_blur_at < 0 or composite_at < 0 or control_blur_at > composite_at:
         fail("Fallback intro control blur must be part of the offscreen stage before card alpha compositing.")
+
+    if "drawControlBlurMasks(width, height, cssScale, classic, 1f, 0f)" not in fallback_source:
+        fail("Fallback intro control blur masks must remain in unscaled stage coordinates (1f, 0f).")
 
     print("Native project structural validation passed.")
     print("Validated " + str(len(REQUIRED_FILES)) + " Kotlin files, shader, Inter font, and manifest.")
