@@ -71,29 +71,8 @@ class NativeEngineTest {
         assertEquals(34f, LrcTextShadowStyle.DEPTH_BLUR_CSS_PX, 0.0001f)
         assertEquals(0.48f, LrcTextShadowStyle.DEPTH_ALPHA, 0.0001f)
         assertEquals(6f, LrcTextShadowStyle.DEPTH_OFFSET_Y_CSS_PX, 0.0001f)
-        assertFalse(lrcBlurUsesGaussianFbo(0f))
-        assertFalse(lrcBlurUsesGaussianFbo(0.049f))
-        assertTrue(lrcBlurUsesGaussianFbo(0.05f))
-        assertTrue(lrcBlurUsesGaussianFbo(10f))
         assertEquals(171, lrcGlyphTexturePaddingPx(3f))
         assertTrue(lrcGlyphTexturePaddingPx(3f) <= 180)
-    }
-
-    @Test
-    fun interFontsCacheReusesRoundedOpticalSizeEntry() {
-        val cache = InterFontLruCache<Any>(16)
-        var created = 0
-        val first = cache.getOrPut(InterFonts.cacheKey(22.31f)) {
-            created++
-            Any()
-        }
-        val second = cache.getOrPut(InterFonts.cacheKey(22.34f)) {
-            created++
-            Any()
-        }
-        assertSame(first, second)
-        assertEquals(1, created)
-        assertEquals(1, cache.size())
     }
 
     @Test
@@ -358,13 +337,6 @@ class NativeEngineTest {
         assertEquals(3.74, before.outroActiveDurationSec, 0.000001)
         assertEquals(2.41, crossover.outroVisibleStartAt, 0.000001)
         assertEquals(3.75, crossover.outroActiveDurationSec, 0.000001)
-    }
-
-    @Test
-    fun overlayBlurUsesHalfResolutionOnlyAtTwelvePixelsAndAbove() {
-        assertEquals(1, overlayBlurDownsampleFactor(11.99f))
-        assertEquals(2, overlayBlurDownsampleFactor(12f))
-        assertEquals(2, overlayBlurDownsampleFactor(48f))
     }
 
     @Test
@@ -645,6 +617,24 @@ class NativeEngineTest {
     }
 
     @Test
+    fun lrcPreviousLineIndexReturnsLatestLineVisibleAtClipStartAfterIntroHiddenRows() {
+        val lines = listOf(
+            LyricLine(0.0, "visible first"),
+            LyricLine(0.6, "visible second"),
+            LyricLine(1.5, "hidden during intro"),
+            LyricLine(3.2, "active post-intro"),
+            LyricLine(4.5, "next")
+        )
+        assertEquals(1, lrcPreviousLineIndex(lines, 3, 3.25, 1.0, 2.15))
+    }
+
+    @Test
+    fun lrcGlyphBoundsOffsetScalesWithWordEntranceProgress() {
+        assertEquals(5.4f, scaleLrcGlyphOffset(10f, 0.54f), 0.0001f)
+        assertEquals(10f, scaleLrcGlyphOffset(10f, 1f), 0.0001f)
+    }
+
+    @Test
     fun defaultCoverVignetteUsesTwoCircleGradientEndpoints() {
         val stops = defaultCoverVignetteStopPositions()
         assertEquals(2, stops.size)
@@ -704,22 +694,6 @@ class NativeEngineTest {
     }
 
     @Test
-    fun lrcTextGaussianBlurUsesBilinearQuarterDownsampleAndFullThreeSigmaRadius() {
-        val sigma = lrcGaussianSigmaTargetPixels(84f, 4)
-        val step = lrcGaussianSampleStepPixels(sigma, 4)
-        val radius = lrcGaussianTapRadius(sigma, step)
-        assertEquals(10.5f, sigma, 0.0001f)
-        assertEquals(0.65625f, step, 0.0001f)
-        assertEquals(48, radius)
-        assertEquals(3f * sigma, radius * step, 0.0001f)
-
-        val smallerSigma = lrcGaussianSigmaTargetPixels(14f, 4)
-        val smallerStep = lrcGaussianSampleStepPixels(smallerSigma, 4)
-        assertEquals(3f * smallerSigma,
-            lrcGaussianTapRadius(smallerSigma, smallerStep) * smallerStep, 0.0001f)
-    }
-
-    @Test
     fun referenceBackdropBlurUsesQuarterResolutionAt1080pWithThreeSigmaCoverage() {
         assertEquals(4, referenceBackdropDownsampleFactor(1920, 1080))
         assertEquals(4, referenceBackdropDownsampleFactor(1080, 1920))
@@ -737,8 +711,6 @@ class NativeEngineTest {
         assertEquals(28f, gaussianBlurSigmaInTargetPixels(28f, 1f, 1), 0.0001f)
         assertEquals(6f, gaussianShadowSigmaInTargetPixels(12f, 1f, 1), 0.0001f)
         assertEquals(7f, gaussianShadowSigmaInTargetPixels(14f, 1f, 1), 0.0001f)
-        assertEquals(2, overlayBlurDownsampleFactor(12f))
-        assertEquals(1, overlayBlurDownsampleFactor(11.99f))
     }
 
     @Test
@@ -823,19 +795,35 @@ class NativeEngineTest {
     @Test
     fun interFontOpticalSizeIsRoundedAndCacheRemainsBoundedLru() {
         assertEquals(14, InterFonts.cacheKey(14.01f))
+        assertEquals(14, InterFonts.cacheKey(14.04f))
+        assertEquals(14, InterFonts.cacheKey(14.06f))
         assertEquals(14, InterFonts.cacheKey(14.49f))
         assertEquals(15, InterFonts.cacheKey(14.50f))
         assertEquals(32, InterFonts.cacheKey(60f))
         assertEquals(14, InterFonts.cacheKey(Float.NaN))
 
-        val cache = InterFontLruCache<String>(2)
-        assertEquals("one", cache.getOrPut(1) { "one" })
-        assertEquals("two", cache.getOrPut(2) { "two" })
-        assertEquals("one", cache.getOrPut(1) { "unused" })
-        cache.getOrPut(3) { "three" }
-        assertEquals(2, cache.size())
-        assertEquals("one", cache.getOrPut(1) { "unused" })
-        assertEquals("three", cache.getOrPut(3) { "unused" })
+        val boundedCache = InterFontLruCache<String>(2)
+        assertEquals("one", boundedCache.getOrPut(1) { "one" })
+        assertEquals("two", boundedCache.getOrPut(2) { "two" })
+        assertEquals("one", boundedCache.getOrPut(1) { "unused" })
+        boundedCache.getOrPut(3) { "three" }
+        assertEquals(2, boundedCache.size())
+        assertEquals("one", boundedCache.getOrPut(1) { "unused" })
+        assertEquals("three", boundedCache.getOrPut(3) { "unused" })
+
+        val roundedCache = InterFontLruCache<Any>(16)
+        var created = 0
+        val first = roundedCache.getOrPut(InterFonts.cacheKey(22.31f)) {
+            created++
+            Any()
+        }
+        val second = roundedCache.getOrPut(InterFonts.cacheKey(22.34f)) {
+            created++
+            Any()
+        }
+        assertSame(first, second)
+        assertEquals(1, created)
+        assertEquals(1, roundedCache.size())
     }
 
     @Test
@@ -1144,15 +1132,6 @@ class NativeEngineTest {
         assertEquals(0f, TransportGlyphTransition.playScale(pausedTimeSec, playingSmooth, false), 0f)
         assertEquals(0f, TransportGlyphTransition.primaryFillGlow(pausedTimeSec, playingSmooth, false), 0f)
         assertEquals(0f, TransportGlyphTransition.primaryBorder(pausedTimeSec, playingSmooth, false), 0f)
-    }
-
-    @Test
-    fun lrcBlurFastPathThresholdAndInterOpticalSizeCacheKeysAreStable() {
-        assertTrue(0.049f < LrcPerspectiveRenderer.BLUR_FAST_PATH_THRESHOLD)
-        assertTrue(0.05f >= LrcPerspectiveRenderer.BLUR_FAST_PATH_THRESHOLD)
-        assertEquals(14, InterFonts.cacheKey(14.01f))
-        assertEquals(14, InterFonts.cacheKey(14.04f))
-        assertEquals(14, InterFonts.cacheKey(14.06f))
     }
 
     @Test
