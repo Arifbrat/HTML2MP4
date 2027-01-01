@@ -288,7 +288,6 @@ void main() {
   vec3 stageCardColor = vec3(0.0);
   float stageCardCoverage = 0.0;
   float stageShadowAmount = 0.0;
-  float stageAlpha = 0.0;
 
   float stageSc = max(uStageScale, 0.01);
   vec2 scenePx = uStageCenter + (px - (uStageCenter + vec2(0.0, uStageOffsetY))) / stageSc;
@@ -316,7 +315,6 @@ void main() {
     float cardMask = 1.0 - smoothstep(-aa, aa, dCard);
     stageCardCoverage = cardMask;
     stageShadowAmount = shadowAmt;
-    stageAlpha = max(shadowAmt, cardMask) * cardAlpha;
     if (cardMask > 0.001) {
       vec2 gCard = boxGrad(cRel, uCardRect.zw, uCardRad);
       float cBezel = clamp(min(uCardRect.z, uCardRect.w) * 0.105, 14.0 * s, 36.0 * s);
@@ -455,7 +453,6 @@ void main() {
     float islandCoverage = max(artMask, metaMask);
     stageCardCoverage = max(stageCardCoverage, islandCoverage);
     stageShadowAmount = islandShadow;
-    stageAlpha = max(islandCoverage, islandShadow) * cardAlpha;
     if (uUseBackdropBlur > 0.5) {
       float eqDistance = sdRoundedBox(px - uLrcEqRect.xy, uLrcEqRect.zw, uLrcEqRadius);
       float eqMask = 1.0 - smoothstep(-aa, aa, eqDistance);
@@ -463,7 +460,6 @@ void main() {
       col = mix(col, eqBackdrop, eqMask * cardAlpha);
       stageCardColor = mix(stageCardColor, eqBackdrop, eqMask);
       stageCardCoverage = max(stageCardCoverage, eqMask);
-      stageAlpha = max(stageAlpha, eqMask * cardAlpha);
     }
   }
 
