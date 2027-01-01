@@ -165,11 +165,12 @@ class MainActivity : androidx.activity.ComponentActivity() {
     private val handler = Handler(Looper.getMainLooper())
 
     private fun setPreviewErrorVisibility(visible: Boolean, message: String? = null) {
-        if (previewErrorVisible == visible) return
-        previewErrorVisible = visible
+        val visibilityChanged = previewErrorVisible != visible
+        if (visibilityChanged) previewErrorVisible = visible
+        if (!visibilityChanged && !(visible && message != null)) return
         handler.post {
             previewErrorLabel?.let { label ->
-                if (message != null) label.text = message
+                if (visible && message != null) label.text = message
                 label.visibility = if (visible) View.VISIBLE else View.GONE
             }
         }
@@ -1292,8 +1293,9 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 val fallbackTrackDuration = cfg.clipStartSec + max(if (cfg.clipDurationSec > 0.0) cfg.clipDurationSec else 30.0, 180.0)
                 val timeline = ExactTimeline(cfg, if (actualTrackDuration > 0.0) actualTrackDuration else fallbackTrackDuration)
                 val activePlaying = isPlayingNow && (listenOnlyMode || !timeline.isSilentTail(t))
+                val showAudioFeatures = isPlayingNow
 
-                val eq = if (activePlaying) {
+                val eq = if (showAudioFeatures) {
                     val featureIndex = (t * ExactTimeline.FPS).toInt().coerceAtLeast(0)
                     val features = audioFeatures
                     if (audioFeaturesUri == cfg.audioUri &&
@@ -1618,7 +1620,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
                         }
                         Pair(localUri, sourceName) to prepared
                     } catch (error: Throwable) {
-                        localUri.path?.let { File(it).delete() }
+                        runCatching { resolveSelectedMediaFile(this@MainActivity, localUri).delete() }
                         throw error
                     }
                 }
@@ -1832,6 +1834,8 @@ class MainActivity : androidx.activity.ComponentActivity() {
         if (uri.scheme == "file" && !isRestoredMediaUriValid(uri)) {
             Log.w("HTML2MP4", "Skipping restored audio preview because its file URI no longer exists: $uri")
             audioUri = null
+            preferences.edit().remove("audioUri").apply()
+            audioLabel?.text = "Musiqi seçilməyib"
             previewPreparing = false
             previewAudioPrepared = false
             previewTrackDurationSec = 0.0
@@ -2289,9 +2293,8 @@ class MainActivity : androidx.activity.ComponentActivity() {
         if (!isAllowedMediaUriScheme(uri.scheme)) return false
         return when (uri.scheme) {
             "file" -> runCatching { resolveSelectedMediaFile(this, uri).isFile }.getOrDefault(false)
-            "content" -> runCatching {
-                contentResolver.openFileDescriptor(uri, "r")?.use { true } ?: false
-            }.getOrDefault(false)
+            // Provider IPC is deferred to restoreState()'s mediaIoExecutor.
+            "content" -> true
             else -> false
         }
     }
