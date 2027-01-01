@@ -244,7 +244,7 @@ def main() -> int:
     media_parsers = (JAVA / "MediaParsers.kt").read_text(encoding="utf-8")
     vignette_stops_match = re.search(
         r"\binternal\s+fun\s+defaultCoverVignetteStopPositions\s*\(\s*\)\s*:\s*FloatArray"
-        r"\\s*=\\s*floatArrayOf\\s*\\(\\s*0f\\s*,\\s*1f\\s*\\)",
+        r"\s*=\s*floatArrayOf\s*\(\s*0f\s*,\s*1f\s*\)",
         media_parsers
     )
     if vignette_stops_match is None:
