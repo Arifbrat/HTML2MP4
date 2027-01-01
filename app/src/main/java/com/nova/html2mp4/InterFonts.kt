@@ -86,7 +86,7 @@ object ReferenceFonts {
         }
     }
 
-    fun load(): ReferenceTypefaceSet = cache.getOrPut(0) {
+    internal fun load(): ReferenceTypefaceSet = cache.getOrPut(0) {
         ReferenceTypefaceSet(::createSystemTypeface)
     }
 }
