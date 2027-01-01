@@ -87,7 +87,6 @@ class LiquidGlassShader {
     private var uOverlayBlurLoc = -1
     private var uOverlayBlurDirectionLoc = -1
     private var uOverlayBlurScaleLoc = -1
-    private var uOverlaySigmaScaleLoc = -1
     private var uOverlayOutputSizeLoc = -1
     private var uOverlayFlipYLoc = -1
     private var uControlBlur12Loc = -1
@@ -158,7 +157,6 @@ class LiquidGlassShader {
             uOverlayBlurLoc = GLES30.glGetUniformLocation(overlayProgram, "uBlurPixels")
             uOverlayBlurDirectionLoc = GLES30.glGetUniformLocation(overlayProgram, "uBlurDirection")
             uOverlayBlurScaleLoc = GLES30.glGetUniformLocation(overlayProgram, "uBlurScale")
-            uOverlaySigmaScaleLoc = GLES30.glGetUniformLocation(overlayProgram, "uSigmaScale")
             uOverlayOutputSizeLoc = GLES30.glGetUniformLocation(overlayProgram, "uOutputSize")
             uOverlayFlipYLoc = GLES30.glGetUniformLocation(overlayProgram, "uFlipY")
             controlBlurProgram = link(VERTEX_SHADER, CONTROL_BLUR_FRAGMENT_SHADER)
@@ -917,6 +915,8 @@ class LiquidGlassShader {
     ) {
         // Keep ambient fixed on framebuffer 0; render only the player stage into alpha FBO.
         if (classic != null) {
+            // During the 0.85s fallback, these masks use the ambient-only source before
+            // the card-composited stage exists; this can differ subtly from steady state.
             renderClassicControlBlurTargets(width, height, cssScale, useCustomBg, backgroundTextureId)
         }
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
@@ -987,7 +987,7 @@ class LiquidGlassShader {
 
         if (classic != null) {
             // Control blur is part of the stage texture so intro blur/alpha affects it too.
-            drawControlBlurMasks(width, height, cssScale, classic, stageScale, stageOffsetYCss)
+            drawControlBlurMasks(width, height, cssScale, classic, 1f, 0f)
         }
 
         val blurPixels = (cardBlur * cssScale).coerceIn(0f, 48f)
@@ -1085,7 +1085,6 @@ class LiquidGlassShader {
         outputHeight: Int,
         blurScale: Float,
         flipY: Boolean,
-        sigmaScale: Float = 1f
     ) {
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, framebufferId)
         GLES30.glViewport(0, 0, outputWidth, outputHeight)
@@ -1096,7 +1095,6 @@ class LiquidGlassShader {
         GLES30.glUniform1i(uOverlayLoc, 0)
         GLES30.glUniform1f(uOverlayBlurLoc, blurPixels)
         GLES30.glUniform1f(uOverlayBlurScaleLoc, blurScale)
-        GLES30.glUniform1f(uOverlaySigmaScaleLoc, sigmaScale)
         GLES30.glUniform2f(uOverlayBlurDirectionLoc, directionX, directionY)
         GLES30.glUniform2f(uOverlayOutputSizeLoc, outputWidth.toFloat(), outputHeight.toFloat())
         GLES30.glUniform1f(uOverlayFlipYLoc, if (flipY) 1f else 0f)
@@ -1329,7 +1327,6 @@ class LiquidGlassShader {
             uniform sampler2D uOverlay;
             uniform float uBlurPixels;
             uniform float uBlurScale;
-            uniform float uSigmaScale;
             uniform vec2 uBlurDirection;
             uniform vec2 uOutputSize;
             uniform float uFlipY;
@@ -1342,9 +1339,9 @@ class LiquidGlassShader {
                     outColor = texture(uOverlay, uv);
                     return;
                 }
-                // CSS filter blur: sigma = R. Set uSigmaScale=0.5 for shadow blur.
+                // CSS filter blur uses sigma = R in target pixels.
                 float sigma = max(clamp(uBlurPixels, 0.0, 96.0) *
-                    uBlurScale * uSigmaScale, 0.5);
+                    uBlurScale, 0.5);
                 float sampleStep = min(1.0, max(0.75, (3.0 * sigma) / 144.0));
                 float radius = min(144.0, ceil(3.0 * sigma / sampleStep));
                 vec4 sumColor = texture(uOverlay, uv);
