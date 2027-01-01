@@ -247,7 +247,7 @@ class LrcPerspectiveRenderer(private val context: Context) {
     fun initialize() {
         if (initialized) return
         try {
-            font = InterFonts.load(context, 44f).bold
+            font = ReferenceFonts.load().bold
             program = link(VERTEX_SHADER, FRAGMENT_SHADER)
             uTextureLoc = GLES30.glGetUniformLocation(program, "uTexture")
             uOpacityLoc = GLES30.glGetUniformLocation(program, "uOpacity")
@@ -425,7 +425,7 @@ class LrcPerspectiveRenderer(private val context: Context) {
         if (sourceWords.isEmpty()) return
 
         val fontPx = layout.lyricFontPx
-        font = InterFonts.load(context, fontPx / layout.cssScale).bold
+        font = ReferenceFonts.load().bold
         paint.typeface = font
         paint.textSize = fontPx
         paint.letterSpacing = LETTER_SPACING_EM
@@ -826,7 +826,7 @@ class LrcPerspectiveRenderer(private val context: Context) {
 
             val baseLayout = PlayerLayout.computeLrc(width, height, formatMode, 1)
             val measurePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
-                typeface = InterFonts.load(context, baseLayout.lyricFontPx / baseLayout.cssScale).bold
+                typeface = ReferenceFonts.load().bold
                 textSize = baseLayout.lyricFontPx
                 letterSpacing = LETTER_SPACING_EM
             }
