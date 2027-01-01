@@ -592,8 +592,8 @@ class OfflineExportEngine(
             val bitmap = runCatching { MediaParsers.readId3(context, it).cover }.getOrNull()
             if (bitmap != null) return bitmap
         }
-        val titleFont = InterFonts.load(context, 44f).light
-        val subtitleFont = InterFonts.load(context, 24f).regular
+        val titleFont = ReferenceFonts.load().light
+        val subtitleFont = ReferenceFonts.load().regular
         return MediaParsers.createDefaultCover(1024, titleFont, subtitleFont)
     }
 
