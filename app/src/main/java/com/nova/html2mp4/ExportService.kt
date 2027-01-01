@@ -232,6 +232,7 @@ class ExportService : Service() {
 
     private fun finishRun(run: ExportRun) {
         val shouldStop = synchronized(exportLock) {
+            if (!run.workerStarted) run.workerExited = true
             if (!run.workerExited) return
             if (activeRun?.runId == run.runId) {
                 activeRun = null
