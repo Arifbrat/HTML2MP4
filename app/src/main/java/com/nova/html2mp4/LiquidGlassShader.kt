@@ -24,9 +24,6 @@ internal fun lrcZoomProgressAt(timeSec: Double, availableMusicSec: Double): Floa
     return zoomAtMusicEnd * (1f - ease((time - musicEnd) / 1.1))
 }
 
-internal fun overlayBlurDownsampleFactor(blurPixels: Float): Int =
-    if (blurPixels >= 12f) 2 else 1
-
 internal fun isUnifiedFallbackIntro(fxIntroEnabled: Boolean, timeSec: Double): Boolean =
     !fxIntroEnabled && timeSec.isFinite() &&
         timeSec >= 0.0 && timeSec < ExactTimeline.FALLBACK_INTRO_DUR
@@ -105,8 +102,6 @@ class LiquidGlassShader {
     private var uIntroMaskRectLoc = -1
     private var uIntroMaskRadiusLoc = -1
     private var uIntroAlphaLoc = -1
-    private val blurTextures = IntArray(2)
-    private val blurFramebuffers = IntArray(2)
     private val backdropBlurTextures = IntArray(4)
     private val backdropBlurFramebuffers = IntArray(4)
     private var backdropTargetWidth = 0
@@ -118,11 +113,6 @@ class LiquidGlassShader {
     private val sceneTargetFramebuffer = IntArray(1)
     private var sceneTargetWidth = 0
     private var sceneTargetHeight = 0
-    private var blurTargetWidth = 0
-    private var blurTargetHeight = 0
-    private var blurDownsampleFactor = 0
-    private var blurSmallWidth = 0
-    private var blurSmallHeight = 0
     private var vao = 0
     private val textures = IntArray(3) // cover=0, background=1, overlay=2
     private val sceneLocations = HashMap<String, Int>()
@@ -476,30 +466,16 @@ class LiquidGlassShader {
                 cardAlpha = renderCardAlpha,
                 instantMode = instantLrc,
                 freezeTransitions = timeSec < (if (config.fxIntroEnabled) ExactTimeline.INTRO_DUR else ExactTimeline.FALLBACK_INTRO_DUR),
-                cardBlurPx = renderCardBlur * cssScale,
                 introDurationSec = if (config.fxIntroEnabled) ExactTimeline.INTRO_DUR else ExactTimeline.FALLBACK_INTRO_DUR
             )
         }
 
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         uploadOverlay(textures[2], overlay)
-        val blurPixels = (renderCardBlur * cssScale).coerceIn(0f, 48f)
-        var compositeTexture = textures[2]
-        if (blurPixels >= 0.05f) {
-            val downsampleFactor = overlayBlurDownsampleFactor(blurPixels)
-            ensureOverlayBlurTargets(overlayTextureWidth, overlayTextureHeight, downsampleFactor)
-            GLES30.glDisable(GLES30.GL_BLEND)
-            drawOverlayPass(
-                textures[2], blurPixels, 1f, 0f, blurFramebuffers[0],
-                blurSmallWidth, blurSmallHeight, 1f, flipY = true)
-            drawOverlayPass(
-                blurTextures[0], blurPixels, 0f, 1f, blurFramebuffers[1],
-                blurSmallWidth, blurSmallHeight, 1f / downsampleFactor, flipY = true)
-            compositeTexture = blurTextures[1]
-        }
+        // StageTransform blur is only non-zero during the unified fallback intro, which returned above.
         GLES30.glEnable(GLES30.GL_BLEND)
         GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA)
-        drawOverlayPass(compositeTexture, 0f, 0f, 0f, 0, width, height, 1f, flipY = true)
+        drawOverlayPass(textures[2], 0f, 0f, 0f, 0, width, height, 1f, flipY = true)
         GLES30.glDisable(GLES30.GL_BLEND)
         GLES30.glBindVertexArray(0)
         if (debugBuild) check(GLES30.glGetError() == GLES30.GL_NO_ERROR) { "OpenGL frame render xətası." }
@@ -517,44 +493,6 @@ class LiquidGlassShader {
         centerX + (rect.right - centerX) * scale,
         centerY + (rect.bottom - centerY) * scale + offsetY
     )
-
-    private fun ensureOverlayBlurTargets(width: Int, height: Int, downsampleFactor: Int) {
-        if (width <= 0 || height <= 0) return
-        if (blurTextures[0] == 0) GLES30.glGenTextures(2, blurTextures, 0)
-        if (blurFramebuffers[0] == 0) GLES30.glGenFramebuffers(2, blurFramebuffers, 0)
-        if (blurTargetWidth == width && blurTargetHeight == height &&
-            blurDownsampleFactor == downsampleFactor
-        ) return
-        val targetWidth = max(1, (width + downsampleFactor - 1) / downsampleFactor)
-        val targetHeight = max(1, (height + downsampleFactor - 1) / downsampleFactor)
-
-        for (index in 0..1) {
-            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, blurTextures[index])
-            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
-            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
-            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
-            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
-            GLES30.glTexImage2D(
-                GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, targetWidth, targetHeight, 0,
-                GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, null
-            )
-            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, blurFramebuffers[index])
-            GLES30.glFramebufferTexture2D(
-                GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0,
-                GLES30.GL_TEXTURE_2D, blurTextures[index], 0
-            )
-            check(GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER) == GLES30.GL_FRAMEBUFFER_COMPLETE) {
-                "Overlay Gaussian blur framebuffer yaradıla bilmədi."
-            }
-        }
-        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
-        blurTargetWidth = width
-        blurTargetHeight = height
-        blurDownsampleFactor = downsampleFactor
-        blurSmallWidth = targetWidth
-        blurSmallHeight = targetHeight
-    }
 
     private fun ensureBackdropTargets(width: Int, height: Int, downsampleFactor: Int) {
         if (width <= 0 || height <= 0) return
@@ -971,9 +909,7 @@ class LiquidGlassShader {
                 cardAlpha = 1f,
                 instantMode = instantLrc,
                 freezeTransitions = timeSec < ExactTimeline.FALLBACK_INTRO_DUR,
-                cardBlurPx = 0f,
                 introDurationSec = ExactTimeline.FALLBACK_INTRO_DUR,
-                destinationFramebuffer = sceneTargetFramebuffer[0]
             )
         }
 
@@ -1205,8 +1141,6 @@ class LiquidGlassShader {
         if (vao != 0) GLES30.glDeleteVertexArrays(1, intArrayOf(vao), 0)
         if (textures.any { it != 0 }) GLES30.glDeleteTextures(textures.size, textures, 0)
         textures.fill(0)
-        if (blurFramebuffers.any { it != 0 }) GLES30.glDeleteFramebuffers(2, blurFramebuffers, 0)
-        if (blurTextures.any { it != 0 }) GLES30.glDeleteTextures(2, blurTextures, 0)
         if (backdropBlurFramebuffers.any { it != 0 }) {
             GLES30.glDeleteFramebuffers(4, backdropBlurFramebuffers, 0)
         }
@@ -1217,17 +1151,10 @@ class LiquidGlassShader {
             GLES30.glDeleteFramebuffers(1, sceneTargetFramebuffer, 0)
         }
         if (sceneTargetTexture[0] != 0) GLES30.glDeleteTextures(1, sceneTargetTexture, 0)
-        blurFramebuffers.fill(0)
-        blurTextures.fill(0)
         backdropBlurFramebuffers.fill(0)
         backdropBlurTextures.fill(0)
         sceneTargetFramebuffer[0] = 0
         sceneTargetTexture[0] = 0
-        blurTargetWidth = 0
-        blurTargetHeight = 0
-        blurDownsampleFactor = 0
-        blurSmallWidth = 0
-        blurSmallHeight = 0
         backdropTargetWidth = 0
         backdropTargetHeight = 0
         backdropDownsampleFactor = 0
