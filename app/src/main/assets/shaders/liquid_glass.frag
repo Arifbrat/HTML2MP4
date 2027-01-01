@@ -452,13 +452,17 @@ void main() {
       exp(-(artShadowDistance * artShadowDistance) / (2.0 * shadowSigma * shadowSigma)) * 0.25,
       exp(-(metaShadowDistance * metaShadowDistance) / (2.0 * shadowSigma * shadowSigma)) * 0.25
     );
-    stageAlpha = max(max(artMask, metaMask), islandShadow) * cardAlpha;
+    float islandCoverage = max(artMask, metaMask);
+    stageCardCoverage = max(stageCardCoverage, islandCoverage);
+    stageShadowAmount = islandShadow;
+    stageAlpha = max(islandCoverage, islandShadow) * cardAlpha;
     if (uUseBackdropBlur > 0.5) {
       float eqDistance = sdRoundedBox(px - uLrcEqRect.xy, uLrcEqRect.zw, uLrcEqRadius);
       float eqMask = 1.0 - smoothstep(-aa, aa, eqDistance);
       vec3 eqBackdrop = texture(uBackdropBlur12Tex, px / max(uRes, vec2(1.0))).rgb;
       col = mix(col, eqBackdrop, eqMask * cardAlpha);
       stageCardColor = mix(stageCardColor, eqBackdrop, eqMask);
+      stageCardCoverage = max(stageCardCoverage, eqMask);
       stageAlpha = max(stageAlpha, eqMask * cardAlpha);
     }
   }
@@ -466,16 +470,11 @@ void main() {
   float n1 = hash12(px + fract(uTime) * 17.0);
   float n2 = hash12(px * 1.37 + fract(uTime) * 31.0);
   if (uStageOnlyPass > 0.5) {
-    if (uLrcMode < 0.5) {
-      float cardCoverage = clamp(stageCardCoverage, 0.0, 1.0);
-      float insideAlpha = cardCoverage * cardAlpha;
-      float shadowAlpha = clamp(stageShadowAmount, 0.0, 1.0) * cardAlpha * (1.0 - cardCoverage);
-      float alpha = insideAlpha + shadowAlpha * (1.0 - insideAlpha);
-      outColor = vec4(clamp(stageCardColor, 0.0, 1.0) * insideAlpha, alpha);
-    } else {
-      float alpha = clamp(stageAlpha, 0.0, 1.0);
-      outColor = vec4(clamp(stageCardColor, 0.0, 1.0) * alpha, alpha);
-    }
+    float cardCoverage = clamp(stageCardCoverage, 0.0, 1.0);
+    float insideAlpha = cardCoverage * cardAlpha;
+    float shadowAlpha = clamp(stageShadowAmount, 0.0, 1.0) * cardAlpha * (1.0 - cardCoverage);
+    float alpha = insideAlpha + shadowAlpha * (1.0 - insideAlpha);
+    outColor = vec4(clamp(stageCardColor, 0.0, 1.0) * insideAlpha, alpha);
   } else {
     col += (n1 - n2) * (2.2 / 255.0);
     outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
