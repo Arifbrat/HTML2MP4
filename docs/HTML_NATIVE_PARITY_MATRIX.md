@@ -81,7 +81,7 @@ The batch comparator reports exact changed-pixel counts, changed-threshold pixel
 ## Known architectural differences to verify
 
 - HTML limits WebGL backing-store DPR to 1.5 and FX canvas DPR to 2; native export renders at the selected output resolution.
-- Font baseline mismatch: `Referans.html` contains no `@font-face` declaration and requests a Roboto/system sans-serif stack; Android Chrome therefore uses its Roboto fallback, while native text uses bundled variable `Inter[opsz,wght].ttf`. Text width, weight, glyph metrics, wrapping and baselines can differ even when geometry is otherwise aligned. For interpretable paired text diffs, load the same bundled Inter font in the Chromium capture harness without changing `Referans.html`, or produce a Roboto-matched native baseline. Until the font baseline is matched, title/metadata/LRC text parity remains UNVERIFIED.
+- Font baseline calibration (video-parity branch): `Referans.html` has no `@font-face` or remote font import; its declared stack starts with `Inter` but falls through to Android `ui-sans-serif`/`system-ui`/Roboto when Inter is not installed. The uploaded Android 17 comparison videos show native title/artist glyph runs visibly wider/heavier than the HTML samples. The dedicated `video-parity-calibration-2027-01-01` branch switches native renderer call sites to Android system sans-serif with explicit CSS-like weights and keeps `Referans.html` unchanged. This is a hypothesis-backed calibration from four lossy MP4 samples, not a 1:1 proof: verify the exact device font build, widths, baselines and text-region diffs with same-device Chromium/native PNG pairs before accepting it. Do not inject bundled Inter into Chromium for this baseline; run Chromium on the same Android build or inject the exact Roboto files pulled from that device into a desktop harness and record their hashes.
 - Classic fallback intro control blur (0–0.85 s): the control-mask coordinates are intentionally generated with the unscaled stage transform (`stageScale=1`, `stageOffsetY=0`) because `sceneTargetFramebuffer[0]` is composited in unscaled stage coordinates and the intro composite applies the stage transform later. The blur textures are still rendered from the ambient-only scene before the card-composited stage is available; this subtle source difference from steady-state/card-composited blur remains PARTIAL pending paired captures.
 - Silent native EQ settles toward rest levels; HTML can use synthetic idle activity.
 - Native fallback intro now composites card, control blur and shadow into a premultiplied offscreen stage before applying intro alpha/blur; pixel-level parity is still UNVERIFIED pending paired captures.
@@ -93,3 +93,25 @@ The batch comparator reports exact changed-pixel counts, changed-threshold pixel
 ## Current validation boundary
 
 The fix-branch workflow covers source/structure validation, capture-manifest validation, Python image utility unit tests, Kotlin lint, Kotlin unit tests and a debug APK assemble. It does not supply an Android device, browser capture, GPU timing, memory profiling, 60 FPS proof, audio/video drift measurement or a real export-cancellation runtime test. These require actual device and Chromium runs and remain explicitly unverified.
+
+
+## Uploaded video diagnostic (2027-01-01)
+
+Four user-supplied MP4s were inspected as a preliminary diagnostic, not as the frozen acceptance dataset: landscape `Html.mp4` (HTML) vs `Kotlin.mp4` (native), portrait `Htmll.mp4` (HTML) vs `Kotlinn.mp4` (native). All sampled comparisons kept the original 1280x720 or 720x1280 frame dimensions; no resizing was used. The clips are not synchronized frozen captures and have different frame counts, durations and audio start PTS, so their scores must not be treated as project parity scores.
+
+| Orientation | Time (s) | SSIM (sampled MP4 frame) | MAE (8-bit RGB) | Pixels with any channel delta > 8 |
+|---|---:|---:|---:|---:|
+| Landscape | 2.5 | 0.74274 | 21.99 | 72.3% |
+| Landscape | 5.0 | 0.72136 | 24.38 | 72.1% |
+| Landscape | 10.0 | 0.72008 | 24.10 | 70.5% |
+| Landscape | 16.0 | 0.71171 | 24.32 | 71.8% |
+| Landscape | 24.0 | 0.70650 | 24.54 | 71.8% |
+| Landscape | 28.5 | 0.88511 | 8.63 | 34.3% |
+| Portrait | 2.5 | 0.84486 | 13.90 | 58.2% |
+| Portrait | 5.0 | 0.84270 | 13.92 | 57.6% |
+| Portrait | 10.0 | 0.84695 | 13.28 | 52.8% |
+| Portrait | 16.0 | 0.84268 | 13.45 | 55.3% |
+| Portrait | 24.0 | 0.84300 | 13.46 | 54.6% |
+| Portrait | 28.5 | 0.91458 | 6.76 | 31.8% |
+
+Metadata inspection recorded Kotlin videos as 60/1 CFR (1800 frames, 30 seconds) and HTML videos with lower average rates (~58.68 fps landscape, ~58.88 fps portrait) and ~30.4167 seconds duration. The differing audio stream starts (HTML ~98.292 ms landscape and ~78.708 ms portrait; native starts at 0 ms) also mean these are not timestamp-identical source pairs. These are sampled compressed-MP4 diagnostics only; do not use them to mark any feature EXACT or derive a pixel-parity percentage.
