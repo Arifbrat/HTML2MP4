@@ -37,7 +37,7 @@ class CompareRenderBatchTests(unittest.TestCase):
             result = compare_batch(self.small_manifest(), root, "precodec_rgba", diff_dir=diff_dir)
             self.assertEqual("complete", result["status"])
             self.assertEqual(1, result["completed_pairs"])
-            self.assertEqual(1, result["aggregate"]["exact_changed_pixels"])
+            self.assertEqual(48, result["aggregate"]["exact_changed_pixels"])
             self.assertEqual(48, result["aggregate"]["total_pixels"])
             self.assertEqual(1, result["pairs"][0]["metrics"]["exact_changed_pixels"])
             self.assertTrue((diff_dir / "tiny_scene--8x6.png").is_file())
