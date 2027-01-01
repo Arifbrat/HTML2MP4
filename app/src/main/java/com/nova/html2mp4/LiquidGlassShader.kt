@@ -70,7 +70,7 @@ internal fun backgroundTextureFlipY(isHardwareVideo: Boolean): Float =
     if (isHardwareVideo) 0f else 1f
 
 internal fun gaussianBlurTapStep(sigmaTargetPx: Float): Float =
-    min(1f, max(0.25f, 3f * sigmaTargetPx.coerceAtLeast(0f) / 144f))
+    min(1f, max(0.75f, 3f * sigmaTargetPx.coerceAtLeast(0f) / 144f))
 
 /**
  * Offline & preview GLES3 compositor matching the supplied HTML WebGL2 shader.
@@ -1340,7 +1340,7 @@ class LiquidGlassShader {
                 // CSS filter blur: sigma = R. Set uSigmaScale=0.5 for shadow blur.
                 float sigma = max(clamp(uBlurPixels, 0.0, 96.0) *
                     uBlurScale * uSigmaScale, 0.5);
-                float sampleStep = min(1.0, max(0.25, (3.0 * sigma) / 144.0));
+                float sampleStep = min(1.0, max(0.75, (3.0 * sigma) / 144.0));
                 float radius = min(144.0, ceil(3.0 * sigma / sampleStep));
                 vec4 sumColor = texture(uOverlay, uv);
                 float sumWeight = 1.0;

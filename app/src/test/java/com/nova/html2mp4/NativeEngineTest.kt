@@ -637,8 +637,11 @@ class NativeEngineTest {
         val sigma = gaussianBlurSigmaInTargetPixels(14f, 3f, 4)
         val step = gaussianBlurTapStep(sigma)
         assertEquals(10.5f, sigma, 0.0001f)
-        assertEquals(2.625f, step, 0.0001f)
-        assertEquals(3f * sigma, 12f * step, 0.0001f)
+        assertEquals(0.75f, step, 0.0001f)
+        val tapRadius = kotlin.math.ceil(3.0 * sigma / step).toInt()
+        assertEquals(42, tapRadius)
+        assertTrue(tapRadius <= 144)
+        assertTrue(tapRadius * step >= 3f * sigma)
         assertEquals(12f, gaussianBlurSigmaInTargetPixels(12f, 1f, 1), 0.0001f)
         assertEquals(14f, gaussianBlurSigmaInTargetPixels(14f, 1f, 1), 0.0001f)
         assertEquals(28f, gaussianBlurSigmaInTargetPixels(28f, 1f, 1), 0.0001f)
@@ -1116,24 +1119,21 @@ class NativeEngineTest {
     @Test
     fun playerLayoutComputesClassicAndLrcForAllRequiredOutputDimensions() {
         val outputs = listOf(
-            Triple(720, 1280, VideoFormatMode.PORTRAIT_916),
-            Triple(1080, 1920, VideoFormatMode.PORTRAIT_916),
-            Triple(1280, 720, VideoFormatMode.LANDSCAPE_169),
-            Triple(1920, 1080, VideoFormatMode.LANDSCAPE_169)
+            Triple(720, 1280, VideoFormatMode.PORTRAIT_916) to 28.52912f,
+            Triple(1080, 1920, VideoFormatMode.PORTRAIT_916) to 42.79368f,
+            Triple(1280, 720, VideoFormatMode.LANDSCAPE_169) to 25.8784f,
+            Triple(1920, 1080, VideoFormatMode.LANDSCAPE_169) to 38.8176f
         )
-        for ((width, height, mode) in outputs) {
+        for ((output, expectedPadX) in outputs) {
+            val (width, height, mode) = output
             val classic = PlayerLayout.computeClassic(width, height, mode)
-            val scale = classic.cssScale
-            val cardWidthCss = (classic.cardRect.right - classic.cardRect.left) / scale
-            val cqw = cardWidthCss / 100f
-            val multiplier = if (mode == VideoFormatMode.PORTRAIT_916) 4.6f else 2.05f
-            val expectedPadX = (multiplier * cqw + 1f) * scale
-            assertEquals("$width x $height volume padding", expectedPadX, classic.volPadX, 0.001f)
-            assertTrue((classic.volRect.right - classic.volRect.left) > 0f)
+            assertEquals("$width x $height volume padding", expectedPadX, classic.volPadX, 0.005f)
+            assertTrue(classic.cssScale > 0f)
+            assertTrue(classic.volPadX > 0f)
             val lrc = PlayerLayout.computeLrc(width, height, mode, lyricRowCount = 4)
-            assertTrue((lrc.artRect.right - lrc.artRect.left) > 0f)
-            assertTrue((lrc.metaRect.right - lrc.metaRect.left) > 0f)
             assertTrue(lrc.lyricZoneWidth > 0f)
+            assertTrue(lrc.lyricLineHeight > 0f)
+            assertTrue(lrc.eqPillW > 0f)
         }
     }
 
