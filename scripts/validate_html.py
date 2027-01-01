@@ -205,7 +205,7 @@ def main() -> int:
     if 'android:allowBackup="false"' not in manifest:
         fail("<application> android:allowBackup=false olmalıdır.")
     service_tag = re.search(
-        r'<service\\b(?=[^>]*android:name="\\.ExportService")(?=[^>]*android:exported="false")[^>]*>',
+        r'<service\b(?=[^>]*android:name="\.ExportService")(?=[^>]*android:exported="false")[^>]*>',
         manifest,
         re.S
     )
