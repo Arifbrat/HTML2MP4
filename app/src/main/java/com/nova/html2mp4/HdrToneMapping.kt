@@ -66,13 +66,38 @@ internal object HdrToneMapping {
     fun hlgOotfLuminanceNits(sceneLinearLuminance: Double): Double =
         sceneLinearLuminance.coerceAtLeast(0.0).pow(1.2) * 1_000.0
 
+    /**
+     * BT.2100 HLG OOTF: apply the display-system gamma to scene RGB using
+     * the weighted scene luminance (Rec.2020 for BT.2020, Rec.709 otherwise).
+     * The result is expressed in nits and matches the GLES shader's
+     * vec3 *= pow(hlgLuma, 0.2) * 10.0 when shader units are 100 nits.
+     */
+    fun hlgOotfRgbNits(
+        redSceneLinear: Double,
+        greenSceneLinear: Double,
+        blueSceneLinear: Double,
+        colorStandard: Int
+    ): DoubleArray {
+        val red = max(0.0, redSceneLinear)
+        val green = max(0.0, greenSceneLinear)
+        val blue = max(0.0, blueSceneLinear)
+        val rec2020 = colorStandard == 6
+        val luma = red * (if (rec2020) REC2020_LUMA_R else REC709_LUMA_R) +
+            green * (if (rec2020) REC2020_LUMA_G else REC709_LUMA_G) +
+            blue * (if (rec2020) REC2020_LUMA_B else REC709_LUMA_B)
+        val gainNits = luma.coerceAtLeast(0.0).pow(0.2) * 1_000.0
+        return doubleArrayOf(red * gainNits, green * gainNits, blue * gainNits)
+    }
+
     fun hlgEotfNits(encoded: Double): Double {
         val a = HLG_A
         val b = HLG_B
         val c = HLG_C
         val v = encoded.coerceIn(0.0, 1.0)
         val sceneLinear = if (v <= 0.5) v * v / 3.0 else (exp((v - c) / a) + b) / 12.0
-        return hlgOotfLuminanceNits(sceneLinear)
+        return hlgOotfRgbNits(
+            sceneLinear, sceneLinear, sceneLinear, colorStandard = 6
+        )[0]
     }
 
     private fun hable(x: Double): Double {

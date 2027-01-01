@@ -486,6 +486,32 @@ class NativeEngineTest {
     }
 
     @Test
+    fun hlgOotfUsesBt2100LuminanceAndSystemGammaLikeGlesShader() {
+        val neutral = 0.25
+        val neutralNits = HdrToneMapping.hlgOotfRgbNits(neutral, neutral, neutral, 6)
+        val expectedNeutral = HdrToneMapping.hlgOotfLuminanceNits(neutral)
+        assertEquals(expectedNeutral, neutralNits[0], 1e-8)
+        assertEquals(expectedNeutral, neutralNits[1], 1e-8)
+        assertEquals(expectedNeutral, neutralNits[2], 1e-8)
+
+        val red = 0.72
+        val green = 0.31
+        val blue = 0.12
+        val rec2020Luma = red * HdrToneMapping.REC2020_LUMA_R +
+            green * HdrToneMapping.REC2020_LUMA_G + blue * HdrToneMapping.REC2020_LUMA_B
+        val expectedGain = kotlin.math.pow(rec2020Luma, 0.2) * 1_000.0
+        val rec2020 = HdrToneMapping.hlgOotfRgbNits(red, green, blue, 6)
+        assertEquals(red * expectedGain, rec2020[0], 1e-8)
+        assertEquals(green * expectedGain, rec2020[1], 1e-8)
+        assertEquals(blue * expectedGain, rec2020[2], 1e-8)
+
+        val rec709Luma = red * HdrToneMapping.REC709_LUMA_R +
+            green * HdrToneMapping.REC709_LUMA_G + blue * HdrToneMapping.REC709_LUMA_B
+        val rec709 = HdrToneMapping.hlgOotfRgbNits(red, green, blue, 1)
+        assertEquals(red * kotlin.math.pow(rec709Luma, 0.2) * 1_000.0, rec709[0], 1e-8)
+    }
+
+    @Test
     fun hdrToneMappingPreservesColorAboveReferenceWhite() {
         val mapped = HdrToneMapping.mapRgbNitsToSdrLinear(600.0, 360.0, 200.0)
         assertTrue(mapped.all { it in 0.0..1.0 })
