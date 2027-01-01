@@ -729,7 +729,7 @@ class OfflineExportEngine(
                         timeline.introActiveDur
                     )
                 } else 1
-                val transform = overlays.stageTransformAt(time, config, timeline, hasLrc = hasLrc)
+                val transform = overlays.stageTransformAt(time, config, timeline, hasLrc = hasLrc, width = config.outputWidth, height = config.outputHeight)
                 val overlay = overlays.renderFrame(
                     width = config.outputWidth,
                     height = config.outputHeight,
