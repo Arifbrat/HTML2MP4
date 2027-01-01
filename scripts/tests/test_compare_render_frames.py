@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from PIL import Image, ImageDraw
 
-from compare_render_frames import compare_images, json_safe
+from compare_render_frames import compare_images, json_safe, visible_difference_heatmap
 
 
 class CompareRenderFramesTests(unittest.TestCase):
@@ -25,6 +25,12 @@ class CompareRenderFramesTests(unittest.TestCase):
         self.assertEqual("Infinity", safe["perfect"])
         self.assertEqual("-Infinity", safe["nested"][0])
         self.assertIsNone(safe["nested"][1])
+
+    def test_difference_heatmap_makes_alpha_only_error_visible(self) -> None:
+        diff = Image.new("RGBA", (1, 1), (0, 0, 0, 55))
+        heatmap = visible_difference_heatmap(diff)
+        self.assertEqual("RGB", heatmap.mode)
+        self.assertEqual((220, 220, 220), heatmap.getpixel((0, 0)))
 
     def test_single_changed_pixel_is_counted_without_resizing(self) -> None:
         reference = Image.new("RGBA", (8, 6), (0, 0, 0, 255))

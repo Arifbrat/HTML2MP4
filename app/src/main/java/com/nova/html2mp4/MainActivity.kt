@@ -759,8 +759,8 @@ class MainActivity : androidx.activity.ComponentActivity() {
         }
         startEdit = startField
         val stepRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val minusStep = pillButton("-0.01s") {}
-        val plusStep = pillButton("+0.01s") {}
+        val minusStep = pillButton("-0.01s")
+        val plusStep = pillButton("+0.01s")
         installRepeatStep(minusStep, -0.01)
         installRepeatStep(plusStep, 0.01)
         stepRow.addView(minusStep, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(6) })
@@ -2695,7 +2695,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
             it.layoutParams = margin(2, 23, 0, 10)
         }
 
-    private fun pillButton(value: String, action: () -> Unit): Button =
+    private fun pillButton(value: String, action: (() -> Unit)? = null): Button =
         Button(this).apply {
             text = value
             textSize = 13f
@@ -2710,7 +2710,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
             }
             elevation = dp(1).toFloat()
             setPadding(dp(12), 0, dp(12), 0)
-            setOnClickListener { action() }
+            action?.let { click -> setOnClickListener { click() } }
         }
 
     private fun glassSurface(radius: Int, highlighted: Boolean): GradientDrawable =

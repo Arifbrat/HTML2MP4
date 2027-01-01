@@ -55,8 +55,8 @@ class CompareRenderBatchTests(unittest.TestCase):
             result = compare_batch(self.small_manifest(), root, "precodec_rgba", diff_dir=diff_dir)
             self.assertEqual(48, result["aggregate"]["exact_changed_pixels"])
             with Image.open(diff_dir / "tiny_scene--8x6.png") as heatmap:
-                self.assertEqual("RGBA", heatmap.mode)
-                self.assertEqual((0, 0, 0, 220), heatmap.getpixel((0, 0)))
+                self.assertEqual("RGB", heatmap.mode)
+                self.assertEqual((220, 220, 220), heatmap.getpixel((0, 0)))
 
     def test_missing_capture_pair_is_reported_as_incomplete(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

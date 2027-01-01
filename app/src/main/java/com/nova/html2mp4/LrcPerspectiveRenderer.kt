@@ -84,10 +84,13 @@ internal fun lrcPreviousLineIndex(
 ): Int? {
     if (activeIndex <= 0 || activeIndex >= lines.size) return null
     val activeTime = lines[activeIndex].timeSec
+    val previousTime = lines[activeIndex - 1].timeSec
     val introEnd = clipStartSec + introDurationSec.coerceAtLeast(0.0)
-    return if (activeIndex > 1 && activeTime > clipStartSec && activeTime < introEnd && lyricTimeSec >= activeTime) {
-        0
-    } else activeIndex - 1
+    // Lines whose timestamps fall inside the intro are never shown as the outgoing row.
+    // Keep the first intro-visible row as the previous row when the first post-intro
+    // lyric becomes active, so the intro row exits instead of a hidden intermediate line.
+    val previousWasHiddenByIntro = previousTime > clipStartSec && previousTime < introEnd
+    return if (previousWasHiddenByIntro && lyricTimeSec >= activeTime) 0 else activeIndex - 1
 }
 
 internal fun shouldUsePreviousLrcLine(

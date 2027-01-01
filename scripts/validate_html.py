@@ -304,8 +304,26 @@ def main() -> int:
         fail("Liquid Glass LRC shader tələbləri çatışmır: " + ", ".join(missing_shader))
     if "drawLrcIslands(col, px, scenePx);" not in fragment:
         fail("LRC shader funksiyası düzgün üç arqumentlə çağırılmır.")
-    if "stageShadowAmount" not in fragment or "stageCardCoverage" not in fragment:
-        fail("Stage-only pass must preserve transparent card pixels and black shadow alpha.")
+    stage_only_markers = (
+        "float insideAlpha = cardCoverage * cardAlpha;",
+        "float shadowAlpha = clamp(stageShadowAmount, 0.0, 1.0) * cardAlpha * (1.0 - cardCoverage);",
+        "outColor = vec4(clamp(stageCardColor, 0.0, 1.0) * insideAlpha, alpha);",
+        "col = mix(col, eqBackdrop, eqMask * cardAlpha);",
+    )
+    missing_stage = [marker for marker in stage_only_markers if marker not in fragment]
+    if missing_stage:
+        fail("Stage-only alpha/edge composition markers are missing: " + ", ".join(missing_stage))
+
+    shader_source = (JAVA / "LiquidGlassShader.kt").read_text(encoding="utf-8")
+    if "264f * cssScale" not in shader_source:
+        fail("Fallback intro shadow matte must retain the 264 CSS-pixel padding cap.")
+    fallback_start = shader_source.find("private fun drawUnifiedFallbackIntro")
+    fallback_end = shader_source.find("\n    private fun ", fallback_start + 1)
+    fallback_source = shader_source[fallback_start:fallback_end if fallback_end >= 0 else len(shader_source)]
+    control_blur_at = fallback_source.find("drawControlBlurMasks(")
+    composite_at = fallback_source.find("uIntroAlphaLoc")
+    if fallback_start < 0 or control_blur_at < 0 or composite_at < 0 or control_blur_at > composite_at:
+        fail("Fallback intro control blur must be part of the offscreen stage before card alpha compositing.")
 
     print("Native project structural validation passed.")
     print("Validated " + str(len(REQUIRED_FILES)) + " Kotlin files, shader, Inter font, and manifest.")

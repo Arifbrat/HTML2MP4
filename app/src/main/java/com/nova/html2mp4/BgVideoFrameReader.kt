@@ -273,12 +273,8 @@ class BgVideoFrameReader(
                 codec.configure(retryFormat, decoderSurface, null, 0)
             }
             codec.start()
-            if (sdrToneMapRequested) {
-                val acceptedRequest = runCatching {
-                    codec.outputFormat.getInteger(MediaFormat.KEY_COLOR_TRANSFER_REQUEST)
-                }.getOrNull()
-                sdrToneMapRequested = acceptedRequest == MediaFormat.COLOR_TRANSFER_SDR_VIDEO
-            }
+            // The decoder's actual KEY_COLOR_TRANSFER is authoritative. The echoed
+            // KEY_COLOR_TRANSFER_REQUEST is not used to make downstream tone-map decisions.
             updateDecodedColorInfo(runCatching { codec.outputFormat }.getOrNull())
             // Hardware decoding is ready; the metadata retriever is now only needed by fallback.
             retriever?.let { runCatching { it.release() } }

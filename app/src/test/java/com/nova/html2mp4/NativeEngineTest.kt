@@ -626,6 +626,10 @@ class NativeEngineTest {
         assertEquals(10.0, fallbackIntroOffsetYCss(VideoFormatMode.PORTRAIT_916, hasLrc = true), 0.0)
         assertEquals(12.0, fallbackIntroOffsetYCss(VideoFormatMode.PORTRAIT_916, hasLrc = false), 0.0)
         assertEquals(10.0, fallbackIntroOffsetYCss(VideoFormatMode.LANDSCAPE_169, hasLrc = false), 0.0)
+        val lrcTransform = fallbackIntroStageTransformAt(0.0, VideoFormatMode.PORTRAIT_916, hasLrc = true)
+        val classicTransform = fallbackIntroStageTransformAt(0.0, VideoFormatMode.PORTRAIT_916, hasLrc = false)
+        assertEquals(10f, lrcTransform.offsetYCss, 0.0001f)
+        assertEquals(12f, classicTransform.offsetYCss, 0.0001f)
     }
 
     @Test
@@ -634,13 +638,14 @@ class NativeEngineTest {
             LyricLine(0.0, "first"),
             LyricLine(0.7, "second"),
             LyricLine(1.4, "third"),
-            LyricLine(3.0, "fourth")
+            LyricLine(3.0, "fourth"),
+            LyricLine(4.2, "fifth")
         )
-        val previousIndex = lrcPreviousLineIndex(lines, 2, 1.5, 0.0, 2.15)
-        assertEquals(0, previousIndex)
-        assertTrue(shouldUsePreviousLrcLine(2, lines[0].timeSec, lines[2].timeSec, 2.20, 0.0, 2.15, 0.21))
-        assertFalse(shouldUsePreviousLrcLine(2, lines[0].timeSec, lines[2].timeSec, 2.50, 0.0, 2.15, 0.21))
-        assertEquals(2, lrcPreviousLineIndex(lines, 3, 3.0, 0.0, 2.15))
+        assertEquals(0, lrcPreviousLineIndex(lines, 2, 1.5, 0.0, 2.15))
+        assertEquals(0, lrcPreviousLineIndex(lines, 3, 3.05, 0.0, 2.15))
+        assertTrue(shouldUsePreviousLrcLine(3, lines[0].timeSec, lines[3].timeSec, 3.05, 0.0, 2.15, 0.21))
+        assertFalse(shouldUsePreviousLrcLine(3, lines[0].timeSec, lines[3].timeSec, 3.22, 0.0, 2.15, 0.21))
+        assertEquals(3, lrcPreviousLineIndex(lines, 4, 4.2, 0.0, 2.15))
     }
 
     @Test

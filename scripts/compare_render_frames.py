@@ -190,6 +190,24 @@ def compare_images(
     )
 
 
+def visible_difference_heatmap(diff: Image.Image, amplification: int = 4) -> Image.Image:
+    """Return an opaque RGB heatmap whose intensity includes every diff channel.
+
+    Taking the maximum across RGBA makes alpha-only differences visible in ordinary
+    image viewers instead of hiding the signal in a transparent black pixel.
+    """
+    if diff.mode not in ("RGB", "RGBA"):
+        raise ValueError("Difference image must be RGB or RGBA.")
+    if amplification < 1:
+        raise ValueError("Heatmap amplification must be positive.")
+    channels = diff.split()
+    peak = channels[0]
+    for channel in channels[1:]:
+        peak = ImageChops.lighter(peak, channel)
+    peak = peak.point(lambda value: min(255, value * amplification))
+    return Image.merge("RGB", (peak, peak, peak))
+
+
 def compare_files(
     reference_path: Path,
     rendered_path: Path,
@@ -296,7 +314,7 @@ def main() -> int:
         parser.error(str(error))
 
     if args.diff_out:
-        heatmap = diff.point(lambda value: min(255, value * 4))
+        heatmap = visible_difference_heatmap(diff)
         args.diff_out.parent.mkdir(parents=True, exist_ok=True)
         heatmap.save(args.diff_out)
 

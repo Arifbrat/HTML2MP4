@@ -8,7 +8,7 @@ import math
 from pathlib import Path
 from typing import Any
 
-from compare_render_frames import compare_files
+from compare_render_frames import compare_files, visible_difference_heatmap
 
 
 def aggregate_metrics(entries: list[dict[str, Any]]) -> dict[str, Any]:
@@ -97,7 +97,7 @@ def compare_batch(
             window_size=window_size,
         )
         if diff_dir is not None:
-            diff.point(lambda value: min(255, value * 4)).save(diff_dir / f"{scene_id}--{output_id}.png")
+            visible_difference_heatmap(diff).save(diff_dir / f"{scene_id}--{output_id}.png")
         results.append({
             "scene_id": scene_id,
             "output_id": output_id,
