@@ -5,6 +5,7 @@ import java.io.File
 import java.nio.charset.Charset
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
+import kotlin.math.pow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
@@ -499,7 +500,7 @@ class NativeEngineTest {
         val blue = 0.12
         val rec2020Luma = red * HdrToneMapping.REC2020_LUMA_R +
             green * HdrToneMapping.REC2020_LUMA_G + blue * HdrToneMapping.REC2020_LUMA_B
-        val expectedGain = kotlin.math.pow(rec2020Luma, 0.2) * 1_000.0
+        val expectedGain = rec2020Luma.pow(0.2) * 1_000.0
         val rec2020 = HdrToneMapping.hlgOotfRgbNits(red, green, blue, 6)
         assertEquals(red * expectedGain, rec2020[0], 1e-8)
         assertEquals(green * expectedGain, rec2020[1], 1e-8)
@@ -508,7 +509,7 @@ class NativeEngineTest {
         val rec709Luma = red * HdrToneMapping.REC709_LUMA_R +
             green * HdrToneMapping.REC709_LUMA_G + blue * HdrToneMapping.REC709_LUMA_B
         val rec709 = HdrToneMapping.hlgOotfRgbNits(red, green, blue, 1)
-        assertEquals(red * kotlin.math.pow(rec709Luma, 0.2) * 1_000.0, rec709[0], 1e-8)
+        assertEquals(red * rec709Luma.pow(0.2) * 1_000.0, rec709[0], 1e-8)
     }
 
     @Test
