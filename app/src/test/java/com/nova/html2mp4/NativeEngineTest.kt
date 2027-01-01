@@ -16,6 +16,23 @@ import org.junit.Test
 
 class NativeEngineTest {
     @Test
+    fun renderTargetDimensionsOverrideStaleFormatWithoutChangingSquareTargets() {
+        val stalePortrait = ExportConfig(formatMode = VideoFormatMode.PORTRAIT_916)
+        val landscape = stalePortrait.forRenderTarget(1280, 720)
+        assertEquals(VideoFormatMode.LANDSCAPE_169, landscape.formatMode)
+        assertEquals(1280, landscape.outputWidth)
+        assertEquals(720, landscape.outputHeight)
+
+        val staleLandscape = ExportConfig(formatMode = VideoFormatMode.LANDSCAPE_169)
+        val portrait = staleLandscape.forRenderTarget(720, 1280)
+        assertEquals(VideoFormatMode.PORTRAIT_916, portrait.formatMode)
+        assertEquals(720, portrait.outputWidth)
+        assertEquals(1280, portrait.outputHeight)
+
+        assertEquals(VideoFormatMode.PORTRAIT_916, stalePortrait.forRenderTarget(720, 720).formatMode)
+    }
+
+    @Test
     fun centisecondFormattingRoundsWithoutFloatingPointTruncation() {
         assertEquals("0:00.29", TimeFormat.formatCentiseconds(0.29))
         assertEquals("1:02.03", TimeFormat.formatCentiseconds(62.03))
