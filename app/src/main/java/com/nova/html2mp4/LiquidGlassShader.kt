@@ -758,19 +758,27 @@ class LiquidGlassShader {
         drawOverlayPass(
             backdropBlurTextures[0], 12f * cssScale, 1f, 0f,
             backdropBlurFramebuffers[1], backdropSmallWidth, backdropSmallHeight,
-            blurScale, flipY = true)
+            blurScale,
+            flipY = true
+        )
         drawOverlayPass(
             backdropBlurTextures[1], 12f * cssScale, 0f, 1f,
             backdropBlurFramebuffers[2], backdropSmallWidth, backdropSmallHeight,
-            blurScale, flipY = true)
+            blurScale,
+            flipY = true
+        )
         drawOverlayPass(
             backdropBlurTextures[0], 14f * cssScale, 1f, 0f,
             backdropBlurFramebuffers[1], backdropSmallWidth, backdropSmallHeight,
-            blurScale, flipY = true)
+            blurScale,
+            flipY = true
+        )
         drawOverlayPass(
             backdropBlurTextures[1], 14f * cssScale, 0f, 1f,
             backdropBlurFramebuffers[3], backdropSmallWidth, backdropSmallHeight,
-            blurScale, flipY = true)
+            blurScale,
+            flipY = true
+        )
 
         drawOverlayPass(
             sceneTargetTexture[0], 0f, 0f, 0f, 0,
@@ -987,11 +995,15 @@ class LiquidGlassShader {
             drawOverlayPass(
                 backdropBlurTextures[0], blurPixels, 1f, 0f,
                 backdropBlurFramebuffers[1], backdropSmallWidth, backdropSmallHeight,
-                blurScale, flipY = true)
+                blurScale,
+            flipY = true
+        )
             drawOverlayPass(
                 backdropBlurTextures[1], blurPixels, 0f, 1f,
                 backdropBlurFramebuffers[0], backdropSmallWidth, backdropSmallHeight,
-                blurScale, flipY = true)
+                blurScale,
+            flipY = true
+        )
         }
 
         val sourceRect = if (classic != null) {
@@ -1007,8 +1019,12 @@ class LiquidGlassShader {
             )
             RectF(bounds.left, bounds.top, bounds.right, bounds.bottom)
         }
-        val shadowRadiusCss = 70f
-        val padPx = (max(shadowRadiusCss * cssScale, blurPixels * 3f) + 2f * cssScale)
+        // Bound the intro matte by the actual shadow reach plus three filter sigmas.
+        // The cap prevents the expanded rounded matte from folding back over the live backdrop.
+        val shadowSigmaCss = if (classic != null) 60f else 35f
+        val shadowOffsetCss = if (classic != null) 24f else 26f
+        val shadowPadPx = (shadowOffsetCss + 4f * shadowSigmaCss) * cssScale
+        val padPx = (max(shadowPadPx, blurPixels * 3f) + 2f * cssScale)
             .coerceAtMost(240f * cssScale)
         sourceRect.inset(-padPx, -padPx)
         val stageCenterGlY = height - stageCenterY
@@ -1324,7 +1340,7 @@ class LiquidGlassShader {
                 // CSS filter blur: sigma = R. Set uSigmaScale=0.5 for shadow blur.
                 float sigma = max(clamp(uBlurPixels, 0.0, 96.0) *
                     uBlurScale * uSigmaScale, 0.5);
-                float sampleStep = min(1.0, max(0.25, sigma / 72.0));
+                float sampleStep = min(1.0, max(0.25, (3.0 * sigma) / 144.0));
                 float radius = min(144.0, ceil(3.0 * sigma / sampleStep));
                 vec4 sumColor = texture(uOverlay, uv);
                 float sumWeight = 1.0;

@@ -677,6 +677,15 @@ class NativeEngineTest {
     }
 
     @Test
+    fun gaussianBlurPairedTapStepRetainsThreeSigmaWithinOneTargetPixel() {
+        for (sigma in listOf(0.5f, 4f, 12f, 21f, 36f, 48f)) {
+            val step = gaussianBlurTapStep(sigma)
+            assertTrue("step must be <= 1 target px for sigma=$sigma", step <= 1f)
+            assertTrue("144 taps must span at least 3 sigma for sigma=$sigma", step * 144f + 0.0001f >= 3f * sigma)
+        }
+    }
+
+    @Test
     fun lrcZoomProgressIsPurelyDerivedFromTimeAndAvailableMusic() {
         assertEquals(0f, lrcZoomProgressAt(0.0, 20.0), 0.0001f)
         assertEquals(1f, lrcZoomProgressAt(1.1, 20.0), 0.0001f)
@@ -1115,15 +1124,15 @@ class NativeEngineTest {
         for ((width, height, mode) in outputs) {
             val classic = PlayerLayout.computeClassic(width, height, mode)
             val scale = classic.cssScale
-            val cardWidthCss = classic.cardRect.width() / scale
+            val cardWidthCss = (classic.cardRect.right - classic.cardRect.left) / scale
             val cqw = cardWidthCss / 100f
             val multiplier = if (mode == VideoFormatMode.PORTRAIT_916) 4.6f else 2.05f
             val expectedPadX = (multiplier * cqw + 1f) * scale
             assertEquals("$width x $height volume padding", expectedPadX, classic.volPadX, 0.001f)
-            assertTrue(classic.volRect.width() > 0f)
+            assertTrue((classic.volRect.right - classic.volRect.left) > 0f)
             val lrc = PlayerLayout.computeLrc(width, height, mode, lyricRowCount = 4)
-            assertTrue(lrc.artRect.width() > 0f)
-            assertTrue(lrc.metaRect.width() > 0f)
+            assertTrue((lrc.artRect.right - lrc.artRect.left) > 0f)
+            assertTrue((lrc.metaRect.right - lrc.metaRect.left) > 0f)
             assertTrue(lrc.lyricZoneWidth > 0f)
         }
     }
