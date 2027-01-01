@@ -1212,14 +1212,19 @@ class NativeEngineTest {
             assertTrue(classic.cssScale > 0f)
             assertTrue(classic.volPadX > 0f)
             if (mode == VideoFormatMode.PORTRAIT_916) {
-                assertEquals(0.90f, classic.artRect.height() / classic.artRect.width(), 0.0001f)
+                val artWidth = classic.artRect.right - classic.artRect.left
+                val artHeight = classic.artRect.bottom - classic.artRect.top
+                assertEquals(0.90f, artHeight / artWidth, 0.0001f)
                 val cssWidth = width / classic.cssScale
                 val cssHeight = height / classic.cssScale
                 val stageWidth = minOf(cssWidth, cssHeight * 9f / 16f)
                 val expectedCardWidth = minOf(stageWidth * 0.89f * 0.90f, 440f)
-                assertEquals(expectedCardWidth, classic.cardRect.width() / classic.cssScale, 0.001f)
+                val cardWidthCss = (classic.cardRect.right - classic.cardRect.left) / classic.cssScale
+                assertEquals(expectedCardWidth, cardWidthCss, 0.001f)
             } else {
-                assertEquals(2.08f, classic.cardRect.width() / classic.cardRect.height(), 0.0001f)
+                val cardWidth = classic.cardRect.right - classic.cardRect.left
+                val cardHeight = classic.cardRect.bottom - classic.cardRect.top
+                assertEquals(2.08f, cardWidth / cardHeight, 0.0001f)
             }
             val lrc = PlayerLayout.computeLrc(width, height, mode, lyricRowCount = 4)
             assertTrue(lrc.lyricZoneWidth > 0f)
