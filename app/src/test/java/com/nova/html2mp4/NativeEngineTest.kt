@@ -1311,6 +1311,7 @@ class NativeEngineTest {
         // MP3 must not seek into a VBR stream: clipStart=10s still decodes from 0:00.
         assertTrue(policy.skipInitialSeek)
         assertFalse(policy.measureFullTrackDuration)
+        assertFalse(shouldSeekAudioClipStart(10_000_000L, policy.skipInitialSeek))
 
         val requestedSamples = 15L * ExactTimeline.AUDIO_SAMPLE_RATE
         assertFalse(shouldStopAudioDecodeForClip(requestedSamples - 1L, requestedSamples, policy.measureFullTrackDuration))
