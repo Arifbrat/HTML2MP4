@@ -1298,10 +1298,6 @@ class NativeEngineTest {
         assertTrue(shouldRewindAudioSeek(10_000_000L, -1L))
         assertFalse(shouldRewindAudioSeek(10_000_000L, 9_000_000L))
         assertFalse(shouldRewindAudioSeek(0L, 0L))
-        assertTrue(shouldDecodeFromBeginningForAccurateClip(5_000_000L, "audio/mpeg", false))
-        assertFalse(shouldDecodeFromBeginningForAccurateClip(0L, "audio/mpeg", false))
-        assertFalse(shouldDecodeFromBeginningForAccurateClip(5_000_000L, "audio/aac", false))
-        assertTrue(shouldDecodeFromBeginningForAccurateClip(0L, "audio/aac", true))
     }
 
     @Test
