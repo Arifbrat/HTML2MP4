@@ -142,6 +142,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
     )
     private var previewSurfaceActive = false
     @Volatile private var isResumedState = false
+    @Volatile private var previewErrorVisible = false
     private var activeTab = TAB_HOME
     private var mediaPlayer: MediaPlayer? = null
     @Volatile private var previewTrackDurationSec = 0.0
@@ -162,6 +163,17 @@ class MainActivity : androidx.activity.ComponentActivity() {
     private var receiverRegistered = false
     private var startupFailed = false
     private val handler = Handler(Looper.getMainLooper())
+
+    private fun setPreviewErrorVisibility(visible: Boolean, message: String? = null) {
+        if (previewErrorVisible == visible) return
+        previewErrorVisible = visible
+        handler.post {
+            previewErrorLabel?.let { label ->
+                if (message != null) label.text = message
+                label.visibility = if (visible) View.VISIBLE else View.GONE
+            }
+        }
+    }
     private val audioManager by lazy { getSystemService(Context.AUDIO_SERVICE) as AudioManager }
     private var audioFocusRequest: AudioFocusRequest? = null
     private var audioFocusHeld = false
@@ -1204,19 +1216,15 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 readyShader.initialize(this@MainActivity)
                 shader = readyShader
                 ensureFallbackBitmap()
-                runOnUiThread {
-                    previewErrorLabel?.visibility = View.GONE
-                }
+                setPreviewErrorVisibility(false)
             } catch (error: Throwable) {
                 shader = null
                 Log.e("HTML2MP4", "Preview OpenGL initialization failed", error)
-                runOnUiThread {
-                    previewErrorLabel?.let { label ->
-                        label.text = "OpenGL önizləməsi başlatılmadı. İxrac funksiyası ayrıca yoxlanıla bilər.\n" +
-                            (error.message ?: error.javaClass.simpleName)
-                        label.visibility = View.VISIBLE
-                    }
-                }
+                setPreviewErrorVisibility(
+                    true,
+                    "OpenGL önizləməsi başlatılmadı. İxrac funksiyası ayrıca yoxlanıla bilər.\n" +
+                        (error.message ?: error.javaClass.simpleName)
+                )
             }
         }
 
@@ -1230,17 +1238,18 @@ class MainActivity : androidx.activity.ComponentActivity() {
             try {
                 var s = shader
                 if (s == null) {
-                    // Recover if releaseOnGlThread() ran but a fast resume caused
-                    // the queued surface.onPause() to be skipped.
+                    if (!isResumedState) return
+                    // Recover only while resumed; a queued frame after onPause must not
+                    // compile a shader just before EGL teardown.
                     s = runCatching {
                         LiquidGlassShader().also { it.initialize(this@MainActivity) }
                     }.onFailure {
                         Log.e("HTML2MP4", "Preview shader recovery failed", it)
-                        runOnUiThread {
-                            previewErrorLabel?.text = "OpenGL önizləməsi bərpa edilmədi.\n" +
+                        setPreviewErrorVisibility(
+                            true,
+                            "OpenGL önizləməsi bərpa edilmədi.\n" +
                                 (it.message ?: it.javaClass.simpleName)
-                            previewErrorLabel?.visibility = View.VISIBLE
-                        }
+                        )
                     }.getOrNull()
                     shader = s
                 }
@@ -1250,7 +1259,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
                     return
                 }
                 ensureFallbackBitmap()
-                runOnUiThread { previewErrorLabel?.visibility = View.GONE }
+                setPreviewErrorVisibility(false)
                 val activeCover: Bitmap
                 val activeBg: Bitmap
                 synchronized(mediaLock) {
@@ -2342,6 +2351,11 @@ class MainActivity : androidx.activity.ComponentActivity() {
 
     private fun restoreState() {
         audioUri = restoredMediaUri("audioUri")
+        if (!isRestoredMediaUriValid(audioUri)) {
+            Log.w("HTML2MP4", "Ignoring stale restored audio URI.")
+            audioUri = null
+            preferences.edit().remove("audioUri").apply()
+        }
         coverUri = restoredMediaUri("coverUri")
         coverCleared = preferences.getBoolean("coverCleared", false)
         bgUri = restoredMediaUri("bgUri")
@@ -2387,6 +2401,9 @@ class MainActivity : androidx.activity.ComponentActivity() {
                     MediaParsers.readLrc(contentResolver, it, File(filesDir, "selected-media"))
                 }.getOrDefault(emptyList())
             } ?: emptyList()
+            val restoredAudioName = safeAudio?.let {
+                runCatching { mediaImportRepository.queryDisplayName(it) }.getOrDefault(it.lastPathSegment ?: "audio")
+            }
             val restoredBgName = safeBg?.let {
                 runCatching { mediaImportRepository.queryDisplayName(it) }.getOrDefault(it.lastPathSegment ?: "background")
             }
@@ -2414,6 +2431,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
                     lrcUri = safeLrc
                     preferences.edit().putString("lrcUri", safeLrc?.toString()).apply()
                 }
+                audioLabel?.text = restoredAudioName ?: "Musiqi seçilməyib"
                 coverBitmap = restoredCover
                 bgBitmap = restoredBg
                 if (safeBg == null) {
