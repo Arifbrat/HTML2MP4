@@ -1275,19 +1275,20 @@ class MainActivity : androidx.activity.ComponentActivity() {
                     activeBg = externalBg?.takeIf { !it.isRecycled } ?: activeCover
                 }
 
-                val cfg = config
+                val savedConfig = config
                 val activeLyrics = previewLyrics
                 val t = timeSec
                 val isPlayingNow = playing
                 val showLiveIdle = !isPlayingNow && t == 0.0
                 val hasLrc = activeLyrics.isNotEmpty()
+                val w = surfaceWidth
+                val h = surfaceHeight
+                val cfg = savedConfig.forRenderTarget(w, h)
                 ensureVideoReader(cfg)
                 val bgTextureId = videoReader?.let { runCatching { it.textureAt(t) }.getOrDefault(0) } ?: 0
                 val bgFrame = if (bgTextureId != 0) activeBg else {
                     videoReader?.let { runCatching { it.frameAt(t) }.getOrNull() } ?: activeBg
                 }
-                val w = surfaceWidth
-                val h = surfaceHeight
 
                 val actualTrackDuration = previewTrackDurationSec
                 val fallbackTrackDuration = cfg.clipStartSec + max(if (cfg.clipDurationSec > 0.0) cfg.clipDurationSec else 30.0, 180.0)
@@ -1320,7 +1321,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 val transform = if (showLiveIdle || suppressFx) {
                     StageTransform()
                 } else {
-                    overlays.stageTransformAt(t, cfg, timeline, hasLrc = hasLrc)
+                    overlays.stageTransformAt(t, cfg, timeline, hasLrc = hasLrc, width = w, height = h)
                 }
 
                 // Use the same media-timeline easing as offline export; do not smooth twice.
