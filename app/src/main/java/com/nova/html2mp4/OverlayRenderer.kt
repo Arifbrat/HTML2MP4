@@ -1519,6 +1519,7 @@ class OverlayRenderer(context: Context) {
             c.translate(center - iconSize * 0.5f, cy - iconSize * 0.5f)
             c.scale(u, u)
             if (!next) {
+                p.style = Paint.Style.FILL
                 c.drawRoundRect(5f, 5.5f, 7f, 18.5f, 1f, 1f, p)
                 val tri = Path().apply {
                     moveTo(18.2f, 6.1f)
@@ -1531,6 +1532,7 @@ class OverlayRenderer(context: Context) {
                 }
                 c.drawPath(tri, p)
             } else {
+                p.style = Paint.Style.FILL
                 c.drawRoundRect(17f, 5.5f, 19f, 18.5f, 1f, 1f, p)
                 val tri = Path().apply {
                     moveTo(5.8f, 6.1f)
