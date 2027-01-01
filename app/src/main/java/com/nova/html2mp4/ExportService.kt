@@ -161,16 +161,20 @@ class ExportService : Service() {
                                 accepted
                             }
                             if (!mayPublish) false else {
-                                val published = try {
-                                    makeVisible() == 1
-                                } finally {
+                                try {
+                                    val published = makeVisible() == 1
+                                    synchronized(exportLock) {
+                                        run.publicationInProgress = false
+                                        if (published) {
+                                            run.publicationCommitted = true
+                                            run.publishedUri = uri
+                                        }
+                                    }
+                                    published
+                                } catch (error: Throwable) {
                                     synchronized(exportLock) { run.publicationInProgress = false }
+                                    throw error
                                 }
-                                if (published) synchronized(exportLock) {
-                                    run.publicationCommitted = true
-                                    run.publishedUri = uri
-                                }
-                                published
                             }
                         }
                     ).export(config)

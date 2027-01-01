@@ -204,10 +204,12 @@ def main() -> int:
         fail("Tam offline tətbiqdə INTERNET icazəsi saxlanılıb.")
     if 'android:allowBackup="false"' not in manifest:
         fail("<application> android:allowBackup=false olmalıdır.")
-    service_start = manifest.find('<service android:name=".ExportService"')
-    service_end = manifest.find("</service>", service_start)
-    service_xml = manifest[service_start:service_end] if service_start >= 0 and service_end > service_start else ""
-    if 'android:exported="false"' not in service_xml:
+    service_tag = re.search(
+        r'<service\\b(?=[^>]*android:name="\\.ExportService")(?=[^>]*android:exported="false")[^>]*>',
+        manifest,
+        re.S
+    )
+    if service_tag is None:
         fail("ExportService android:exported=false olmalıdır.")
 
     for name, markers in REQUIRED_MARKERS.items():

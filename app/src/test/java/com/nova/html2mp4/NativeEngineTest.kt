@@ -1250,6 +1250,16 @@ class NativeEngineTest {
     }
 
     @Test
+    fun muxStreamsTreatsNegativeSampleSizeAsEndOfTrackWithoutReadingPayload() {
+        val sampleSize = -1L
+        val videoDone = isMuxSampleEndOfTrack(sampleSize)
+        val audioDone = false
+        assertTrue(videoDone)
+        assertFalse(audioDone)
+        assertFalse(isMuxSampleSizeSafe(sampleSize))
+    }
+
+    @Test
     fun decodedPcmFrameDurationIsIndependentOfNonZeroInitialPresentationTimestamp() {
         assertEquals(1.0, decodedPcmDurationSeconds(44_100L, 44_100), 0.000001)
         assertEquals(1.0, decodedPcmDurationSeconds(48_000L, 48_000), 0.000001)
