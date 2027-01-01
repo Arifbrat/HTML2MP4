@@ -1510,6 +1510,7 @@ class OverlayRenderer(context: Context) {
             p.shader = null
             c.restore()
 
+            p.style = Paint.Style.FILL
             // Exact HTML SVG skip icon (45% of button diameter, viewBox 24x24)
             val iconSize = skipRadius * 2f * 0.45f
             val u = iconSize / 24f
