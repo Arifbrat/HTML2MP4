@@ -1047,6 +1047,15 @@ class NativeEngineTest {
     }
 
     @Test
+    fun audioDecodeTimeoutScalesForLongExportsAndKeepsBounds() {
+        assertEquals(180_000L, audioDecodeTotalTimeoutMs(0.0))
+        assertEquals(180_000L, audioDecodeTotalTimeoutMs(60.0))
+        assertEquals(2_700_000L, audioDecodeTotalTimeoutMs(1_800.0))
+        assertEquals(5_400_000L, audioDecodeTotalTimeoutMs(3_600.0))
+        assertEquals(5_400_000L, audioDecodeTotalTimeoutMs(10_000.0))
+    }
+
+    @Test
     fun zeroDurationPreviewAnalysisUsesTrackAwareTenMinuteCap() {
         assertEquals(600.0, effectivePreviewAnalysisDurationSec(0.0, 1_800.0, 30.0), 0.0001)
         assertEquals(300.0, effectivePreviewAnalysisDurationSec(0.0, 320.0, 20.0), 0.0001)
