@@ -57,7 +57,7 @@ Enable it only in a debuggable build by setting these keys in the app's `html2mp
 - `precodec_start_frame=<first inclusive frame index>`
 - `precodec_end_frame=<last inclusive frame index>`
 
-For example, select a single frozen frame with start/end both set to its index. The hook writes one PNG per selected frame under `files/captures/precodec_rgba/`, with scene, output dimensions and frame index in each filename. The preference is ignored in production because the code checks `BuildConfig.DEBUG` first.
+For example, select a single frozen frame with start/end both set to its index. The hook writes one PNG per selected frame under `files/captures/precodec_rgba/`, with scene, output dimensions and frame index in each filename. The preference is ignored in production because the code checks `ApplicationInfo.FLAG_DEBUGGABLE` first.
 
 The hook calls `glFinish()` and `glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, buffer)`, saves/restores `GL_PACK_ALIGNMENT`, converts the GL bottom-left row order to PNG top-left order, and preserves all four channels. It does not resize or pass the pixels through MediaCodec. Readback is synchronous and may stall the GPU, so only enable it for selected parity frames.
 

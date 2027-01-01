@@ -202,6 +202,13 @@ def main() -> int:
         fail("ExportService manifest-də qeyd edilməyib.")
     if "android.permission.INTERNET" in manifest:
         fail("Tam offline tətbiqdə INTERNET icazəsi saxlanılıb.")
+    if 'android:allowBackup="false"' not in manifest:
+        fail("<application> android:allowBackup=false olmalıdır.")
+    service_start = manifest.find('<service android:name=".ExportService"')
+    service_end = manifest.find("</service>", service_start)
+    service_xml = manifest[service_start:service_end] if service_start >= 0 and service_end > service_start else ""
+    if 'android:exported="false"' not in service_xml:
+        fail("ExportService android:exported=false olmalıdır.")
 
     for name, markers in REQUIRED_MARKERS.items():
         source = (JAVA / name).read_text(encoding="utf-8")
@@ -260,6 +267,12 @@ def main() -> int:
     if 'lrcPickerLauncher?.launch(arrayOf("*/*"))' not in picker_source:
         fail("MainActivity.kt LRC picker üçün */* MIME wildcard istifadə etmir.")
 
+    overlay = (JAVA / "OverlayRenderer.kt").read_text(encoding="utf-8")
+    if "val artH = artW * 0.90f" not in overlay:
+        fail("Portrait classic art height must use the CSS 1 / 0.90 aspect ratio.")
+    if "val cardW = min(stageInnerW * 0.90f, 440f)" not in overlay:
+        fail("Portrait classic card width does not match body.frame-916 specificity.")
+
     fragment = (ASSETS / "shaders" / "liquid_glass.frag").read_text(encoding="utf-8")
     # The original page draws these CSS backdrop-filter islands as DOM.
     # The native engine emulates them in GLES so the LRC layout remains visible.
@@ -271,12 +284,18 @@ def main() -> int:
         "fresnelSchlick",
         "textureLod",
         "uStageScale",
+        "uStageOnlyPass",
+        "uLrcEqRect",
+        "eqBackdrop",
+        "cardAlpha",
     )
     missing_shader = [marker for marker in shader_markers if marker not in fragment]
     if missing_shader:
         fail("Liquid Glass LRC shader tələbləri çatışmır: " + ", ".join(missing_shader))
     if "drawLrcIslands(col, px, scenePx);" not in fragment:
         fail("LRC shader funksiyası düzgün üç arqumentlə çağırılmır.")
+    if "stageShadowAmount" not in fragment or "stageCardCoverage" not in fragment:
+        fail("Stage-only pass must preserve transparent card pixels and black shadow alpha.")
 
     print("Native project structural validation passed.")
     print("Validated " + str(len(REQUIRED_FILES)) + " Kotlin files, shader, Inter font, and manifest.")

@@ -47,7 +47,7 @@ No feature is marked **EXACT** because there are currently no paired Chromium/na
 | 27 | Export cancellation and MediaStore publication | `ExportService.kt`, `OfflineExportEngine.kt` | PARTIAL | Android instrumentation for cancel and pending-row cleanup |
 | 28 | H.264/AAC MP4 output and frame PTS | `OfflineExportEngine.kt`, `AudioTrackProcessor.kt` | PARTIAL | Codec/device comparison; decoded MP4 is a separate acceptance stage |
 
-**Evidence rule:** code existence and unit tests are not pixel-level proof. Do not calculate a project-wide pixel-parity percentage until the paired captures exist.
+**Evidence rule:** code existence and unit tests are not pixel-level proof. No feature is marked `EXACT` in this matrix; no paired Chromium/native capture dataset is checked in. Do not claim pixel parity until the full 160-pair matrix is captured and compared. Do not calculate a project-wide pixel-parity percentage until the paired captures exist.
 
 ## Frozen capture matrix
 
@@ -82,7 +82,7 @@ The batch comparator reports exact changed-pixel counts, changed-threshold pixel
 
 - HTML limits WebGL backing-store DPR to 1.5 and FX canvas DPR to 2; native export renders at the selected output resolution.
 - Silent native EQ settles toward rest levels; HTML can use synthetic idle activity.
-- Fallback intro is not composited with the same single shared offscreen blur path as HTML.
+- Native fallback intro now composites card, control blur and shadow into a premultiplied offscreen stage before applying intro alpha/blur; pixel-level parity is still UNVERIFIED pending paired captures.
 - Native outro clock is end-anchored while visibility waits until intro dissolve completes.
 - Native background video uses a bounded source texture and can fall back to MediaMetadataRetriever at 30 FPS.
 - Chromium CSS filters, Android Skia blur and GLES kernels need not rasterize identical edge pixels.
