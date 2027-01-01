@@ -1056,6 +1056,8 @@ class NativeEngineTest {
         assertFalse(shouldPadPreviewAfterDecoderEos(0.0))
         assertFalse(shouldPadPreviewAfterDecoderEos(Double.NaN))
         assertTrue(shouldPadPreviewAfterDecoderEos(1.0))
+        assertEquals(600L * ExactTimeline.AUDIO_SAMPLE_RATE, previewAnalysisMaxSamples())
+        assertEquals(previewAnalysisMaxSamples(), previewAnalysisMaxSamples())
     }
 
     @Test
