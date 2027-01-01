@@ -11,11 +11,9 @@ from typing import Any
 from compare_render_frames import compare_files
 
 
-def aggregate_metrics(entries: list[dict[str, Any]], channels: int = 4) -> dict[str, Any]:
+def aggregate_metrics(entries: list[dict[str, Any]]) -> dict[str, Any]:
     if not entries:
         raise ValueError("At least one completed image pair is required.")
-    if channels not in (3, 4):
-        raise ValueError("channels must be 3 or 4.")
     total_pixels = sum(entry["metrics"]["pixels"] for entry in entries)
     if total_pixels <= 0:
         raise ValueError("Aggregate comparison contains no pixels.")
@@ -99,7 +97,7 @@ def compare_batch(
             window_size=window_size,
         )
         if diff_dir is not None:
-            diff.convert("RGB").point(lambda v: min(255, v * 4)).save(diff_dir / f"{scene_id}--{output_id}.png")
+            diff.point(lambda value: min(255, value * 4)).save(diff_dir / f"{scene_id}--{output_id}.png")
         results.append({
             "scene_id": scene_id,
             "output_id": output_id,
@@ -115,7 +113,7 @@ def compare_batch(
         "stage": stage,
         "expected_pairs": expected_pairs,
         "completed_pairs": len(results),
-        "aggregate": aggregate_metrics(results, channels=3 if ignore_alpha else 4),
+        "aggregate": aggregate_metrics(results),
         "pairs": results,
     }
 

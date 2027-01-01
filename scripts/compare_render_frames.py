@@ -221,6 +221,16 @@ def compare_files(
         diff = ImageChops.difference(reference, rendered).copy()
         return metrics, diff
 
+def json_safe(value: Any) -> Any:
+    if isinstance(value, float) and not math.isfinite(value):
+        return "Infinity" if value > 0 else ("-Infinity" if value < 0 else None)
+    if isinstance(value, dict):
+        return {key: json_safe(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [json_safe(item) for item in value]
+    return value
+
+
 def parse_size(value: str) -> tuple[int, int]:
     try:
         width_text, height_text = value.lower().split("x", 1)
@@ -286,12 +296,12 @@ def main() -> int:
         parser.error(str(error))
 
     if args.diff_out:
-        heatmap = diff.convert("RGB").point(lambda value: min(255, value * 4))
+        heatmap = diff.point(lambda value: min(255, value * 4))
         args.diff_out.parent.mkdir(parents=True, exist_ok=True)
         heatmap.save(args.diff_out)
 
     if args.json:
-        print(json.dumps(metrics, indent=2, allow_nan=True))
+        print(json.dumps(json_safe(metrics), indent=2, allow_nan=False))
     else:
         print(f"Frame: {metrics['width']}x{metrics['height']}")
         print(
