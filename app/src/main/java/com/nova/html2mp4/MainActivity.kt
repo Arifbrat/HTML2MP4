@@ -2278,8 +2278,13 @@ class MainActivity : androidx.activity.ComponentActivity() {
     private fun isRestoredMediaUriValid(uri: Uri?): Boolean {
         if (uri == null) return true
         if (!isAllowedMediaUriScheme(uri.scheme)) return false
-        if (uri.scheme != "file") return true
-        return runCatching { resolveSelectedMediaFile(this, uri).isFile }.getOrDefault(false)
+        return when (uri.scheme) {
+            "file" -> runCatching { resolveSelectedMediaFile(this, uri).isFile }.getOrDefault(false)
+            "content" -> runCatching {
+                contentResolver.openFileDescriptor(uri, "r")?.use { true } ?: false
+            }.getOrDefault(false)
+            else -> false
+        }
     }
 
     private fun isBackgroundVideoSource(localUri: Uri): Boolean =
