@@ -1214,7 +1214,12 @@ class NativeEngineTest {
             if (mode == VideoFormatMode.PORTRAIT_916) {
                 val artWidth = classic.artRect.right - classic.artRect.left
                 val artHeight = classic.artRect.bottom - classic.artRect.top
-                assertEquals(0.90f, artHeight / artWidth, 0.0001f)
+                assertEquals(
+                    "$width x $height portrait art aspect (height=$artHeight, width=$artWidth)",
+                    0.90f,
+                    artHeight / artWidth,
+                    0.0001f
+                )
                 val cssWidth = width / classic.cssScale
                 val cssHeight = height / classic.cssScale
                 val stageWidth = minOf(cssWidth, cssHeight * 9f / 16f)
