@@ -1051,7 +1051,8 @@ class NativeEngineTest {
         assertEquals(600.0, effectivePreviewAnalysisDurationSec(0.0, 1_800.0, 30.0), 0.0001)
         assertEquals(300.0, effectivePreviewAnalysisDurationSec(0.0, 320.0, 20.0), 0.0001)
         assertEquals(90.0, effectivePreviewAnalysisDurationSec(90.0, 320.0, 20.0), 0.0001)
-        assertEquals(600.0, effectivePreviewAnalysisDurationSec(0.0, 0.0, 0.0), 0.0001)
+        assertEquals(0.0, effectivePreviewAnalysisDurationSec(0.0, 0.0, 0.0), 0.0001)
+        assertEquals(0.0, effectivePreviewAnalysisDurationSec(0.0, 0.0, 30.0), 0.0001)
     }
 
     @Test
