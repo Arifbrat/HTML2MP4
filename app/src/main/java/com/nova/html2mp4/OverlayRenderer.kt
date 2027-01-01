@@ -17,6 +17,19 @@ import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
 
+internal data class ClassicPortraitArtSize(val width: Float, val height: Float)
+
+internal fun classicPortraitCardWidth(stageInnerWidth: Float): Float =
+    min(stageInnerWidth * 0.90f, 440f)
+
+internal fun classicPortraitArtSize(cardWidth: Float): ClassicPortraitArtSize {
+    val cqw = cardWidth / 100f
+    val artWidth = cardWidth - 2f * (3f * cqw)
+    return ClassicPortraitArtSize(artWidth, artWidth * 0.90f)
+}
+
+internal fun classicLandscapeCardHeight(cardWidth: Float): Float = cardWidth / 2.08f
+
 internal data class SvgArcGeometry(
     val centerX: Float,
     val centerY: Float,
@@ -280,12 +293,13 @@ internal object PlayerLayout {
         if (portrait) {
             val stageW = min(cssW, cssH * 9f / 16f)
             val stageInnerW = stageW * 0.89f // padding: 0 5.5%
-            val cardW = min(stageInnerW * 0.90f, 440f)
+            val cardW = classicPortraitCardWidth(stageInnerW)
             val cqw = cardW / 100f
 
             val artMargin = 3f * cqw
-            val artW = cardW - 2f * artMargin
-            val artH = artW * 0.90f
+            val artSize = classicPortraitArtSize(cardW)
+            val artW = artSize.width
+            val artH = artSize.height
 
             val infoPadTop = 6.2f * cqw
             val infoPadSide = 6.8f * cqw
@@ -397,7 +411,7 @@ internal object PlayerLayout {
         val stageW = min(cssW, cssH * 16f / 9f)
         val stageInnerW = stageW * 0.91f // padding: 0 4.5%
         val cardW = min(stageInnerW, min(1420f, (cssH - 24f) * 2.08f))
-        val cardH = cardW / 2.08f
+        val cardH = classicLandscapeCardHeight(cardW)
         val cqw = cardW / 100f
         val cardLeft = (cssW - cardW) * 0.5f
         val cardTop = (cssH - cardH) * 0.5f

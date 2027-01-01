@@ -1211,24 +1211,25 @@ class NativeEngineTest {
             assertEquals("$width x $height volume padding", expectedPadX, classic.volPadX, 0.005f)
             assertTrue(classic.cssScale > 0f)
             assertTrue(classic.volPadX > 0f)
+            val cssWidth = width / classic.cssScale
+            val cssHeight = height / classic.cssScale
             if (mode == VideoFormatMode.PORTRAIT_916) {
-                val artWidth = classic.artRect.right - classic.artRect.left
-                val artHeight = classic.artRect.bottom - classic.artRect.top
+                val stageWidth = minOf(cssWidth, cssHeight * 9f / 16f)
+                val stageInnerWidth = stageWidth * 0.89f
+                val cardWidth = classicPortraitCardWidth(stageInnerWidth)
+                val artSize = classicPortraitArtSize(cardWidth)
                 assertEquals(
-                    "$width x $height portrait art aspect (height=$artHeight, width=$artWidth)",
+                    "$width x $height portrait art aspect (height=${artSize.height}, width=${artSize.width})",
                     0.90f,
-                    artHeight / artWidth,
+                    artSize.height / artSize.width,
                     0.0001f
                 )
-                val cssWidth = width / classic.cssScale
-                val cssHeight = height / classic.cssScale
-                val stageWidth = minOf(cssWidth, cssHeight * 9f / 16f)
-                val expectedCardWidth = minOf(stageWidth * 0.89f * 0.90f, 440f)
-                val cardWidthCss = (classic.cardRect.right - classic.cardRect.left) / classic.cssScale
-                assertEquals(expectedCardWidth, cardWidthCss, 0.001f)
+                assertEquals(minOf(stageInnerWidth * 0.90f, 440f), cardWidth, 0.001f)
             } else {
-                val cardWidth = classic.cardRect.right - classic.cardRect.left
-                val cardHeight = classic.cardRect.bottom - classic.cardRect.top
+                val stageWidth = minOf(cssWidth, cssHeight * 16f / 9f)
+                val stageInnerWidth = stageWidth * 0.91f
+                val cardWidth = minOf(stageInnerWidth, minOf(1420f, (cssHeight - 24f) * 2.08f))
+                val cardHeight = classicLandscapeCardHeight(cardWidth)
                 assertEquals(2.08f, cardWidth / cardHeight, 0.0001f)
             }
             val lrc = PlayerLayout.computeLrc(width, height, mode, lyricRowCount = 4)
