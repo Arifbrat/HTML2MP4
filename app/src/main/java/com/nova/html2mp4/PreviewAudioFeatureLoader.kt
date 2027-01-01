@@ -216,7 +216,7 @@ internal class PreviewAudioFeatureLoader(context: Context) {
                 }
             }
             appendReadyFrames()
-            if (nextSampleFrame >= maxSamples) {
+            if (nextSampleFrame >= previewAnalysisMaxSamples()) {
                 Log.i("HTML2MP4", "Preview EQ analysis reached its 10-minute sample ceiling to keep memory bounded.")
             }
             if (nextSampleFrame % (ExactTimeline.AUDIO_SAMPLE_RATE / ExactTimeline.FPS) != 0L) {
