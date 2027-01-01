@@ -41,6 +41,8 @@ internal fun defaultCoverVignetteGeometry(edge: Int): FloatArray {
     return floatArrayOf(size * 0.50f, size * 0.44f, size * 0.14f, size * 0.50f, size * 0.50f, size * 0.76f)
 }
 
+internal fun defaultCoverVignetteStopPositions(): FloatArray = floatArrayOf(0f, 1f)
+
 internal fun applyDefaultCoverFilmGrain(pixels: IntArray, nextRandom: () -> Double) {
     for (index in pixels.indices) {
         val pixel = pixels[index]
@@ -674,14 +676,14 @@ object MediaParsers {
         val vignettePixels = IntArray(edge * edge)
         bitmap.getPixels(vignettePixels, 0, edge, 0, 0, edge, edge)
         val vignette = defaultCoverVignetteGeometry(edge)
+        val vignetteStops = defaultCoverVignetteStopPositions()
         blendTwoCircleRadial(
             vignettePixels, edge,
             vignette[0].toDouble(), vignette[1].toDouble(), vignette[2].toDouble(),
             vignette[3].toDouble(), vignette[4].toDouble(), vignette[5].toDouble(),
             arrayOf(
-                stop(0f, 2, 5, 12, 0f),
-                stop(0.18421052f, 2, 5, 12, 0f),
-                stop(1f, 2, 5, 12, 184f / 255f)
+                stop(vignetteStops[0], 2, 5, 12, 0f),
+                stop(vignetteStops[1], 2, 5, 12, 184f / 255f)
             )
         )
         bitmap.setPixels(vignettePixels, 0, edge, 0, 0, edge, edge)
