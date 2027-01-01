@@ -931,7 +931,11 @@ class LiquidGlassShader {
 
         val blurPixels = (cardBlur * cssScale).coerceIn(0f, 48f)
         if (blurPixels >= 0.05f) {
-            val factor = referenceBackdropDownsampleFactor(width, height)
+            val factor = when {
+                blurPixels < 4f * cssScale -> 1
+                blurPixels < 12f * cssScale -> 2
+                else -> referenceBackdropDownsampleFactor(width, height)
+            }
             ensureBackdropTargets(width, height, factor)
             drawOverlayPass(
                 sceneTargetTexture[0], 0f, 0f, 0f,
