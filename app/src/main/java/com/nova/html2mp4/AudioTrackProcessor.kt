@@ -193,8 +193,8 @@ internal fun shouldStopAudioDecodeForClip(
 
 internal fun shouldSeekAudioClipStart(
     clipStartUs: Long,
-    decodeEntireSourceForDuration: Boolean = false
-): Boolean = clipStartUs > 0L && !decodeEntireSourceForDuration
+    skipInitialSeek: Boolean = false
+): Boolean = clipStartUs > 0L && !skipInitialSeek
 
 internal fun shouldDecodeFromBeginningForAccurateClip(
     clipStartUs: Long,
