@@ -401,19 +401,19 @@ class ExportService : Service() {
 
     override fun onDestroy() {
         val run = synchronized(exportLock) {
-            activeRun?.also {
-                it.stoppedByTimeout = true
-                if (!it.publicationCommitted && !it.publicationInProgress) {
-                    it.cancelled.set(true)
-                    it.future?.cancel(true)
+            activeRun?.also { run ->
+                run.stoppedByTimeout = true
+                if (!run.publicationCommitted && !run.publicationInProgress) {
+                    run.cancelled.set(true)
+                    run.future?.cancel(true)
                     sendTerminalStatus(
-                        it, STATE_CANCELLED, 0, 0,
+                        run, STATE_CANCELLED, 0, 0,
                         "İxrac xidməti dayandırıldı; yarımçıq nəticə saxlanılmadı.",
                         null
                     )
                 }
-                if (!it.workerStarted) it.workerExited = true
-                it.executor.shutdownNow()
+                if (!run.workerStarted) run.workerExited = true
+                run.executor.shutdownNow()
             }
         }
         run?.takeIf { it.workerExited }?.let(::finishRun)
