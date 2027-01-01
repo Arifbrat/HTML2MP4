@@ -1032,8 +1032,8 @@ class MainActivity : androidx.activity.ComponentActivity() {
                     val generated = runCatching {
                         MediaParsers.createDefaultCover(
                             512,
-                            InterFonts.load(this@MainActivity, 44f).light,
-                            InterFonts.load(this@MainActivity, 24f).regular
+                            ReferenceFonts.load().light,
+                            ReferenceFonts.load().regular
                         )
                     }.getOrElse {
                         Log.e("HTML2MP4", "Default preview cover generation failed", it)
