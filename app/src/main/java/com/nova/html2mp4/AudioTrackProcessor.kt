@@ -172,6 +172,14 @@ internal object AudioPcmMath {
  * AnalyserNode-equivalent Blackman window FFT scaling.
  */
 private const val AUDIO_SOURCE_EOS_TIMEOUT_MS = 180_000L
+private const val AUDIO_SOURCE_MAX_TIMEOUT_MS = 5_400_000L
+
+internal fun audioDecodeTotalTimeoutMs(sequenceDurationSec: Double): Long {
+    val scaled = if (sequenceDurationSec.isFinite() && sequenceDurationSec > 0.0) {
+        (sequenceDurationSec * 1_500.0).toLong().coerceAtMost(AUDIO_SOURCE_MAX_TIMEOUT_MS)
+    } else AUDIO_SOURCE_EOS_TIMEOUT_MS
+    return max(AUDIO_SOURCE_EOS_TIMEOUT_MS, scaled)
+}
 
 internal data class AudioDecodePolicy(
     val skipInitialSeek: Boolean,
@@ -281,7 +289,7 @@ class AudioTrackProcessor(
                     "MP3 clip starts after zero: decoding from source start and trimming by decoded timestamps to avoid VBR seek-table drift."
                 )
             }
-            val decodeGuard = PcmDecodeTimeoutGuard(totalTimeoutMs = AUDIO_SOURCE_EOS_TIMEOUT_MS, inactivityTimeoutMs = 60_000L)
+            val decodeGuard = PcmDecodeTimeoutGuard(totalTimeoutMs = audioDecodeTotalTimeoutMs(timeline.sequenceDurationSec), inactivityTimeoutMs = 60_000L)
             var lastEncodedAudioPts = -1L
             var primingOffsetUs = 0L
             var primingOffsetSet = false
