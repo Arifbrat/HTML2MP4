@@ -35,7 +35,8 @@ data class AudioEncodeResult(
     val frameFeatures: List<EqFrame>,
     val sampleFrames: Long,
     val encoderName: String,
-    val sourceDecodedDurationSec: Double
+    val sourceDecodedDurationSec: Double,
+    val primingOffsetUs: Long
 )
 
 internal class PcmSampleHistory {
@@ -361,6 +362,14 @@ class AudioTrackProcessor(
                                         -encoderInfo.presentationTimeUs
                                     } else 0L
                                     primingOffsetSet = true
+                                    if (primingOffsetUs > 0L) {
+                                        Log.w(
+                                            "HTML2MP4",
+                                            "AAC negative encoder PTS shifted to zero by " +
+                                                String.format(java.util.Locale.US, "%.3f ms", primingOffsetUs / 1_000.0) +
+                                                "; MediaMuxer cannot write custom elst edit lists, so hardware A/V sync must be verified."
+                                        )
+                                    }
                                 }
                                 val adjustedPts = encoderInfo.presentationTimeUs + primingOffsetUs
                                 val pts = if (adjustedPts <= lastEncodedAudioPts) {
@@ -582,7 +591,8 @@ class AudioTrackProcessor(
                 frameFeatures = features.take(timeline.totalFrames),
                 sampleFrames = samplesQueued,
                 encoderName = encoder.name,
-                sourceDecodedDurationSec = totalDecodedDurationSec
+                sourceDecodedDurationSec = totalDecodedDurationSec,
+                primingOffsetUs = primingOffsetUs
             )
         } finally {
             runCatching { decoder?.stop() }
