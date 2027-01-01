@@ -270,9 +270,17 @@ def main() -> int:
         fail("MainActivity.kt LRC picker üçün */* MIME wildcard istifadə etmir.")
 
     overlay = (JAVA / "OverlayRenderer.kt").read_text(encoding="utf-8")
-    if "val artH = artW * 0.90f" not in overlay:
+    if (
+        "internal fun classicPortraitArtSize(cardWidth: Float)" not in overlay or
+        "ClassicPortraitArtSize(artWidth, artWidth * 0.90f)" not in overlay or
+        "val artSize = classicPortraitArtSize(cardW)" not in overlay
+    ):
         fail("Portrait classic art height must use the CSS 1 / 0.90 aspect ratio.")
-    if "val cardW = min(stageInnerW * 0.90f, 440f)" not in overlay:
+    if (
+        "internal fun classicPortraitCardWidth(stageInnerWidth: Float)" not in overlay or
+        "min(stageInnerWidth * 0.90f, 440f)" not in overlay or
+        "val cardW = classicPortraitCardWidth(stageInnerW)" not in overlay
+    ):
         fail("Portrait classic card width does not match body.frame-916 specificity.")
 
     fragment = (ASSETS / "shaders" / "liquid_glass.frag").read_text(encoding="utf-8")
