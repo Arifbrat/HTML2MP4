@@ -101,7 +101,8 @@ internal class PreviewAudioFeatureLoader(context: Context) {
             val format = extractor.getTrackFormat(selectedTrack)
             val mime = format.getString(MediaFormat.KEY_MIME)
                 ?: throw IllegalArgumentException("Audio MIME tipi müəyyən edilmədi.")
-            if (clipStartUs > 0L && !mime.equals("audio/mpeg", ignoreCase = true)) {
+            val decodePolicy = resolveAudioDecodePolicy(analysisDurationSec, mime)
+            if (clipStartUs > 0L && !decodePolicy.skipInitialSeek) {
                 extractor.seekTo(max(0L, clipStartUs - 500_000L), MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
                 if (shouldRewindAudioSeek(clipStartUs, extractor.sampleTime)) {
                     Log.w("HTML2MP4", "Preview audio seek skipped the requested clip start; decoding from zero.")
