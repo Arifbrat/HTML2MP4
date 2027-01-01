@@ -181,6 +181,13 @@ internal fun decodedPcmDurationSeconds(totalDecodedFrames: Long, sampleRate: Int
     if (totalDecodedFrames <= 0L || sampleRate <= 0) 0.0
     else totalDecodedFrames.toDouble() / sampleRate.toDouble()
 
+internal fun shouldRewindAudioSeek(clipStartUs: Long, landedSampleTimeUs: Long, toleranceUs: Long = 2_000_000L): Boolean =
+    clipStartUs > 0L && (landedSampleTimeUs < 0L || landedSampleTimeUs > clipStartUs ||
+        clipStartUs - landedSampleTimeUs > toleranceUs.coerceAtLeast(0L))
+
+internal fun accumulateDecodedPcmDuration(currentDurationSec: Double, decodedFrameCount: Int, decodedSampleRate: Int): Double =
+    currentDurationSec + decodedFrameCount.coerceAtLeast(0).toDouble() / decodedSampleRate.coerceAtLeast(1).toDouble()
+
 class AudioTrackProcessor(
     private val context: Context,
     private val timeline: ExactTimeline,
@@ -208,12 +215,7 @@ class AudioTrackProcessor(
 
         try {
             if (sourceUri.scheme == "file") {
-                val selectedRoot = File(context.filesDir, "selected-media")
-                val selectedFile = File(sourceUri.path ?: throw IllegalArgumentException("Musiqi faylının yolu tapılmadı."))
-                require(isCanonicalFileWithinRoot(selectedFile, selectedRoot)) {
-                    "file:// audio URI-si yalnız tətbiqin selected-media qovluğundakı mövcud fayla aid ola bilər."
-                }
-                extractor.setDataSource(selectedFile.absolutePath)
+                extractor.setDataSource(resolveSelectedMediaFile(context, sourceUri).absolutePath)
             } else {
                 extractor.setDataSource(context, sourceUri, null)
             }
@@ -257,8 +259,7 @@ class AudioTrackProcessor(
             var lastEncodedAudioPts = -1L
             var primingOffsetUs = 0L
             var primingOffsetSet = false
-            var totalDecodedFrames = 0L
-            var decodedSampleRate = sourceRate
+            var totalDecodedDurationSec = 0.0
             val clipStartUs = (timeline.safeClipStartSec * 1_000_000.0).toLong()
             if (shouldSeekAudioClipStart(clipStartUs) && !decodeEntireSourceForDuration) {
                 try {
@@ -266,7 +267,7 @@ class AudioTrackProcessor(
                         max(0L, clipStartUs - 500_000L),
                         MediaExtractor.SEEK_TO_PREVIOUS_SYNC
                     )
-                    if (extractor.sampleTime < 0L || extractor.sampleTime > clipStartUs) {
+                    if (shouldRewindAudioSeek(clipStartUs, extractor.sampleTime)) {
                         Log.w(
                             "HTML2MP4",
                             "Audio seek landed after clip start; decoding from the beginning to protect VBR timing."
@@ -400,8 +401,9 @@ class AudioTrackProcessor(
                 val decoded = pcmStream.decode(buffer, info, decoder!!.outputFormat) ?: return
                 val bufferStartUs = decoded.startUs
                 val bufferEndUs = decoded.endUs
-                totalDecodedFrames = Math.addExact(totalDecodedFrames, decoded.frameCount.toLong())
-                decodedSampleRate = decoded.sampleRate
+                totalDecodedDurationSec = accumulateDecodedPcmDuration(
+                    totalDecodedDurationSec, decoded.frameCount, decoded.sampleRate
+                )
 
                 if (shouldSkipPcmBufferBeforeClip(bufferEndUs, clipStartUs)) {
                     decoded.captureHistory()
@@ -463,10 +465,8 @@ class AudioTrackProcessor(
             val inputBufferTimeoutUs = 10_000L
             while (!decoderEos) {
                 if (cancelled()) throw CancellationException("İxrac ləğv edildi.")
-                if (decodeEntireSourceForDuration) {
-                    decodeGuard.failureMessage()?.let {
-                        throw IOException("Audio decoder EOS-a vaxtında çatmadı: $it")
-                    }
+                decodeGuard.failureMessage()?.let {
+                    throw IOException("Audio decoder cavab vermədi: $it")
                 }
                 var didWork = false
                 val inputIndex = if (!inputEos) {
@@ -555,7 +555,7 @@ class AudioTrackProcessor(
                 frameFeatures = features.take(timeline.totalFrames),
                 sampleFrames = samplesQueued,
                 encoderName = encoder.name,
-                sourceDecodedDurationSec = decodedPcmDurationSeconds(totalDecodedFrames, decodedSampleRate)
+                sourceDecodedDurationSec = totalDecodedDurationSec
             )
         } finally {
             runCatching { decoder?.stop() }

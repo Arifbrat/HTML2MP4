@@ -9,6 +9,18 @@ import java.io.InterruptedIOException
 import java.util.Locale
 import java.util.UUID
 
+internal fun resolveSelectedMediaFile(context: Context, uri: Uri): File =
+    resolveSelectedMediaFile(uri, File(context.filesDir, "selected-media"))
+
+internal fun resolveSelectedMediaFile(uri: Uri, selectedMediaRoot: File): File {
+    require(uri.scheme == "file") { "Yalnız file:// media URI-si selected-media faylına çevrilə bilər." }
+    val candidate = File(uri.path ?: throw IllegalArgumentException("Media faylının yolu boşdur."))
+    require(isCanonicalFileWithinRoot(candidate, selectedMediaRoot)) {
+        "file:// media URI-si yalnız tətbiqin selected-media qovluğundakı mövcud fayla aid ola bilər."
+    }
+    return candidate.canonicalFile
+}
+
 /**
  * Owns selected-media import and provider metadata I/O. Call these methods from
  * the bounded media-import or media-I/O executor, never from the UI thread.
@@ -30,8 +42,8 @@ internal class MediaImportRepository(context: Context) {
     }
 
     fun isBackgroundVideoSource(localUri: Uri): Boolean = runCatching {
-        val path = localUri.path ?: return@runCatching false
-        File(path).inputStream().buffered().use { stream ->
+        val file = resolveSelectedMediaFile(localUri, selectedMediaRoot)
+        file.inputStream().buffered().use { stream ->
             val header = ByteArray(128)
             var read = 0
             while (read < header.size) {

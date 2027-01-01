@@ -87,11 +87,7 @@ data class ExportConfig(
                 "Yalnız content:// və tətbiqin selected-media file:// URI-ləri qəbul edilir."
             }
             if (filesDir != null && uri.scheme == "file") {
-                val selectedRoot = File(filesDir, "selected-media")
-                val selectedFile = File(uri.path ?: throw IllegalArgumentException("Seçilmiş media yolu tapılmadı."))
-                require(isCanonicalFileWithinRoot(selectedFile, selectedRoot)) {
-                    "file:// media URI-si yalnız tətbiqin selected-media qovluğundakı mövcud fayla aid ola bilər."
-                }
+                resolveSelectedMediaFile(uri, File(filesDir, "selected-media"))
             }
         }
         require(audioUri != null) { "Tam ixrac üçün musiqi faylı seçilməlidir." }
@@ -161,11 +157,7 @@ data class ExportConfig(
                     "Yalnız content:// və tətbiqin selected-media file:// URI-ləri qəbul edilir."
                 }
                 if (uri.scheme == "file") {
-                    val selectedRoot = File(filesDir, "selected-media")
-                    val selectedFile = File(uri.path ?: throw IllegalArgumentException("Media faylının yolu boşdur."))
-                    require(isCanonicalFileWithinRoot(selectedFile, selectedRoot)) {
-                        "file:// media URI-si yalnız tətbiqin selected-media qovluğundakı mövcud fayla aid ola bilər."
-                    }
+                    resolveSelectedMediaFile(uri, File(filesDir, "selected-media"))
                 }
                 return uri
             }

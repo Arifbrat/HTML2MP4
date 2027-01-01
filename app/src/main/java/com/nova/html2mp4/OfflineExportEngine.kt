@@ -41,13 +41,14 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-private const val AUDIO_DURATION_PROBE_TIMEOUT_MS = 180_000L
 private const val EGL_OPENGL_ES3_BIT_KHR = 0x0040
 private const val EGL_RECORDABLE_ANDROID = 0x3142
 internal const val MAX_MUX_SAMPLE_BYTES = 64L * 1024L * 1024L
 
 internal fun rebaseMuxVideoPtsToOrigin(ptsUs: Long, firstVideoPtsUs: Long): Long =
     (ptsUs - firstVideoPtsUs).coerceAtLeast(0L)
+
+internal fun isMuxSampleEndOfTrack(sampleSize: Long): Boolean = sampleSize < 0L
 
 internal fun isMuxSampleSizeSafe(sampleSize: Long): Boolean =
     sampleSize in 0L..MAX_MUX_SAMPLE_BYTES
@@ -263,11 +264,14 @@ class OfflineExportEngine(
 
         val expectedVideoBitrate = if (config.outputWidth >= 1080) 16_000_000.0 else 8_000_000.0
         val expectedAudioBitrate = 192_000.0
+        val estimatedFinalMp4Bytes = (
+            timeline.sequenceDurationSec * (expectedVideoBitrate + expectedAudioBitrate) / 8.0 * 1.15
+        ).toLong().coerceAtLeast(0L)
         val estimatedTempBytes = (
             timeline.sequenceDurationSec * (expectedVideoBitrate * 2.0 + expectedAudioBitrate * 2.0) / 8.0 * 1.15
         ).toLong().coerceAtLeast(0L)
         val reserveBytes = 64L * 1024L * 1024L
-        val mediaStoreRequiredSpace = estimatedTempBytes + reserveBytes
+        val mediaStoreRequiredSpace = estimatedFinalMp4Bytes + reserveBytes
         val cacheRequiredSpace = estimatedTempBytes + reserveBytes
         val availableSpace = context.cacheDir.usableSpace
         val mediaStoreAvailableSpace = runCatching {
@@ -385,7 +389,10 @@ class OfflineExportEngine(
                 timeline.sequenceDurationSec *
                     (expectedVideoBitrate * 2.0 + expectedAudioBitrate * 2.0) / 8.0 * 1.15
             ).toLong().coerceAtLeast(0L)
-            val correctedMediaStoreRequired = correctedEstimatedTempBytes + reserveBytes
+            val correctedFinalMp4Bytes = (
+                timeline.sequenceDurationSec * (expectedVideoBitrate + expectedAudioBitrate) / 8.0 * 1.15
+            ).toLong().coerceAtLeast(0L)
+            val correctedMediaStoreRequired = correctedFinalMp4Bytes + reserveBytes
             val correctedCacheRequired = correctedEstimatedTempBytes + reserveBytes
             if (mediaStoreAvailableSpace > 0L &&
                 mediaStoreAvailableSpace < correctedMediaStoreRequired
@@ -461,12 +468,7 @@ class OfflineExportEngine(
         val retriever = MediaMetadataRetriever()
         val metadataDuration = try {
             if (uri.scheme == "file") {
-                val selectedRoot = File(context.filesDir, "selected-media")
-                val selectedFile = File(uri.path ?: throw IOException("Media faylının yolu tapılmadı."))
-                require(isCanonicalFileWithinRoot(selectedFile, selectedRoot)) {
-                    "file:// media URI-si yalnız tətbiqin selected-media qovluğundakı mövcud fayla aid ola bilər."
-                }
-                retriever.setDataSource(selectedFile.absolutePath)
+                retriever.setDataSource(resolveSelectedMediaFile(context, uri).absolutePath)
             } else {
                 retriever.setDataSource(context, uri)
             }
@@ -845,6 +847,10 @@ class OfflineExportEngine(
                 val extractor = if (isVideo) ve else ae
                 val time = extractor.sampleTime
                 val sampleSize = extractor.sampleSize
+                if (isMuxSampleEndOfTrack(sampleSize)) {
+                    if (isVideo) videoDone = true else audioDone = true
+                    continue
+                }
                 if (!isMuxSampleSizeSafe(sampleSize)) {
                     throw IOException(
                         "MP4 sample ölçüsü təhlükəsiz ${MAX_MUX_SAMPLE_BYTES / (1024L * 1024L)} MB yaddaş limitini keçir."

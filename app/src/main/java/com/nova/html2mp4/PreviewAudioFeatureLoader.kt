@@ -78,12 +78,7 @@ internal class PreviewAudioFeatureLoader(context: Context) {
 
         try {
             if (sourceUri.scheme == "file") {
-                val selectedRoot = File(appContext.filesDir, "selected-media")
-                val selectedFile = File(sourceUri.path ?: throw IllegalArgumentException("Musiqi faylının yolu tapılmadı."))
-                require(isCanonicalFileWithinRoot(selectedFile, selectedRoot)) {
-                    "file:// preview audio URI-si yalnız tətbiqin selected-media qovluğundakı mövcud fayla aid ola bilər."
-                }
-                extractor.setDataSource(selectedFile.absolutePath)
+                extractor.setDataSource(resolveSelectedMediaFile(appContext, sourceUri).absolutePath)
             } else {
                 require(sourceUri.scheme == "content") {
                     "Dəstəklənməyən audio URI sxemi: " + sourceUri.scheme
@@ -105,7 +100,7 @@ internal class PreviewAudioFeatureLoader(context: Context) {
             val pcmStream = PcmDecoderStream(sourceRate, sourceChannels)
             if (clipStartUs > 0L) {
                 extractor.seekTo(max(0L, clipStartUs - 500_000L), MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
-                if (extractor.sampleTime < 0L || extractor.sampleTime > clipStartUs) {
+                if (shouldRewindAudioSeek(clipStartUs, extractor.sampleTime)) {
                     Log.w("HTML2MP4", "Preview audio seek skipped the requested clip start; decoding from zero.")
                     extractor.seekTo(0L, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
                 }
