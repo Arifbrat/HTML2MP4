@@ -17,7 +17,11 @@ Use a fixed browser zoom of 100%. Chromium's `glassCanvas` caps its backing-stor
 
 ## Font-family matching
 
-`Referans.html` has no `@font-face`; its CSS font stack requests Roboto/system sans-serif, so Android Chrome uses its Roboto fallback. The native renderer instead loads the bundled variable `Inter[opsz,wght].ttf`. This changes glyph widths, weight, metrics, line wrapping and baselines, and can dominate text-region diffs. Do not interpret text diffs as layout-only errors until the Chromium harness loads the same bundled Inter font (without editing the read-only `Referans.html`) or the native comparison baseline is explicitly matched to Roboto. Record the exact font file and browser platform in the capture manifest/report.
+`Referans.html` is read-only and has no `@font-face` or remote font import. It declares `Inter, ui-sans-serif, system-ui, -apple-system, Roboto, ...`; on the target Android build where Inter is not installed, Chromium resolves this to the Android system sans-serif/Roboto fallback. The video-calibration branch therefore uses Android system sans-serif typefaces with explicit CSS-like numeric weights on the native renderer. It no longer injects bundled `Inter[opsz,wght].ttf` into native title/artist/LRC/outro text.
+
+For valid text-region diffs, run Chromium on the same Android device/OS build as native. If a desktop Playwright harness is used instead, pull the target device's exact Roboto family files from `/system/fonts/` (regular, medium and bold/variable files as applicable), hash every file, inject them under one local CSS family with the correct weight descriptors, and force that family only in the harness page. Do not edit `Referans.html`. Record Android build fingerprint, browser version, font file names and SHA-256 hashes in the capture report. Do not substitute the repository's bundled Inter asset for this system-UI baseline. Confirm the resolved browser font using `document.fonts.check()` plus computed styles and a glyph-width fixture before capturing.
+
+The change to Android system fonts is only a calibration candidate inferred from the supplied MP4 text widths/weights. It remains UNVERIFIED until paired PNG diffs confirm it on the target device. If the target Android Chrome actually resolves the CSS `Inter` family to an installed Inter font, the capture manifest must record that fact and the native baseline must be reconsidered rather than forcing Roboto.
 
 Freeze the application timeline to an exact sequence timestamp before capturing. Do not use wall-clock time, animated CSS time, audio playback position, or a frame captured during asynchronous asset loading. Capture the same centisecond/frame timestamp for both renderers, and wait until fonts, images, video frame, and LRC layout are ready.
 
@@ -86,40 +90,47 @@ For named UI regions such as title, transport controls, lyrics or blurred glass,
 Run `python3 scripts/compare_render_frames.py reference.png native.png --regions regions.json --ssim-window 64 --diff-out frame-diff.png --json`. Every named region receives the same exact-pixel, error, global/local SSIM and edge metrics as the full frame.
 
 
-## Inject the bundled Inter variable font into Chromium captures
+## Verify the Android system font in Chromium
 
-Do not edit Referans.html. The Android renderer loads the exact font at app/src/main/assets/fonts/Inter[opsz,wght].ttf; inject those font bytes into the Playwright capture page before taking screenshots. A data URL avoids file:// origin restrictions and ensures the harness uses the repository's bundled font rather than the host's Roboto/system fallback.
-
-Python Playwright example (run from the repository root):
+Use Chromium on the same Android 17 device for the closest system fallback match. When desktop Playwright is unavoidable, use only font files pulled from the same target device and record file hashes; do not inject the app's bundled Inter for this baseline. A harness-only injection can be made without editing `Referans.html`:
 
 ```python
-import base64
 from pathlib import Path
 
-font_path = Path("app/src/main/assets/fonts/Inter[opsz,wght].ttf")
-font_b64 = base64.b64encode(font_path.read_bytes()).decode("ascii")
+# Populate this directory with exact font files pulled from the target Android device.
+font_dir = Path("captures/fonts/android-target")
+regular = font_dir / "Roboto-Regular.ttf"
+medium = font_dir / "Roboto-Medium.ttf"
+bold = font_dir / "Roboto-Bold.ttf"
 font_css = f"""
 @font-face {{
-  font-family: 'HTML2MP4 Inter';
-  src: url(data:font/ttf;base64,{font_b64}) format('truetype');
-  font-style: normal;
-  font-weight: 100 900;
-  font-display: block;
+  font-family: 'Target Android System';
+  src: url('file://{regular.resolve()}') format('truetype');
+  font-weight: 400;
+}}
+@font-face {{
+  font-family: 'Target Android System';
+  src: url('file://{medium.resolve()}') format('truetype');
+  font-weight: 500 600;
+}}
+@font-face {{
+  font-family: 'Target Android System';
+  src: url('file://{bold.resolve()}') format('truetype');
+  font-weight: 700 900;
 }}
 html, body, body * {{
-  font-family: 'HTML2MP4 Inter' !important;
-  font-optical-sizing: auto;
+  font-family: 'Target Android System' !important;
 }}
 """
 page.add_style_tag(content=font_css)
 page.evaluate("""async () => {
-  await document.fonts.load('400 16px "HTML2MP4 Inter"');
-  await document.fonts.load('700 16px "HTML2MP4 Inter"');
   await document.fonts.ready;
-  if (!document.fonts.check('400 16px "HTML2MP4 Inter"')) {
-    throw new Error('Bundled Inter font did not load in Chromium');
+  for (const weight of [400, 500, 600, 700]) {
+    if (!document.fonts.check(weight + ' 16px "Target Android System"')) {
+      throw new Error('Target Android system font failed to load: ' + weight);
+    }
   }
 }""")
 ```
 
-Inject the stylesheet after navigating to the local reference page but before freezing the sequence timestamp and capturing. Wait for document.fonts.ready and all media/layout readiness checks. Keep the browser viewport and DPR table above unchanged. Record the font path and SHA-256 in the capture manifest so a later batch can prove both renderers used the same font file. This injection changes only the harness page styling; the pinned HTML file remains read-only.
+This injection is for a desktop diagnostic only. If the Android device uses a variable Roboto file or different family assets, adjust the descriptors to the exact pulled files and document their hashes; do not assume these three filenames without checking the device. Verify computed styles and a known text-width fixture before the 20-scene batch. Keep the browser viewport, DPR, zoom, source media and frozen timestamp unchanged.
