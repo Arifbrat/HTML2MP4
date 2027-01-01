@@ -296,7 +296,7 @@ def main() -> int:
 
     lrc_renderer = (JAVA / "LrcPerspectiveRenderer.kt").read_text(encoding="utf-8")
     word_texture_start = lrc_renderer.find("private fun wordTexture(")
-    word_texture_end = lrc_renderer.find("\\n    private fun ", word_texture_start + 1)
+    word_texture_end = lrc_renderer.find("\n    private fun ", word_texture_start + 1)
     word_texture_source = lrc_renderer[word_texture_start:word_texture_end if word_texture_end >= 0 else len(lrc_renderer)]
     sharp_draw_at = word_texture_source.find("sharpCanvas.drawText(")
     mask_reset_at = word_texture_source.rfind("paint.maskFilter = null", 0, sharp_draw_at)
