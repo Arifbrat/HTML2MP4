@@ -1273,9 +1273,9 @@ class NativeEngineTest {
 
     @Test
     fun fullVbrDurationPassDoesNotSeekPastInitialDecodedPcmFrames() {
-        assertFalse(shouldSeekAudioClipStart(15_000_000L, decodeEntireSourceForDuration = true))
-        assertTrue(shouldSeekAudioClipStart(15_000_000L, decodeEntireSourceForDuration = false))
-        assertFalse(shouldSeekAudioClipStart(0L, decodeEntireSourceForDuration = false))
+        assertFalse(shouldSeekAudioClipStart(15_000_000L, skipInitialSeek = true))
+        assertTrue(shouldSeekAudioClipStart(15_000_000L, skipInitialSeek = false))
+        assertFalse(shouldSeekAudioClipStart(0L, skipInitialSeek = false))
     }
 
     @Test
