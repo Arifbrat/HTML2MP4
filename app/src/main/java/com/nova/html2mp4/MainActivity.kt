@@ -454,14 +454,17 @@ class MainActivity : androidx.activity.ComponentActivity() {
         super.onDestroy()
     }
 
-    private fun releasePreviewGlResources(pauseAfterRelease: Boolean): Boolean {
+    private fun releasePreviewGlResources(
+        pauseAfterRelease: Boolean,
+        releaseEvenIfResumed: Boolean = false
+    ): Boolean {
         val surface = previewSurface ?: return true
         val renderer = previewRenderer ?: return true
         if (!previewSurfaceActive) return true
         val latch = java.util.concurrent.CountDownLatch(1)
         return runCatching {
             surface.queueEvent {
-                val releaseRequestedWhilePaused = !isResumedState
+                val releaseRequestedWhilePaused = !isResumedState || releaseEvenIfResumed
                 try {
                     if (releaseRequestedWhilePaused) renderer.releaseOnGlThread()
                 } finally {
@@ -525,7 +528,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
         renderer?.cancelAudioAnalysis()
         renderer?.clearExternalBitmaps()
         if (surface != null && renderer != null && previewSurfaceActive) {
-            if (!releasePreviewGlResources(pauseAfterRelease = true)) {
+            if (!releasePreviewGlResources(pauseAfterRelease = true, releaseEvenIfResumed = true)) {
                 Log.w("HTML2MP4", "Preview surface disposal fell back to EGL context teardown.")
                 runCatching { surface.onPause() }
                 previewSurfaceActive = false
