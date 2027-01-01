@@ -1053,6 +1053,9 @@ class NativeEngineTest {
         assertEquals(90.0, effectivePreviewAnalysisDurationSec(90.0, 320.0, 20.0), 0.0001)
         assertEquals(0.0, effectivePreviewAnalysisDurationSec(0.0, 0.0, 0.0), 0.0001)
         assertEquals(0.0, effectivePreviewAnalysisDurationSec(0.0, 0.0, 30.0), 0.0001)
+        assertFalse(shouldPadPreviewAfterDecoderEos(0.0))
+        assertFalse(shouldPadPreviewAfterDecoderEos(Double.NaN))
+        assertTrue(shouldPadPreviewAfterDecoderEos(1.0))
     }
 
     @Test
