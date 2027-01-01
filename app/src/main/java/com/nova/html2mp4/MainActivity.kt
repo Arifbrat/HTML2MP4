@@ -1440,6 +1440,12 @@ class MainActivity : androidx.activity.ComponentActivity() {
         }
         content.addView(text("Çəkiliş jurnalı", 24, Color.WHITE, true))
         content.addView(text("Movies/HTML2MP4 qovluğunda saxlanılan ixraclar", 12, MUTED), margin(0, 4, 0, 16))
+        content.addView(
+            pillButton("Daxili yaddaşı idarə et") {
+                startActivity(Intent(this, InternalStorageActivity::class.java))
+            },
+            margin(0, 0, 0, 14)
+        )
         if (latestReport.isNotBlank()) {
             val reportCard = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
