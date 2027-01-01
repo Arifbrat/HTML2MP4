@@ -63,13 +63,16 @@ internal object HdrToneMapping {
         return ratio.pow(1.0 / m1) * 10_000.0
     }
 
+    fun hlgOotfLuminanceNits(sceneLinearLuminance: Double): Double =
+        sceneLinearLuminance.coerceAtLeast(0.0).pow(1.2) * 1_000.0
+
     fun hlgEotfNits(encoded: Double): Double {
         val a = HLG_A
         val b = HLG_B
         val c = HLG_C
         val v = encoded.coerceIn(0.0, 1.0)
         val sceneLinear = if (v <= 0.5) v * v / 3.0 else (exp((v - c) / a) + b) / 12.0
-        return sceneLinear.pow(1.2) * 1_000.0
+        return hlgOotfLuminanceNits(sceneLinear)
     }
 
     private fun hable(x: Double): Double {

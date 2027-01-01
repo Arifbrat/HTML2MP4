@@ -36,6 +36,22 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
+internal fun defaultCoverVignetteGeometry(edge: Int): FloatArray {
+    val size = edge.coerceAtLeast(1).toFloat()
+    return floatArrayOf(size * 0.50f, size * 0.44f, size * 0.14f, size * 0.50f, size * 0.50f, size * 0.76f)
+}
+
+internal fun applyDefaultCoverFilmGrain(pixels: IntArray, nextRandom: () -> Double) {
+    for (index in pixels.indices) {
+        val pixel = pixels[index]
+        val noise = ((nextRandom() - 0.5) * 10.0).roundToInt()
+        val red = (((pixel shr 16) and 0xFF) + noise).coerceIn(0, 255)
+        val green = (((pixel shr 8) and 0xFF) + noise).coerceIn(0, 255)
+        val blue = ((pixel and 0xFF) + noise).coerceIn(0, 255)
+        pixels[index] = (pixel and -0x1000000) or (red shl 16) or (green shl 8) or blue
+    }
+}
+
 fun openMediaInputStream(
     resolver: ContentResolver,
     uri: Uri,
@@ -45,11 +61,7 @@ fun openMediaInputStream(
         "file" -> {
             val root = selectedMediaRoot
                 ?: throw IllegalArgumentException("file:// media URI üçün selected-media kökü tələb olunur.")
-            val file = File(uri.path ?: throw IllegalArgumentException("Media faylının yolu boşdur."))
-            require(isCanonicalFileWithinRoot(file, root)) {
-                "file:// media URI-si yalnız tətbiqin selected-media qovluğundakı mövcud fayla aid ola bilər."
-            }
-            FileInputStream(file)
+            FileInputStream(resolveSelectedMediaFile(uri, root))
         }
         "content" -> resolver.openInputStream(uri)
         else -> throw IllegalArgumentException("Dəstəklənməyən media URI sxemi: ${uri.scheme}")
@@ -57,9 +69,14 @@ fun openMediaInputStream(
 }
 
 internal fun isVideoMagicBytes(header: ByteArray): Boolean {
-    val hasFtyp = header.size >= 16 &&
+    val ftypBoxSize = if (header.size >= 4) {
+        ((header[0].toLong() and 0xFF) shl 24) or ((header[1].toLong() and 0xFF) shl 16) or
+            ((header[2].toLong() and 0xFF) shl 8) or (header[3].toLong() and 0xFF)
+    } else 0L
+    val hasFtyp = header.size >= 16 && ftypBoxSize >= 16L &&
         header[4] == 'f'.code.toByte() && header[5] == 't'.code.toByte() &&
         header[6] == 'y'.code.toByte() && header[7] == 'p'.code.toByte()
+    val ftypEnd = min(ftypBoxSize, header.size.toLong()).toInt()
     val imageBrands = setOf(
         "avif", "avis", "heic", "heix", "hevc", "hevx", "mif1", "msf1", "heif"
     )
@@ -75,7 +92,7 @@ internal fun isVideoMagicBytes(header: ByteArray): Boolean {
         val brands = buildList {
             add(majorBrand)
             var offset = 16
-            while (offset + 4 <= header.size) {
+            while (offset + 4 <= ftypEnd) {
                 add(brandAt(offset))
                 offset += 4
             }
@@ -653,16 +670,21 @@ object MediaParsers {
         }
         canvas.restore()
 
-        // Canvas radial vignette keeps the final pixel buffer limited to one
-        // getPixels/setPixels blend pass for the three two-circle ambient glows.
-        paint.shader = RadialGradient(
-            edge * 0.50f, edge * 0.50f, edge * 0.76f,
-            intArrayOf(Color.TRANSPARENT, Color.TRANSPARENT, Color.argb(184, 2, 5, 12)),
-            floatArrayOf(0f, (0.14f / 0.76f), 1f),
-            Shader.TileMode.CLAMP
+        // HTML two-circle vignette: inner focus at 50% x / 44% y, outer radius 76%.
+        val vignettePixels = IntArray(edge * edge)
+        bitmap.getPixels(vignettePixels, 0, edge, 0, 0, edge, edge)
+        val vignette = defaultCoverVignetteGeometry(edge)
+        blendTwoCircleRadial(
+            vignettePixels, edge,
+            vignette[0].toDouble(), vignette[1].toDouble(), vignette[2].toDouble(),
+            vignette[3].toDouble(), vignette[4].toDouble(), vignette[5].toDouble(),
+            arrayOf(
+                stop(0f, 2, 5, 12, 0f),
+                stop(0.18421052f, 2, 5, 12, 0f),
+                stop(1f, 2, 5, 12, 184f / 255f)
+            )
         )
-        canvas.drawRect(0f, 0f, edge.toFloat(), edge.toFloat(), paint)
-        paint.shader = null
+        bitmap.setPixels(vignettePixels, 0, edge, 0, 0, edge, edge)
 
         paint.color = Color.argb(235, 245, 250, 255)
         paint.textAlign = Paint.Align.LEFT
@@ -676,6 +698,11 @@ object MediaParsers {
         paint.typeface = regularTypeface
         drawSpacedText(canvas, paint, "ECHOES", edge * .870f, 14f * k, edge * .5f)
         paint.clearShadowLayer()
+
+        val finalPixels = IntArray(edge * edge)
+        bitmap.getPixels(finalPixels, 0, edge, 0, 0, edge, edge)
+        applyDefaultCoverFilmGrain(finalPixels) { random() }
+        bitmap.setPixels(finalPixels, 0, edge, 0, 0, edge, edge)
 
         return bitmap
     }

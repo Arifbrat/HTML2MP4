@@ -75,6 +75,21 @@ internal fun lrcTransitionStartAt(
 internal fun lrcBlurUsesGaussianFbo(blurPixels: Float): Boolean =
     blurPixels >= LrcPerspectiveRenderer.BLUR_FAST_PATH_THRESHOLD
 
+internal fun lrcPreviousLineIndex(
+    lines: List<LyricLine>,
+    activeIndex: Int,
+    lyricTimeSec: Double,
+    clipStartSec: Double,
+    introDurationSec: Double
+): Int? {
+    if (activeIndex <= 0 || activeIndex >= lines.size) return null
+    val activeTime = lines[activeIndex].timeSec
+    val introEnd = clipStartSec + introDurationSec.coerceAtLeast(0.0)
+    return if (activeIndex > 1 && activeTime > clipStartSec && activeTime < introEnd && lyricTimeSec >= activeTime) {
+        0
+    } else activeIndex - 1
+}
+
 internal fun shouldUsePreviousLrcLine(
     activeIndex: Int,
     previousLineTimeSec: Double,
@@ -339,7 +354,8 @@ class LrcPerspectiveRenderer(private val context: Context) {
         )
         val currentElapsed = (lyricTime - transitionStart).coerceAtLeast(0.0)
         val isInitialAtStart = activeLine.timeSec <= clipStartSec
-        val previousLine = lines.getOrNull(active - 1)
+        val previousIndex = lrcPreviousLineIndex(lines, active, lyricTime, clipStartSec, introDurationSec)
+        val previousLine = previousIndex?.let(lines::getOrNull)
         val previous = if (!instantMode && previousLine != null && shouldUsePreviousLrcLine(
                 active, previousLine.timeSec, activeLine.timeSec, lyricTime, clipStartSec,
                 introDurationSec, EXIT_DUR_SEC
@@ -731,9 +747,15 @@ class LrcPerspectiveRenderer(private val context: Context) {
         val rawHeight = ceil(metrics.descent - metrics.ascent).toInt().coerceAtLeast(1)
         val shadowWidth = max(1, ceil(rawWidth).toInt() + padPx * 2)
         val shadowHeight = max(1, rawHeight + padPx * 2)
-        val sharpPad = 3
-        val sharpWidth = max(1, ceil(rawWidth).toInt() + sharpPad * 2)
-        val sharpHeight = max(1, rawHeight + sharpPad * 2)
+        val glyphBounds = android.graphics.Rect()
+        paint.getTextBounds(word, 0, word.length, glyphBounds)
+        val sharpPad = ceil(4f * scale).toInt().coerceAtLeast(1)
+        val glyphLeft = min(0f, glyphBounds.left.toFloat())
+        val glyphRight = max(rawWidth, glyphBounds.right.toFloat())
+        val glyphTop = min(metrics.ascent, glyphBounds.top.toFloat())
+        val glyphBottom = max(metrics.descent, glyphBounds.bottom.toFloat())
+        val sharpWidth = max(1, ceil(glyphRight - glyphLeft).toInt()) + sharpPad * 2
+        val sharpHeight = max(1, ceil(glyphBottom - glyphTop).toInt()) + sharpPad * 2
         // Rasterize the broad accent/depth shadows at 50% linear resolution.
         val shadowRasterScale = lrcShadowRasterScale(scale)
         val shadowBitmapWidth = max(1, ceil(shadowWidth * shadowRasterScale).toInt())
@@ -810,8 +832,8 @@ class LrcPerspectiveRenderer(private val context: Context) {
             sharp.setPremultiplied(true)
             val sharpCanvas = Canvas(sharp)
             paint.color = Color.WHITE
-            val sharpDrawX = (sharpWidth - rawWidth) * 0.5f
-            val sharpBaseline = sharpHeight * 0.5f - (metrics.ascent + metrics.descent) * 0.5f
+            val sharpDrawX = sharpPad.toFloat() - glyphLeft
+            val sharpBaseline = sharpPad.toFloat() - glyphTop
             sharpCanvas.drawText(word, sharpDrawX, sharpBaseline, paint)
 
             shadowTexture = uploadGlyphLayer(shadow)
@@ -940,7 +962,8 @@ class LrcPerspectiveRenderer(private val context: Context) {
             val lyricTime = clipStartSec + if (freezeTransitions) 0.0 else sequenceTimeSec
             val active = lines.indexOfLast { it.timeSec <= lyricTime }
             if (active < 0) return 1
-            val previousLine = lines.getOrNull(active - 1)
+            val previousIndex = lrcPreviousLineIndex(lines, active, lyricTime, clipStartSec, introDurationSec)
+            val previousLine = previousIndex?.let(lines::getOrNull)
             val selectedLine = if (previousLine != null && shouldUsePreviousLrcLine(
                     active, previousLine.timeSec, lines[active].timeSec, lyricTime, clipStartSec,
                     introDurationSec, EXIT_DUR_SEC
