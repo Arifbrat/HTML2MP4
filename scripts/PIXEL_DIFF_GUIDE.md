@@ -15,6 +15,10 @@ Match the CSS viewport and device scale factor to `PlayerLayout`; the resulting 
 
 Use a fixed browser zoom of 100%. Chromium's `glassCanvas` caps its backing-store DPR at `MAX_DPR = 1.5`, and `fxCanvas` caps its DPR at `fxDpr <= 2`. Those canvas backing-store caps can make browser layers softer than the native Kotlin rasterization even when the outer screenshot DPR is 2 or 3.
 
+## Font-family matching
+
+`Referans.html` has no `@font-face`; its CSS font stack requests Roboto/system sans-serif, so Android Chrome uses its Roboto fallback. The native renderer instead loads the bundled variable `Inter[opsz,wght].ttf`. This changes glyph widths, weight, metrics, line wrapping and baselines, and can dominate text-region diffs. Do not interpret text diffs as layout-only errors until the Chromium harness loads the same bundled Inter font (without editing the read-only `Referans.html`) or the native comparison baseline is explicitly matched to Roboto. Record the exact font file and browser platform in the capture manifest/report.
+
 Freeze the application timeline to an exact sequence timestamp before capturing. Do not use wall-clock time, animated CSS time, audio playback position, or a frame captured during asynchronous asset loading. Capture the same centisecond/frame timestamp for both renderers, and wait until fonts, images, video frame, and LRC layout are ready.
 
 Install the comparison tool's only runtime dependency:
