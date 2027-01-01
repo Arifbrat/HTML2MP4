@@ -202,6 +202,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
     private val recentMediaImports = mutableMapOf<String, Long>()
     private val mediaImportGeneration = mutableMapOf<Int, Long>()
     private var pendingVisualRequest = PICK_COVER
+    private var exportVideoReleaseTimeout: Runnable? = null
     private val preferences by lazy { getSharedPreferences(PREFS_NAME, MODE_PRIVATE) }
 
     private val previewTick = object : Runnable {
@@ -233,10 +234,15 @@ class MainActivity : androidx.activity.ComponentActivity() {
             val previewDuration = previewDurationCacheSec.takeIf { it.isFinite() }
                 ?: computePreviewDurationSec()
             if (previewAudioPrepared && previewTrackDurationSec > 0.0) {
-                val gain = runCatching {
-                    val tickConfig = previewTickConfig ?: buildConfig(false).also { previewTickConfig = it }
-                    ExactTimeline(tickConfig, previewTrackDurationSec).audioGainAt(previewTimeSec)
-                }.getOrDefault(readVolume())
+                val gain = if (listenOnlyMode) {
+                    // Listen-only playback is independent of the export timeline's fade envelope.
+                    readVolume()
+                } else {
+                    runCatching {
+                        val tickConfig = previewTickConfig ?: buildConfig(false).also { previewTickConfig = it }
+                        ExactTimeline(tickConfig, previewTrackDurationSec).audioGainAt(previewTimeSec)
+                    }.getOrDefault(readVolume())
+                }
                 runCatching { mediaPlayer?.setVolume(gain, gain) }
             }
             updateSeekBounds(previewDuration)
@@ -433,6 +439,8 @@ class MainActivity : androidx.activity.ComponentActivity() {
     }
 
     override fun onDestroy() {
+        exportVideoReleaseTimeout?.let { handler.removeCallbacks(it) }
+        exportVideoReleaseTimeout = null
         handler.removeCallbacks(stateSaveRunnable)
         handler.removeCallbacks(audioFeatureDebounceRunnable)
         previewRecoveryRunnable?.let { handler.removeCallbacks(it) }
@@ -490,25 +498,50 @@ class MainActivity : androidx.activity.ComponentActivity() {
         }.getOrDefault(false)
     }
 
-    private fun releasePreviewVideoReaderForExport() {
-        val surface = previewSurface ?: return
-        val renderer = previewRenderer ?: return
-        if (!previewSurfaceActive) return
-        val latch = java.util.concurrent.CountDownLatch(1)
-        val released = runCatching {
+    private fun releasePreviewVideoReaderForExport(onComplete: (Boolean) -> Unit) {
+        val surface = previewSurface
+        val renderer = previewRenderer
+        if (surface == null || renderer == null || !previewSurfaceActive) {
+            onComplete(true)
+            return
+        }
+
+        val completed = java.util.concurrent.atomic.AtomicBoolean(false)
+        val timeout = Runnable {
+            if (completed.compareAndSet(false, true)) {
+                exportVideoReleaseTimeout = null
+                Log.w("HTML2MP4", "Preview video decoder release timed out before export.")
+                onComplete(false)
+            }
+        }
+        exportVideoReleaseTimeout = timeout
+        // This is an asynchronous safety bound, not a UI-thread wait. On timeout the
+        // export is aborted rather than risking overlapping preview/export MediaCodecs.
+        handler.postDelayed(timeout, 1_000L)
+
+        runCatching {
             surface.queueEvent {
-                try {
-                    renderer.releaseVideoReaderOnGlThread()
-                } finally {
-                    latch.countDown()
+                val releaseResult = runCatching { renderer.releaseVideoReaderOnGlThread() }
+                handler.post {
+                    if (completed.compareAndSet(false, true)) {
+                        handler.removeCallbacks(timeout)
+                        if (exportVideoReleaseTimeout === timeout) exportVideoReleaseTimeout = null
+                        releaseResult.onFailure {
+                            Log.w("HTML2MP4", "Could not release preview video decoder before export", it)
+                        }
+                        onComplete(releaseResult.isSuccess)
+                    }
                 }
             }
             surface.requestRender()
-            latch.await(500L, java.util.concurrent.TimeUnit.MILLISECONDS)
-        }.onFailure {
-            Log.w("HTML2MP4", "Could not release preview video decoder before export", it)
-        }.getOrDefault(false)
-        if (!released) Log.w("HTML2MP4", "Preview video decoder release timed out before export.")
+        }.onFailure { error ->
+            handler.removeCallbacks(timeout)
+            if (completed.compareAndSet(false, true)) {
+                if (exportVideoReleaseTimeout === timeout) exportVideoReleaseTimeout = null
+                Log.w("HTML2MP4", "Could not queue preview video decoder release", error)
+                onComplete(false)
+            }
+        }
     }
 
     private fun pausePreviewSurface() {
@@ -2138,20 +2171,36 @@ class MainActivity : androidx.activity.ComponentActivity() {
             return
         }
         stopPreview()
-        releasePreviewVideoReaderForExport()
         persistStateNow()
         val intent = config.putInto(Intent(this, ExportService::class.java).setAction(ExportService.ACTION_START))
+        // Prevent a second tap while the GL thread releases its preview decoder.
+        startButton?.isEnabled = false
+        releasePreviewVideoReaderForExport { released ->
+            if (isFinishing || isDestroyed) return@releasePreviewVideoReaderForExport
+            if (!released) {
+                startButton?.isEnabled = true
+                toast("Önizləmə video dekoderi təhlükəsiz bağlana bilmədi. Yenidən cəhd edin.")
+                return@releasePreviewVideoReaderForExport
+            }
+            launchExportService(intent)
+        }
+    }
+
+    private fun launchExportService(intent: Intent) {
         try {
             var alreadyRunning = false
             synchronized(ExportService.exportLock) {
                 if (ExportService.isExporting) {
                     alreadyRunning = true
                 } else {
+                    // Keep this immediately adjacent to startForegroundService to prevent
+                    // duplicate requests and avoid a second button press racing the service.
                     startButton?.isEnabled = false
                     ContextCompat.startForegroundService(this, intent)
                 }
             }
             if (alreadyRunning) {
+                startButton?.isEnabled = true
                 restoreExportStatus()
                 return
             }
