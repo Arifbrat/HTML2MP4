@@ -538,9 +538,39 @@ class OfflineExportEngine(
             runCatching { retriever.release() }
         }
 
+        if (metadataDuration > 0.0) return metadataDuration
+
+        // Some containers/codecs omit METADATA_KEY_DURATION while still exposing
+        // the selected audio track duration through MediaExtractor's MediaFormat.
+        val extractorDuration = runCatching {
+            val extractor = MediaExtractor()
+            try {
+                if (uri.scheme == "file") {
+                    extractor.setDataSource(resolveSelectedMediaFile(context, uri).absolutePath)
+                } else {
+                    extractor.setDataSource(context, uri, null)
+                }
+                var durationSec = 0.0
+                for (index in 0 until extractor.trackCount) {
+                    val format = extractor.getTrackFormat(index)
+                    if (format.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true &&
+                        format.containsKey(MediaFormat.KEY_DURATION)
+                    ) {
+                        val trackDurationSec = format.getLong(MediaFormat.KEY_DURATION) / 1_000_000.0
+                        if (trackDurationSec > durationSec) durationSec = trackDurationSec
+                    }
+                }
+                durationSec
+            } finally {
+                extractor.release()
+            }
+        }.onFailure {
+            Log.w("HTML2MP4", "MediaExtractor duration fallback failed for audio source.", it)
+        }.getOrDefault(0.0)
+
         // Metadata is only the initial estimate. AudioTrackProcessor measures the
         // authoritative decoded PCM frame count during the actual AAC pass.
-        return metadataDuration
+        return extractorDuration
     }
 
 
