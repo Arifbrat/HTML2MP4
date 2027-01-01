@@ -192,6 +192,16 @@ internal class PreviewAudioFeatureLoader(context: Context) {
                 if (!didWork) Thread.sleep(2L)
             }
 
+            // Match export's silent-tail behaviour: continue EQ analysis with zero
+            // PCM until the full requested preview duration has been represented.
+            while (nextSampleFrame < maxSamples) {
+                checkCancelled()
+                analyser.accept(0f, active = false)
+                nextSampleFrame++
+                if (nextSampleFrame % (ExactTimeline.AUDIO_SAMPLE_RATE / ExactTimeline.FPS) == 0L) {
+                    appendReadyFrames()
+                }
+            }
             appendReadyFrames()
             if (analysisDurationSec >= MAX_PREVIEW_DURATION_SEC) {
                 Log.i("HTML2MP4", "Preview EQ analysis is capped at 10 minutes to keep memory bounded.")

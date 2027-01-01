@@ -315,7 +315,11 @@ class OfflineExportEngine(
         val trackDuration = config.audioUri?.let { durationOf(it) } ?: 0.0
         var timeline = ExactTimeline(config, trackDuration)
         require(timeline.sequenceDurationSec > 0.0) {
-            "Musiqi müddəti müəyyən edilmədi. Video müddətini saniyə ilə daxil edin."
+            if (config.audioUri != null && config.clipDurationSec <= 0.0 && trackDuration <= 0.0) {
+                "Audio faylı metadata vasitəsilə müddət bildirmir. Avtomatik müddət ölçümü mümkün olmadığından ixrac üçün clip müddətini saniyə ilə daxil edin."
+            } else {
+                "Musiqi müddəti müəyyən edilmədi. Video müddətini saniyə ilə daxil edin."
+            }
         }
 
         val expectedVideoBitrate = if (config.outputWidth >= 1080) 16_000_000.0 else 8_000_000.0

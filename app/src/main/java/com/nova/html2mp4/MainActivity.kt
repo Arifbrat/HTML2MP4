@@ -574,12 +574,14 @@ class MainActivity : androidx.activity.ComponentActivity() {
     }
 
     private fun resumePreviewSurface() {
-        val surface = previewSurface
-        if (surface != null && !previewSurfaceActive) {
+        val surface = previewSurface ?: return
+        if (!previewSurfaceActive) {
             runCatching { surface.onResume() }
             previewSurfaceActive = true
-            runCatching { surface.requestRender() }
         }
+        // A queued GL release may have completed after onResume flipped the
+        // lifecycle flag, leaving the EGL surface active but its shader gone.
+        runCatching { surface.requestRender() }
     }
 
     private fun buildShell() {
@@ -1004,6 +1006,45 @@ class MainActivity : androidx.activity.ComponentActivity() {
 
         fun setSuppressFx(value: Boolean) { suppressFx = value }
 
+        private fun ensureFallbackBitmap() {
+            val shouldLoad = synchronized(mediaLock) {
+                if (ownedFallback == null && !fallbackBitmapLoading) {
+                    fallbackBitmapLoading = true
+                    true
+                } else false
+            }
+            if (!shouldLoad) return
+            runCatching {
+                mediaIoExecutor.execute {
+                    val generated = runCatching {
+                        MediaParsers.createDefaultCover(
+                            512,
+                            InterFonts.load(this@MainActivity, 44f).light,
+                            InterFonts.load(this@MainActivity, 24f).regular
+                        )
+                    }.getOrElse {
+                        Log.e("HTML2MP4", "Default preview cover generation failed", it)
+                        Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply {
+                            eraseColor(Color.rgb(12, 30, 48))
+                        }
+                    }
+                    handler.post {
+                        synchronized(mediaLock) {
+                            if (previewRenderer === this && !isFinishing && !isDestroyed) {
+                                if (ownedFallback == null) ownedFallback = generated
+                                else if (!generated.isRecycled) generated.recycle()
+                            } else if (!generated.isRecycled) generated.recycle()
+                        }
+                        fallbackBitmapLoading = false
+                        previewSurface?.requestRender()
+                    }
+                }
+            }.onFailure {
+                fallbackBitmapLoading = false
+                Log.w("HTML2MP4", "Could not schedule preview fallback cover generation", it)
+            }
+        }
+
         fun needsAudioFeatures(
             uri: Uri,
             clipStartSec: Double,
@@ -1162,34 +1203,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 val readyShader = LiquidGlassShader()
                 readyShader.initialize(this@MainActivity)
                 shader = readyShader
-                val shouldLoadFallback = synchronized(mediaLock) {
-                    if (ownedFallback == null && !fallbackBitmapLoading) {
-                        fallbackBitmapLoading = true
-                        true
-                    } else false
-                }
-                if (shouldLoadFallback) {
-                    mediaIoExecutor.execute {
-                        val generated = runCatching {
-                            MediaParsers.createDefaultCover(512, InterFonts.load(this@MainActivity, 44f).light, InterFonts.load(this@MainActivity, 24f).regular)
-                        }.getOrElse {
-                            Log.e("HTML2MP4", "Default preview cover generation failed", it)
-                            Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply {
-                                eraseColor(Color.rgb(12, 30, 48))
-                            }
-                        }
-                        handler.post {
-                            synchronized(mediaLock) {
-                                if (previewRenderer === this && !isFinishing && !isDestroyed) {
-                                    if (ownedFallback == null) ownedFallback = generated
-                                    else if (!generated.isRecycled) generated.recycle()
-                                } else if (!generated.isRecycled) generated.recycle()
-                            }
-                            fallbackBitmapLoading = false
-                            previewSurface?.requestRender()
-                        }
-                    }
-                }
+                ensureFallbackBitmap()
                 runOnUiThread {
                     previewErrorLabel?.visibility = View.GONE
                 }
@@ -1214,11 +1228,29 @@ class MainActivity : androidx.activity.ComponentActivity() {
 
         override fun onDrawFrame(gl: GL10?) {
             try {
-                val s = shader ?: run {
+                var s = shader
+                if (s == null) {
+                    // Recover if releaseOnGlThread() ran but a fast resume caused
+                    // the queued surface.onPause() to be skipped.
+                    s = runCatching {
+                        LiquidGlassShader().also { it.initialize(this@MainActivity) }
+                    }.onFailure {
+                        Log.e("HTML2MP4", "Preview shader recovery failed", it)
+                        runOnUiThread {
+                            previewErrorLabel?.text = "OpenGL önizləməsi bərpa edilmədi.\n" +
+                                (it.message ?: it.javaClass.simpleName)
+                            previewErrorLabel?.visibility = View.VISIBLE
+                        }
+                    }.getOrNull()
+                    shader = s
+                }
+                if (s == null) {
                     GLES30.glClearColor(0.02f, 0.03f, 0.06f, 1f)
                     GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
                     return
                 }
+                ensureFallbackBitmap()
+                runOnUiThread { previewErrorLabel?.visibility = View.GONE }
                 val activeCover: Bitmap
                 val activeBg: Bitmap
                 synchronized(mediaLock) {
@@ -1788,6 +1820,14 @@ class MainActivity : androidx.activity.ComponentActivity() {
         previewAudioComplete = false
         previewAudioPrepared = false
         val uri = audioUri ?: return
+        if (uri.scheme == "file" && !isRestoredMediaUriValid(uri)) {
+            Log.w("HTML2MP4", "Skipping restored audio preview because its file URI no longer exists: $uri")
+            audioUri = null
+            previewPreparing = false
+            previewAudioPrepared = false
+            previewTrackDurationSec = 0.0
+            return
+        }
         val generation = ++previewPrepareGeneration
         previewPreparing = true
 
@@ -2011,9 +2051,25 @@ class MainActivity : androidx.activity.ComponentActivity() {
         if (previewAudioComplete || (previewDuration > 0.0 && previewTimeSec >= previewDuration - 0.05)) {
             previewTimeSec = 0.0
             previewStartPending = true
-            resetPreviewPlayer(showError = false)
             seekPreview?.progress = 0
             currentPosition?.setText(formatTime(0.0))
+            val preparedPlayer = mediaPlayer
+            if (previewAudioPrepared && !previewAudioComplete && preparedPlayer != null) {
+                runCatching {
+                    preparedPlayer.pause()
+                    preparedPlayer.seekTo(
+                        (snappedClipStartSec() * 1000.0).toLong().coerceAtLeast(0L),
+                        MediaPlayer.SEEK_CLOSEST
+                    )
+                }.onSuccess {
+                    startPreviewPlayback()
+                }.onFailure {
+                    Log.w("HTML2MP4", "Prepared preview player could not restart at clip start; recreating it.", it)
+                    resetPreviewPlayer(showError = false)
+                }
+            } else {
+                resetPreviewPlayer(showError = false)
+            }
             return
         }
 

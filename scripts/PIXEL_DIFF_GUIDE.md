@@ -84,3 +84,42 @@ For named UI regions such as title, transport controls, lyrics or blurred glass,
 ```
 
 Run `python3 scripts/compare_render_frames.py reference.png native.png --regions regions.json --ssim-window 64 --diff-out frame-diff.png --json`. Every named region receives the same exact-pixel, error, global/local SSIM and edge metrics as the full frame.
+
+
+## Inject the bundled Inter variable font into Chromium captures
+
+Do not edit Referans.html. The Android renderer loads the exact font at app/src/main/assets/fonts/Inter[opsz,wght].ttf; inject those font bytes into the Playwright capture page before taking screenshots. A data URL avoids file:// origin restrictions and ensures the harness uses the repository's bundled font rather than the host's Roboto/system fallback.
+
+Python Playwright example (run from the repository root):
+
+```python
+import base64
+from pathlib import Path
+
+font_path = Path("app/src/main/assets/fonts/Inter[opsz,wght].ttf")
+font_b64 = base64.b64encode(font_path.read_bytes()).decode("ascii")
+font_css = f"""
+@font-face {{
+  font-family: 'HTML2MP4 Inter';
+  src: url(data:font/ttf;base64,{font_b64}) format('truetype');
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: block;
+}}
+html, body, body * {{
+  font-family: 'HTML2MP4 Inter' !important;
+  font-optical-sizing: auto;
+}}
+"""
+page.add_style_tag(content=font_css)
+page.evaluate("""async () => {
+  await document.fonts.load('400 16px "HTML2MP4 Inter"');
+  await document.fonts.load('700 16px "HTML2MP4 Inter"');
+  await document.fonts.ready;
+  if (!document.fonts.check('400 16px "HTML2MP4 Inter"')) {
+    throw new Error('Bundled Inter font did not load in Chromium');
+  }
+}""")
+```
+
+Inject the stylesheet after navigating to the local reference page but before freezing the sequence timestamp and capturing. Wait for document.fonts.ready and all media/layout readiness checks. Keep the browser viewport and DPR table above unchanged. Record the font path and SHA-256 in the capture manifest so a later batch can prove both renderers used the same font file. This injection changes only the harness page styling; the pinned HTML file remains read-only.

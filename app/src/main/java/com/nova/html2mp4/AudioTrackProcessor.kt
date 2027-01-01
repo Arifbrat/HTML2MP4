@@ -177,6 +177,13 @@ internal fun shouldSeekAudioClipStart(
     decodeEntireSourceForDuration: Boolean = false
 ): Boolean = clipStartUs > 0L && !decodeEntireSourceForDuration
 
+internal fun shouldDecodeFromBeginningForAccurateClip(
+    clipStartUs: Long,
+    mime: String,
+    decodeEntireSourceForDuration: Boolean
+): Boolean = decodeEntireSourceForDuration ||
+    (clipStartUs > 0L && mime.equals("audio/mpeg", ignoreCase = true))
+
 internal fun shouldRewindAudioSeek(clipStartUs: Long, landedSampleTimeUs: Long, toleranceUs: Long = 2_000_000L): Boolean =
     clipStartUs > 0L && (landedSampleTimeUs < 0L || landedSampleTimeUs > clipStartUs ||
         clipStartUs - landedSampleTimeUs > toleranceUs.coerceAtLeast(0L))
@@ -250,7 +257,19 @@ class AudioTrackProcessor(
 
             val decoderInfo = MediaCodec.BufferInfo()
             val encoderInfo = MediaCodec.BufferInfo()
-            val decodeEntireSourceForDuration = timeline.config.clipDurationSec <= 0.0
+            val decodeEntireSourceForDuration = shouldDecodeFromBeginningForAccurateClip(
+                clipStartUs = (timeline.safeClipStartSec * 1_000_000.0).toLong(),
+                mime = mime,
+                decodeEntireSourceForDuration = timeline.config.clipDurationSec <= 0.0
+            )
+            if (mime.equals("audio/mpeg", ignoreCase = true) &&
+                timeline.safeClipStartSec > 0.0 && decodeEntireSourceForDuration
+            ) {
+                Log.i(
+                    "HTML2MP4",
+                    "MP3 clip starts after zero: decoding from source start and trimming by decoded timestamps to avoid VBR seek-table drift."
+                )
+            }
             val decodeGuard = PcmDecodeTimeoutGuard(totalTimeoutMs = AUDIO_SOURCE_EOS_TIMEOUT_MS, inactivityTimeoutMs = 60_000L)
             var lastEncodedAudioPts = -1L
             var primingOffsetUs = 0L
@@ -377,8 +396,7 @@ class AudioTrackProcessor(
                     input.clear()
                     val capacitySamples = (input.remaining() / 2) and -2
                     val remainingSamples = count - sampleOffset
-                    val requestedSamples = min(capacitySamples, remainingSamples)
-                    val copySamples = if (requestedSamples < remainingSamples) requestedSamples and -2 else requestedSamples
+                    val copySamples = min(capacitySamples, remainingSamples)
                     val byteCount = copySamples * 2
                     input.order(ByteOrder.LITTLE_ENDIAN)
                     for (i in 0 until copySamples) input.putShort(pcm[sampleOffset + i])
