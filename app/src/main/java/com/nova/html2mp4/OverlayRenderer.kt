@@ -740,10 +740,11 @@ class OverlayRenderer(context: Context) {
         suppressFx: Boolean = false,
         playingSmooth: Float? = null
     ): Bitmap {
+        val frameConfig = config.forRenderTarget(width, height)
         val bitmap = obtainOverlayBitmap(width, height)
         val canvas = overlayCanvas ?: Canvas(bitmap).also { overlayCanvas = it }
         canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
-        val palette = if (config.themeMode == ThemeMode.ARCTIC) {
+        val palette = if (frameConfig.themeMode == ThemeMode.ARCTIC) {
             AccentPalette.ARCTIC
         } else {
             val generation = cover.generationId
@@ -777,15 +778,15 @@ class OverlayRenderer(context: Context) {
             timeSec, playbackProgress, isSilentTail, silentTailElapsedSec
         )
 
-        val unifiedFallbackIntro = isUnifiedFallbackIntro(config.fxIntroEnabled, timeSec)
+        val unifiedFallbackIntro = isUnifiedFallbackIntro(frameConfig.fxIntroEnabled, timeSec)
         val transform = if (showLiveIdle || suppressFx || unifiedFallbackIntro) {
             StageTransform()
         } else {
-            fxRenderer.stageTransformAt(timeSec, config, timeline.sequenceDurationSec, timeline.outroStartAt, hasLrc = lrc)
+            fxRenderer.stageTransformAt(timeSec, frameConfig, timeline.sequenceDurationSec, timeline.outroStartAt, hasLrc = lrc)
         }
 
-        val classicLayout = if (!lrc) PlayerLayout.computeClassic(width, height, config.formatMode) else null
-        val lrcLayout = if (lrc) PlayerLayout.computeLrc(width, height, config.formatMode, lyricRowCount) else null
+        val classicLayout = if (!lrc) PlayerLayout.computeClassic(width, height, frameConfig.formatMode) else null
+        val lrcLayout = if (lrc) PlayerLayout.computeLrc(width, height, frameConfig.formatMode, lyricRowCount) else null
         val pivotX = classicLayout?.stageCenterX ?: lrcLayout!!.stageCenterX
         val pivotY = classicLayout?.stageCenterY ?: lrcLayout!!.stageCenterY
         val cssScale = classicLayout?.cssScale ?: lrcLayout!!.cssScale
@@ -804,12 +805,12 @@ class OverlayRenderer(context: Context) {
             canvas.translate(-pivotX, -pivotY)
             if (lrc) {
                 drawLrc(
-                    canvas, lrcLayout!!, config, timeSec, eq, isPlaying,
+                    canvas, lrcLayout!!, frameConfig, timeSec, eq, isPlaying,
                     primaryFillGlow, accent, accentBright
                 )
             } else {
                 drawClassic(
-                    canvas, classicLayout!!, config, timeSec, timeline, eq, isPlaying,
+                    canvas, classicLayout!!, frameConfig, timeSec, timeline, eq, isPlaying,
                     playMorphOpacity, playMorphScale, primaryFillGlow, primaryBorder,
                     accent, accentBright, accentCream
                 )
@@ -824,7 +825,7 @@ class OverlayRenderer(context: Context) {
         }
 
         if (!showLiveIdle && !suppressFx) {
-            if (config.fxIntroEnabled && timeSec < ExactTimeline.INTRO_DUR + ExactTimeline.INTRO_DISSOLVE_DUR) {
+            if (frameConfig.fxIntroEnabled && timeSec < ExactTimeline.INTRO_DUR + ExactTimeline.INTRO_DISSOLVE_DUR) {
                 val fx = obtainFxBitmap(width, height)
                 fx.eraseColor(Color.TRANSPARENT)
                 val basePortalRect = classicLayout?.cardRect ?: lrcLayout!!.portalRect
@@ -839,7 +840,7 @@ class OverlayRenderer(context: Context) {
                 )
                 val portalRad = basePortalRad * portalScale
                 val cacheKey = IntroDissolveCacheKey(
-                    config = config,
+                    config = frameConfig,
                     width = width,
                     height = height,
                     accent = accent,
@@ -857,7 +858,7 @@ class OverlayRenderer(context: Context) {
                         fx.eraseColor(Color.TRANSPARENT)
                         fxRenderer.drawIntro(
                             (fxCanvas ?: Canvas(fx).also { fxCanvas = it }),
-                            width, height, ExactTimeline.INTRO_DUR, config,
+                            width, height, ExactTimeline.INTRO_DUR, frameConfig,
                             accent, accentBright, accentCream, portalRect, portalRad
                         )
                         introDissolveBitmap = Bitmap.createBitmap(fx)
@@ -871,7 +872,7 @@ class OverlayRenderer(context: Context) {
                     fx.eraseColor(Color.TRANSPARENT)
                     fxRenderer.drawIntro(
                         (fxCanvas ?: Canvas(fx).also { fxCanvas = it }),
-                        width, height, timeSec, config,
+                        width, height, timeSec, frameConfig,
                         accent, accentBright, accentCream, portalRect, portalRad
                     )
                     val dissolve = timeline.introOpacity(timeSec)
@@ -879,11 +880,11 @@ class OverlayRenderer(context: Context) {
                     canvas.drawBitmap(fx, 0f, 0f, fxBitmapPaint)
                     fxBitmapPaint.alpha = 255
                 }
-            } else if (config.fxOutroEnabled && timeline.isOutroFrame(timeSec)) {
+            } else if (frameConfig.fxOutroEnabled && timeline.isOutroFrame(timeSec)) {
                 val fx = obtainFxBitmap(width, height)
                 fx.eraseColor(Color.TRANSPARENT)
                 fxRenderer.drawOutro(
-                    (fxCanvas ?: Canvas(fx).also { fxCanvas = it }), width, height, timeline.outroLocalTime(timeSec), config,
+                    (fxCanvas ?: Canvas(fx).also { fxCanvas = it }), width, height, timeline.outroLocalTime(timeSec), frameConfig,
                     accent, accentBright, accentCream
                 )
                 fxBitmapPaint.alpha = 255
@@ -894,10 +895,20 @@ class OverlayRenderer(context: Context) {
     }
 
     fun stageTransformAt(
-        timeSec: Double, config: ExportConfig, timeline: ExactTimeline, hasLrc: Boolean = false
-    ): StageTransform = fxRenderer.stageTransformAt(
-        timeSec, config, timeline.sequenceDurationSec, timeline.outroStartAt, hasLrc
-    )
+        timeSec: Double,
+        config: ExportConfig,
+        timeline: ExactTimeline,
+        hasLrc: Boolean = false,
+        width: Int? = null,
+        height: Int? = null
+    ): StageTransform {
+        val frameConfig = if (width != null && height != null) {
+            config.forRenderTarget(width, height)
+        } else config
+        return fxRenderer.stageTransformAt(
+            timeSec, frameConfig, timeline.sequenceDurationSec, timeline.outroStartAt, hasLrc
+        )
+    }
 
     fun clearAccentCache() {
         accentCacheCover = null
