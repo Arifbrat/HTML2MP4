@@ -9,6 +9,20 @@ enum class ThemeMode { ARCTIC, ADAPTIVE }
 enum class VideoFormatMode { PORTRAIT_916, LANDSCAPE_169 }
 enum class ExportResolution { HD_720, FHD_1080 }
 
+/**
+ * Resolve rendering geometry from the actual target surface. A stale saved/UI format
+ * must never turn a landscape framebuffer into a portrait composition (or vice versa).
+ */
+internal fun ExportConfig.forRenderTarget(width: Int, height: Int): ExportConfig {
+    require(width > 0 && height > 0) { "Render target dimensions must be positive." }
+    val targetMode = when {
+        width > height -> VideoFormatMode.LANDSCAPE_169
+        height > width -> VideoFormatMode.PORTRAIT_916
+        else -> formatMode
+    }
+    return if (targetMode == formatMode) this else copy(formatMode = targetMode)
+}
+
 internal fun trimAndValidateText(value: String, maxLength: Int, label: String): String {
     val trimmed = value.replace(Regex("[\\u0000-\\u001F\\u007F]"), " ").trim()
     require(trimmed.length <= maxLength) { "$label $maxLength simvoldan uzun ola bilməz." }
