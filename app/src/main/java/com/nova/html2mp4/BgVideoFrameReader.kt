@@ -269,7 +269,6 @@ class BgVideoFrameReader(
                     MediaCodec.createDecoderByType(mime)
                 }
                 decoder = codec
-                sdrToneMapRequested = false
                 codec.configure(retryFormat, decoderSurface, null, 0)
             }
             codec.start()
