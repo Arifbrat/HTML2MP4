@@ -280,12 +280,12 @@ internal object PlayerLayout {
         if (portrait) {
             val stageW = min(cssW, cssH * 9f / 16f)
             val stageInnerW = stageW * 0.89f // padding: 0 5.5%
-            val cardW = min(stageInnerW * 0.90f, min(440f, (cssH - 28f) * 0.62f))
+            val cardW = min(stageInnerW * 0.90f, 440f)
             val cqw = cardW / 100f
 
             val artMargin = 3f * cqw
             val artW = cardW - 2f * artMargin
-            val artH = artW / 0.90f
+            val artH = artW * 0.90f
 
             val infoPadTop = 6.2f * cqw
             val infoPadSide = 6.8f * cqw
@@ -767,7 +767,7 @@ class OverlayRenderer(context: Context) {
         val transform = if (showLiveIdle || suppressFx || unifiedFallbackIntro) {
             StageTransform()
         } else {
-            fxRenderer.stageTransformAt(timeSec, config, timeline.sequenceDurationSec, timeline.outroStartAt)
+            fxRenderer.stageTransformAt(timeSec, config, timeline.sequenceDurationSec, timeline.outroStartAt, hasLrc = lrc)
         }
 
         val classicLayout = if (!lrc) PlayerLayout.computeClassic(width, height, config.formatMode) else null
@@ -879,8 +879,11 @@ class OverlayRenderer(context: Context) {
         return bitmap
     }
 
-    fun stageTransformAt(timeSec: Double, config: ExportConfig, timeline: ExactTimeline): StageTransform =
-        fxRenderer.stageTransformAt(timeSec, config, timeline.sequenceDurationSec, timeline.outroStartAt)
+    fun stageTransformAt(
+        timeSec: Double, config: ExportConfig, timeline: ExactTimeline, hasLrc: Boolean = false
+    ): StageTransform = fxRenderer.stageTransformAt(
+        timeSec, config, timeline.sequenceDurationSec, timeline.outroStartAt, hasLrc
+    )
 
     fun clearAccentCache() {
         accentCacheCover = null
@@ -1161,6 +1164,7 @@ class OverlayRenderer(context: Context) {
 
         val leftStop = if (scrolling) (if (isLrc) 0.05f else 0.035f) else 0f
         val rightStop = if (isLrc) 0.91f else 0.93f
+        marqueeMask.color = Color.WHITE
         marqueeMask.shader = if (scrolling) {
             LinearGradient(
                 clipLeft, 0f, clipRight, 0f,
@@ -1177,6 +1181,7 @@ class OverlayRenderer(context: Context) {
             )
         }
         c.drawRect(x - 2f * cssScale, layerTop, x + maxWidth, layerBottom, marqueeMask)
+        marqueeMask.color = Color.WHITE
         marqueeMask.shader = null
         c.restoreToCount(layer)
     }
@@ -1243,12 +1248,14 @@ class OverlayRenderer(context: Context) {
         c.save()
         c.clipPath(highlightPath)
         p.style = Paint.Style.FILL
+        p.color = Color.WHITE
         p.shader = LinearGradient(
             0f, rect.top, 0f, rect.top + 2.5f * s,
             intArrayOf(Color.argb(if (playing) 71 else 66, 255, 255, 255), Color.TRANSPARENT),
             null, Shader.TileMode.CLAMP
         )
         c.drawRect(rect.left, rect.top, rect.right, rect.top + 2.5f * s, p)
+        p.color = Color.WHITE
         p.shader = null
         c.restore()
 
@@ -1257,14 +1264,13 @@ class OverlayRenderer(context: Context) {
         val cy = y + h * 0.5f
         val totalBarsW = barW * 5f + barGap * 4f
         var bx = x + (w - totalBarsW) * 0.5f
-        val barTopRef = cy - innerH * 0.5f
-        val barBotRef = cy + innerH * 0.5f
         for (i in 0 until 5) {
             val level = eq.bars.getOrElse(i) { 0.24f }.coerceIn(0.08f, 1f)
             val bh = max(2f * s, innerH * level)
             val barRect = RectF(bx, cy - bh * 0.5f, bx + barW, cy + bh * 0.5f)
+            p.color = Color.WHITE
             p.shader = LinearGradient(
-                0f, barTopRef, 0f, barBotRef,
+                0f, barRect.top, 0f, barRect.bottom,
                 intArrayOf(accentBright, accent),
                 null,
                 Shader.TileMode.CLAMP
@@ -1272,6 +1278,7 @@ class OverlayRenderer(context: Context) {
             p.setShadowLayer(cssBlurToSkiaRadius(7f, s), 0f, 0f, withAlpha(accent, 0.52))
             c.drawRoundRect(barRect, barW * 0.5f, barW * 0.5f, p)
             p.clearShadowLayer()
+            p.color = Color.WHITE
             p.shader = null
             bx += barW + barGap
         }
@@ -1362,6 +1369,7 @@ class OverlayRenderer(context: Context) {
         c.clipPath(clip)
 
         // Inset top shadow rgba(0,0,0,.68)
+        p.color = Color.WHITE
         p.shader = LinearGradient(
             0f, trackRect.top, 0f, trackRect.top + max(3f * s, trackRect.height() * 0.55f),
             intArrayOf(Color.argb(173, 0, 0, 0), Color.TRANSPARENT),
@@ -1369,6 +1377,7 @@ class OverlayRenderer(context: Context) {
             Shader.TileMode.CLAMP
         )
         c.drawRect(trackRect, p)
+        p.color = Color.WHITE
         p.shader = null
 
         // Clipped rounded inset stroke keeps the shadow wrapped around groove ends.
@@ -1399,6 +1408,7 @@ class OverlayRenderer(context: Context) {
         if (fillW > 0.5f) {
             val fillRect = RectF(innerLeft, innerTop, innerLeft + fillW, innerBottom)
             val fillRad = min(innerH * 0.5f, fillW * 0.5f)
+            p.color = Color.WHITE
             p.shader = LinearGradient(
                 fillRect.left, 0f, fillRect.right, 0f,
                 intArrayOf(startColor, endColor),
@@ -1408,6 +1418,7 @@ class OverlayRenderer(context: Context) {
             p.setShadowLayer(glowRadius, 0f, 0f, glowColor)
             c.drawRoundRect(fillRect, fillRad, fillRad, p)
             p.clearShadowLayer()
+            p.color = Color.WHITE
             p.shader = null
         }
         c.restore()
@@ -1469,16 +1480,19 @@ class OverlayRenderer(context: Context) {
             }
             c.save()
             c.clipPath(highlightPath)
-            p.style = Paint.Style.FILL
+            val insetTopArc = Path().apply {
+                arcTo(RectF(center - insetRadius, cy - insetRadius, center + insetRadius, cy + insetRadius), 180f, 180f, false)
+            }
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = max(0.8f, s)
+            p.color = Color.WHITE
             p.shader = LinearGradient(
-                0f, cy - skipRadius, 0f, cy - skipRadius * 0.35f,
+                0f, cy - insetRadius, 0f, cy + insetRadius * 0.12f,
                 intArrayOf(Color.argb(66, 255, 255, 255), Color.TRANSPARENT),
                 null, Shader.TileMode.CLAMP
             )
-            c.drawRect(
-                center - skipRadius, cy - skipRadius,
-                center + skipRadius, cy - skipRadius + 2f * s, p
-            )
+            c.drawPath(insetTopArc, p)
+            p.color = Color.WHITE
             p.shader = null
             c.restore()
 
@@ -1566,16 +1580,20 @@ class OverlayRenderer(context: Context) {
         }
         c.save()
         c.clipPath(primaryInsetPath)
-        p.style = Paint.Style.FILL
+        val primaryInsetRadius = max(1f, primaryRadius - p.strokeWidth)
+        val primaryInsetArc = Path().apply {
+            arcTo(RectF(cx - primaryInsetRadius, cy - primaryInsetRadius, cx + primaryInsetRadius, cy + primaryInsetRadius), 180f, 180f, false)
+        }
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = max(0.8f, s)
+        p.color = Color.WHITE
         p.shader = LinearGradient(
-            0f, cy - primaryRadius, 0f, cy - primaryRadius * 0.35f,
+            0f, cy - primaryInsetRadius, 0f, cy + primaryInsetRadius * 0.12f,
             intArrayOf(Color.argb((77f + 10f * playingMix).toInt(), 255, 255, 255), Color.TRANSPARENT),
             null, Shader.TileMode.CLAMP
         )
-        c.drawRect(
-            cx - primaryRadius, cy - primaryRadius,
-            cx + primaryRadius, cy - primaryRadius + 2f * s, p
-        )
+        c.drawPath(primaryInsetArc, p)
+        p.color = Color.WHITE
         p.shader = null
         c.restore()
         p.style = Paint.Style.STROKE

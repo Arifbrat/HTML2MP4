@@ -982,6 +982,11 @@ class LiquidGlassShader {
             textures[2], 0f, 0f, 0f, sceneTargetFramebuffer[0], width, height, 1f, flipY = true)
         GLES30.glDisable(GLES30.GL_BLEND)
 
+        if (classic != null) {
+            // Control blur is part of the stage texture so intro blur/alpha affects it too.
+            drawControlBlurMasks(width, height, cssScale, classic, stageScale, stageOffsetYCss)
+        }
+
         val blurPixels = (cardBlur * cssScale).coerceIn(0f, 48f)
         if (blurPixels >= 0.05f) {
             val factor = referenceBackdropDownsampleFactor(width, height)
@@ -1025,7 +1030,7 @@ class LiquidGlassShader {
         val shadowOffsetCss = if (classic != null) 24f else 26f
         val shadowPadPx = (shadowOffsetCss + 4f * shadowSigmaCss) * cssScale
         val padPx = (max(shadowPadPx, blurPixels * 3f) + 2f * cssScale)
-            .coerceAtMost(240f * cssScale)
+            .coerceAtMost(264f * cssScale)
         sourceRect.inset(-padPx, -padPx)
         val stageCenterGlY = height - stageCenterY
         val sourceCenterGlY = height - sourceRect.centerY()
@@ -1060,9 +1065,6 @@ class LiquidGlassShader {
         GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
         GLES30.glDisable(GLES30.GL_BLEND)
-        if (classic != null) {
-            drawControlBlurMasks(width, height, cssScale, classic, stageScale, stageOffsetYCss)
-        }
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
         GLES30.glViewport(0, 0, width, height)
         GLES30.glUseProgram(sceneProgram)

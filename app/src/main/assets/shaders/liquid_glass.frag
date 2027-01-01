@@ -285,6 +285,9 @@ void main() {
     return;
   }
   vec3 col = ambientField(px, 0.0, mix(0.56, 0.50, uLrcMode));
+  vec3 stageCardColor = vec3(0.0);
+  float stageCardCoverage = 0.0;
+  float stageShadowAmount = 0.0;
   float stageAlpha = 0.0;
 
   float stageSc = max(uStageScale, 0.01);
@@ -311,6 +314,8 @@ void main() {
     col += uAccent * exp(-max(dCard, 0.0) / max(46.0 * s, 1.0)) * (0.04 + uBass * 0.14) * uPlaying * cardAlpha;
 
     float cardMask = 1.0 - smoothstep(-aa, aa, dCard);
+    stageCardCoverage = cardMask;
+    stageShadowAmount = shadowAmt;
     stageAlpha = max(shadowAmt, cardMask) * cardAlpha;
     if (cardMask > 0.001) {
       vec2 gCard = boxGrad(cRel, uCardRect.zw, uCardRad);
@@ -423,9 +428,11 @@ void main() {
         artCol += mix(vec3(0.96, 0.99, 1.0), uAccent, uBass * 0.22 * uPlaying) * (aFr * 0.22 * (1.0 - aEdgeU * 0.8) + aRim * 0.74 * aRimLight);
         panelCol = mix(panelCol, artCol, artMask);
       }
+      stageCardColor = panelCol;
       col = mix(col, panelCol, cardMask * cardAlpha);
     }
   } else if (uLrcMode >= 0.5) {
+    stageCardColor = drawLrcIslands(vec3(0.0), px, scenePx);
     col = drawLrcIslands(col, px, scenePx);
     float lrcCs = max(uCssScale, 0.5);
     float artDistance = sdRoundedBox(scenePx - uLrcArtRect.xy, uLrcArtRect.zw, uLrcArtRad);
@@ -450,18 +457,27 @@ void main() {
       float eqDistance = sdRoundedBox(px - uLrcEqRect.xy, uLrcEqRect.zw, uLrcEqRadius);
       float eqMask = 1.0 - smoothstep(-aa, aa, eqDistance);
       vec3 eqBackdrop = texture(uBackdropBlur12Tex, px / max(uRes, vec2(1.0))).rgb;
-      col = mix(col, eqBackdrop, eqMask);
+      col = mix(col, eqBackdrop, eqMask * cardAlpha);
+      stageCardColor = mix(stageCardColor, eqBackdrop, eqMask);
       stageAlpha = max(stageAlpha, eqMask * cardAlpha);
     }
   }
 
   float n1 = hash12(px + fract(uTime) * 17.0);
   float n2 = hash12(px * 1.37 + fract(uTime) * 31.0);
-  col += (n1 - n2) * (2.2 / 255.0);
   if (uStageOnlyPass > 0.5) {
-    float alpha = clamp(stageAlpha, 0.0, 1.0);
-    outColor = vec4(clamp(col, 0.0, 1.0) * alpha, alpha);
+    if (uLrcMode < 0.5) {
+      float cardCoverage = clamp(stageCardCoverage, 0.0, 1.0);
+      float insideAlpha = cardCoverage * cardAlpha;
+      float shadowAlpha = clamp(stageShadowAmount, 0.0, 1.0) * cardAlpha * (1.0 - cardCoverage);
+      float alpha = insideAlpha + shadowAlpha * (1.0 - insideAlpha);
+      outColor = vec4(clamp(stageCardColor, 0.0, 1.0) * insideAlpha, alpha);
+    } else {
+      float alpha = clamp(stageAlpha, 0.0, 1.0);
+      outColor = vec4(clamp(stageCardColor, 0.0, 1.0) * alpha, alpha);
+    }
   } else {
+    col += (n1 - n2) * (2.2 / 255.0);
     outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
   }
 }

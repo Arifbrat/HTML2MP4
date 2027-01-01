@@ -146,14 +146,15 @@ class FxOverlayRenderer(private val context: Context) {
         timeSec: Double,
         config: ExportConfig,
         sequenceDurationSec: Double,
-        outroStartAt: Double = max(0.0, sequenceDurationSec - ExactTimeline.OUTRO_DUR)
+        outroStartAt: Double = max(0.0, sequenceDurationSec - ExactTimeline.OUTRO_DUR),
+        hasLrc: Boolean = false
     ): StageTransform {
         if (config.fxIntroEnabled && timeSec < ExactTimeline.INTRO_DUR + ExactTimeline.INTRO_DISSOLVE_DUR) {
             return StageTransform(scale = introStageScale(timeSec))
         }
         if (!config.fxIntroEnabled && timeSec < ExactTimeline.FALLBACK_INTRO_DUR) {
             val p = ExactTimeline.cubicBezier(timeSec / ExactTimeline.FALLBACK_INTRO_DUR, 0.18, 0.9, 0.26, 1.0)
-            val offsetStart = if (config.formatMode == VideoFormatMode.PORTRAIT_916) 12.0 else 10.0
+            val offsetStart = if (config.formatMode == VideoFormatMode.PORTRAIT_916 && !hasLrc) 12.0 else 10.0
             return StageTransform(
                 scale = (0.94 + 0.06 * p).toFloat(),
                 offsetYCss = (offsetStart * (1.0 - p)).toFloat(),
@@ -220,6 +221,7 @@ class FxOverlayRenderer(private val context: Context) {
         if (swellP > 0.01) {
             val rSw = max(8f, (md * (0.28 + (1.0 - swellP) * 0.22)).toFloat())
             fill.xfermode = screenXfer
+            fill.color = Color.WHITE
             fill.shader = RadialGradient(
                 cx, cy, rSw,
                 intArrayOf(
@@ -232,6 +234,7 @@ class FxOverlayRenderer(private val context: Context) {
                 Shader.TileMode.CLAMP
             )
             canvas.drawCircle(cx, cy, rSw, fill)
+            fill.color = Color.WHITE
             fill.shader = null
             fill.xfermode = null
         }
@@ -321,6 +324,7 @@ class FxOverlayRenderer(private val context: Context) {
                 canvas.drawCircle(cx, cy, r, clear)
                 val rimAlpha = smooth(0.05, 0.30, closeP) * (1.0 - smooth(0.88, 1.0, closeP))
                 if (rimAlpha > 0.005) {
+                    line.color = Color.WHITE
                     line.shader = null
                     line.style = Paint.Style.STROKE
                     line.color = withAlpha(bright, rimAlpha)
@@ -341,6 +345,7 @@ class FxOverlayRenderer(private val context: Context) {
 
         val blk = smoother(3.30, ExactTimeline.OUTRO_DUR, t)
         if (blk > 0.002) {
+            fill.color = Color.WHITE
             fill.shader = null
             fill.xfermode = null
             fill.color = withAlpha(Color.rgb(5, 8, 15), blk)
@@ -444,6 +449,7 @@ class FxOverlayRenderer(private val context: Context) {
         canvas.translate(-cx, -capCy)
 
         // Capsule aura
+        fill.color = Color.WHITE
         fill.shader = RadialGradient(
             cx, capCy, capW * 0.68f,
             intArrayOf(
@@ -455,9 +461,11 @@ class FxOverlayRenderer(private val context: Context) {
             Shader.TileMode.CLAMP
         )
         canvas.drawRect(cx - capW * 0.8f, capCy - capH * 1.4f, cx + capW * 0.8f, capCy + capH * 1.4f, fill)
+        fill.color = Color.WHITE
         fill.shader = null
 
         // Main capsule background with shadow
+        fill.color = Color.WHITE
         fill.shader = LinearGradient(
             r.left, r.top, r.right, r.bottom,
             intArrayOf(
@@ -470,6 +478,7 @@ class FxOverlayRenderer(private val context: Context) {
         )
         setCssShadow(fill, 34f, 0f, 14f, withAlpha(Color.BLACK, 0.62 * capAl), cssScale)
         canvas.drawRoundRect(r, capRad, capRad, fill)
+        fill.color = Color.WHITE
         fill.shader = null
         fill.clearShadowLayer()
 
@@ -477,6 +486,7 @@ class FxOverlayRenderer(private val context: Context) {
         val capClip = Path().apply { addRoundRect(r, capRad, capRad, Path.Direction.CW) }
         canvas.save()
         canvas.clipPath(capClip)
+        fill.color = Color.WHITE
         fill.shader = LinearGradient(
             0f, r.top, 0f, r.top + capH * 0.45f,
             intArrayOf(withAlpha(Color.WHITE, 0.16 * capAl), Color.TRANSPARENT),
@@ -484,6 +494,7 @@ class FxOverlayRenderer(private val context: Context) {
             Shader.TileMode.CLAMP
         )
         canvas.drawRect(r.left, r.top, r.right, r.top + capH * 0.45f, fill)
+        fill.color = Color.WHITE
         fill.shader = null
         drawCaustic(canvas, r, capCy, t, cream, capAl)
         canvas.restore()
@@ -491,6 +502,7 @@ class FxOverlayRenderer(private val context: Context) {
         // Capsule rim stroke
         line.style = Paint.Style.STROKE
         line.strokeWidth = 1.25f
+        line.color = Color.WHITE
         line.shader = LinearGradient(
             r.left, r.top, r.right, r.bottom,
             intArrayOf(
@@ -502,6 +514,7 @@ class FxOverlayRenderer(private val context: Context) {
             Shader.TileMode.CLAMP
         )
         canvas.drawRoundRect(r, capRad, capRad, line)
+        line.color = Color.WHITE
         line.shader = null
 
         // Search lens
@@ -561,6 +574,7 @@ class FxOverlayRenderer(private val context: Context) {
         val bRect = RectF(bx0, by0, bx0 + cap.btnW, by0 + cap.innerH)
 
         if (btnMorph < 0.99) {
+            fill.color = Color.WHITE
             fill.shader = LinearGradient(
                 bRect.left, bRect.top, bRect.right, bRect.bottom,
                 intArrayOf(
@@ -574,6 +588,7 @@ class FxOverlayRenderer(private val context: Context) {
                 withAlpha(accent, capAl * (0.45 + hoverP * 0.25) * (1.0 - btnMorph)), cssScale
             )
             canvas.drawRoundRect(bRect, bRad, bRad, fill)
+            fill.color = Color.WHITE
             fill.shader = null
             fill.clearShadowLayer()
         }
@@ -651,6 +666,7 @@ class FxOverlayRenderer(private val context: Context) {
         typingFlash: Boolean
     ) {
         val lR = diameter * 0.5f
+        fill.color = Color.WHITE
         fill.shader = null
         fill.color = withAlpha(Color.WHITE, 0.07 * alpha)
         canvas.drawCircle(cx, cy, lR, fill)
@@ -685,6 +701,7 @@ class FxOverlayRenderer(private val context: Context) {
         canvas.save()
         canvas.translate(sx, capCy)
         canvas.skew(-0.32f, 0f)
+        fill.color = Color.WHITE
         fill.shader = LinearGradient(
             -44f, 0f, 44f, 0f,
             intArrayOf(Color.TRANSPARENT, withAlpha(cream, 0.34 * alpha), Color.TRANSPARENT),
@@ -692,6 +709,7 @@ class FxOverlayRenderer(private val context: Context) {
             Shader.TileMode.CLAMP
         )
         canvas.drawRect(-44f, -capH, 44f, capH, fill)
+        fill.color = Color.WHITE
         fill.shader = null
         canvas.restore()
     }
@@ -709,6 +727,7 @@ class FxOverlayRenderer(private val context: Context) {
             val e = exp3(p).toFloat()
             val rw = cap.btnW * cap.capSc + e * 76f
             val rh = cap.innerH * cap.capSc + e * 52f
+            line.color = Color.WHITE
             line.shader = null
             line.color = withAlpha(bright, (1.0 - p) * spec[2] * endFade)
             line.strokeWidth = (spec[3] * (1.0 - p * 0.65)).toFloat()
@@ -723,6 +742,7 @@ class FxOverlayRenderer(private val context: Context) {
     private fun drawSparks(canvas: Canvas, cap: Capsule, t: Double, accent: Int, bright: Int, cssScale: Float) {
         val age = t - 2.28
         if (age <= 0.0 || age >= 0.85) return
+        fill.color = Color.WHITE
         fill.shader = null
         sparks.forEach { item ->
             if (age >= item.life) return@forEach
@@ -781,6 +801,7 @@ class FxOverlayRenderer(private val context: Context) {
 
         val baseY = cap.capCy + cap.rect.height() * 0.5f + 32f + lerp(12.0, 0.0, cIn).toFloat()
         val dw = min(cap.rect.width() * 0.34f, 112f) * cIn.toFloat()
+        fill.color = Color.WHITE
         fill.shader = LinearGradient(
             cx - dw * 0.5f, baseY - 17f, cx + dw * 0.5f, baseY - 17f,
             intArrayOf(Color.TRANSPARENT, withAlpha(bright, 0.45 * cAl), Color.TRANSPARENT),
@@ -788,6 +809,7 @@ class FxOverlayRenderer(private val context: Context) {
             Shader.TileMode.CLAMP
         )
         canvas.drawRect(cx - dw * 0.5f, baseY - 17f, cx + dw * 0.5f, baseY - 15.8f, fill)
+        fill.color = Color.WHITE
         fill.shader = null
 
         val fm = fill.fontMetrics
@@ -834,11 +856,13 @@ class FxOverlayRenderer(private val context: Context) {
             moveTo(0f, 0f); lineTo(0f, 20f); lineTo(5f, 15.6f); lineTo(8.5f, 23.2f)
             lineTo(11.4f, 21.8f); lineTo(8.1f, 14.4f); lineTo(14.2f, 14.4f); close()
         }
+        fill.color = Color.WHITE
         fill.shader = null
         fill.color = withAlpha(Color.rgb(248, 252, 255), curAl)
         setCssShadow(fill, 12f, 0f, 4f, withAlpha(Color.BLACK, 0.58 * curAl), cssScale)
         canvas.drawPath(path, fill)
         fill.clearShadowLayer()
+        line.color = Color.WHITE
         line.shader = null
         line.color = withAlpha(Color.rgb(6, 12, 24), 0.88 * curAl)
         line.strokeWidth = 1.45f
@@ -889,6 +913,7 @@ class FxOverlayRenderer(private val context: Context) {
                     val pt = point(lerp(tailP, progress, step / 14.0))
                     if (step == 0) path.moveTo(pt.first, pt.second) else path.lineTo(pt.first, pt.second)
                 }
+                line.color = Color.WHITE
                 line.shader = LinearGradient(
                     tail.first, tail.second, head.first, head.second,
                     intArrayOf(Color.TRANSPARENT, withAlpha(accent, al * 0.42), withAlpha(col, al * 0.90)),
@@ -897,10 +922,12 @@ class FxOverlayRenderer(private val context: Context) {
                 )
                 line.strokeWidth = lerp(lw, lw * 0.48, progress).toFloat()
                 canvas.drawPath(path, line)
+                line.color = Color.WHITE
                 line.shader = null
             }
 
             val orbR = max(0.8f, lerp(r0, r1, expIn3(progress)).toFloat())
+            fill.color = Color.WHITE
             fill.shader = RadialGradient(
                 head.first, head.second, orbR * 3.0f,
                 intArrayOf(withAlpha(col, al * 0.55), withAlpha(accent, al * 0.16), Color.TRANSPARENT),
@@ -908,6 +935,7 @@ class FxOverlayRenderer(private val context: Context) {
                 Shader.TileMode.CLAMP
             )
             canvas.drawCircle(head.first, head.second, orbR * 3.0f, fill)
+            fill.color = Color.WHITE
             fill.shader = null
             fill.color = withAlpha(col, al * 0.98)
             canvas.drawCircle(head.first, head.second, orbR, fill)
@@ -954,6 +982,7 @@ class FxOverlayRenderer(private val context: Context) {
                 val ang = t * if (idx == 0) 2.4 else -1.8
                 val dx = cos(ang).toFloat() * radius
                 val dy = sin(ang).toFloat() * radius
+                line.color = Color.WHITE
                 line.shader = LinearGradient(
                     cx + dx, cy + dy, cx - dx, cy - dy,
                     intArrayOf(withAlpha(bright, alpha), withAlpha(accent, alpha * 0.55), withAlpha(bright, alpha * 0.90)),
@@ -961,6 +990,7 @@ class FxOverlayRenderer(private val context: Context) {
                     Shader.TileMode.CLAMP
                 )
             } else {
+                line.color = Color.WHITE
                 line.shader = null
                 line.color = withAlpha(w.col, alpha)
             }
@@ -968,6 +998,7 @@ class FxOverlayRenderer(private val context: Context) {
             if (!w.soft) setCssShadow(line, 16f, 0f, 0f, withAlpha(accent, alpha * 0.85), cssScale)
             canvas.drawCircle(cx, cy, radius, line)
             line.clearShadowLayer()
+            line.color = Color.WHITE
             line.shader = null
         }
         line.xfermode = null
@@ -982,12 +1013,14 @@ class FxOverlayRenderer(private val context: Context) {
         bright: Int,
         boost: Double
     ) {
+        fill.color = Color.WHITE
         fill.shader = null
         fill.xfermode = null
         canvas.drawColor(Color.rgb(4, 7, 14))
         val md = max(width, height)
         val g1x = width * (0.28 + sin(time * 0.46) * 0.14).toFloat()
         val g1y = height * (0.28 + cos(time * 0.40) * 0.10).toFloat()
+        fill.color = Color.WHITE
         fill.shader = RadialGradient(
             g1x, g1y, md * (0.56 + boost * 0.14).toFloat(),
             intArrayOf(withAlpha(accent, 0.28 + boost * 0.20), withAlpha(accent, 0.08), Color.TRANSPARENT),
@@ -998,6 +1031,7 @@ class FxOverlayRenderer(private val context: Context) {
 
         val g2x = width * (0.74 + cos(time * 0.42) * 0.14).toFloat()
         val g2y = height * (0.72 + sin(time * 0.36) * 0.11).toFloat()
+        fill.color = Color.WHITE
         fill.shader = RadialGradient(
             g2x, g2y, md * (0.52 + boost * 0.12).toFloat(),
             intArrayOf(withAlpha(bright, 0.18 + boost * 0.16), Color.TRANSPARENT),
@@ -1005,6 +1039,7 @@ class FxOverlayRenderer(private val context: Context) {
             Shader.TileMode.CLAMP
         )
         canvas.drawRect(0f, 0f, width, height, fill)
+        fill.color = Color.WHITE
         fill.shader = null
 
         motes.forEach { m ->
@@ -1017,6 +1052,7 @@ class FxOverlayRenderer(private val context: Context) {
 
         val vigOuter = md * 0.80f
         val vigInnerStop = ((min(width, height) * 0.18f) / max(vigOuter, 1f)).coerceIn(0f, 0.9f)
+        fill.color = Color.WHITE
         fill.shader = RadialGradient(
             width * 0.5f, height * 0.5f, vigOuter,
             intArrayOf(Color.TRANSPARENT, Color.TRANSPARENT, withAlpha(Color.rgb(2, 4, 9), 0.74)),
@@ -1024,6 +1060,7 @@ class FxOverlayRenderer(private val context: Context) {
             Shader.TileMode.CLAMP
         )
         canvas.drawRect(0f, 0f, width, height, fill)
+        fill.color = Color.WHITE
         fill.shader = null
     }
 
@@ -1038,6 +1075,7 @@ class FxOverlayRenderer(private val context: Context) {
     ) {
         if (alpha <= 0.008) return
         line.style = Paint.Style.STROKE
+        line.color = Color.WHITE
         line.shader = LinearGradient(
             rect.left, rect.top, rect.right, rect.bottom,
             intArrayOf(withAlpha(bright, 0.90 * alpha), withAlpha(accent, 0.88 * alpha), withAlpha(bright, 0.82 * alpha)),
@@ -1048,6 +1086,7 @@ class FxOverlayRenderer(private val context: Context) {
         setCssShadow(line, 16f, 0f, 0f, withAlpha(accent, 0.78 * alpha), cssScale)
         canvas.drawRoundRect(rect, radius, radius, line)
         line.clearShadowLayer()
+        line.color = Color.WHITE
         line.shader = null
     }
 
@@ -1070,6 +1109,7 @@ class FxOverlayRenderer(private val context: Context) {
                 lineTo(lerp(bx.toDouble(), dx.toDouble(), p).toFloat(), lerp(by.toDouble(), dy.toDouble(), p).toFloat())
             }
         }
+        line.color = Color.WHITE
         line.shader = null
         line.color = color
         line.strokeWidth = 2.1f
