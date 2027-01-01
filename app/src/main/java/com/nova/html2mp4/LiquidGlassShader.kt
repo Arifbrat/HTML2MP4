@@ -243,6 +243,7 @@ class LiquidGlassShader {
         availableMusicSec: Double = Double.POSITIVE_INFINITY
     ) {
         check(initialized) { "LiquidGlassShader.initialize(context) çağırılmayıb." }
+        val frameConfig = config.forRenderTarget(width, height)
         GLES30.glViewport(0, 0, width, height)
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
         GLES30.glDisable(GLES30.GL_CULL_FACE)
@@ -281,19 +282,19 @@ class LiquidGlassShader {
             }
         }
 
-        val palette = if (config.themeMode == ThemeMode.ARCTIC) {
+        val palette = if (frameConfig.themeMode == ThemeMode.ARCTIC) {
             AccentPalette.ARCTIC
         } else {
             cachedAdaptivePalette ?: (MediaParsers.extractAccent(cover) ?: AccentPalette.ARCTIC)
                 .also { cachedAdaptivePalette = it }
         }
 
-        val classic = if (!hasLrc) PlayerLayout.computeClassic(width, height, config.formatMode) else null
-        val lrcLayout = if (hasLrc) PlayerLayout.computeLrc(width, height, config.formatMode, lyricRowCount) else null
+        val classic = if (!hasLrc) PlayerLayout.computeClassic(width, height, frameConfig.formatMode) else null
+        val lrcLayout = if (hasLrc) PlayerLayout.computeLrc(width, height, frameConfig.formatMode, lyricRowCount) else null
         val cssScale = classic?.cssScale ?: lrcLayout!!.cssScale
         val stageCenterX = classic?.stageCenterX ?: lrcLayout!!.stageCenterX
         val stageCenterY = classic?.stageCenterY ?: lrcLayout!!.stageCenterY
-        val fallbackIntro = isUnifiedFallbackIntro(config.fxIntroEnabled, timeSec)
+        val fallbackIntro = isUnifiedFallbackIntro(frameConfig.fxIntroEnabled, timeSec)
         val renderStageScale = if (fallbackIntro) 1f else stageScale.coerceIn(0.4f, 1.15f)
         val renderStageOffset = if (fallbackIntro) 0f else stageOffsetYCss
         val renderCardAlpha = if (fallbackIntro) 1f else cardAlpha.coerceIn(0f, 1f)
@@ -315,7 +316,7 @@ class LiquidGlassShader {
         uniform1("uFlipBgY", backgroundTextureFlipY(backgroundTextureId != 0))
         uniform1("uTime", timeSec.toFloat())
         GLES30.glUniform3f(loc("uAccent"), palette.vec[0], palette.vec[1], palette.vec[2])
-        uniform1("uVertical", if (config.formatMode == VideoFormatMode.PORTRAIT_916) 1f else 0f)
+        uniform1("uVertical", if (frameConfig.formatMode == VideoFormatMode.PORTRAIT_916) 1f else 0f)
         uniform1("uLrcMode", if (hasLrc) 1f else 0f)
         uniform1("uPlaying", smoothPlay)
         uniform1("uBass", features.bassEnergy.coerceIn(0f, 1f))
@@ -341,7 +342,7 @@ class LiquidGlassShader {
             uniform1("uScale", classic.shaderScale)
 
             val rAge = (timeSec - ExactTimeline.FALLBACK_RIPPLE_START).toFloat()
-            val fireRipple = !config.fxIntroEnabled && playing && rAge in 0f..2.2f
+            val fireRipple = !frameConfig.fxIntroEnabled && playing && rAge in 0f..2.2f
             GLES30.glUniform4f(
                 loc("uRipple"),
                 classic.playCenterX,
@@ -400,7 +401,7 @@ class LiquidGlassShader {
             drawUnifiedFallbackIntro(
                 width = width,
                 height = height,
-                config = config,
+                config = frameConfig,
                 timeSec = timeSec,
                 clipStartSec = clipStartSec,
                 lyricsVisible = lyricsVisible,
@@ -460,7 +461,7 @@ class LiquidGlassShader {
                 sequenceTimeSec = timeSec,
                 clipStartSec = clipStartSec,
                 lines = lrcLines,
-                formatMode = config.formatMode,
+                formatMode = frameConfig.formatMode,
                 visible = lyricsVisible,
                 accent = Color.rgb(palette.ar[0], palette.ar[1], palette.ar[2]),
                 lyricRowCount = lyricRowCount,
@@ -468,8 +469,8 @@ class LiquidGlassShader {
                 stageOffsetYCss = renderStageOffset,
                 cardAlpha = renderCardAlpha,
                 instantMode = instantLrc,
-                freezeTransitions = timeSec < (if (config.fxIntroEnabled) ExactTimeline.INTRO_DUR else ExactTimeline.FALLBACK_INTRO_DUR),
-                introDurationSec = if (config.fxIntroEnabled) ExactTimeline.INTRO_DUR else ExactTimeline.FALLBACK_INTRO_DUR
+                freezeTransitions = timeSec < (if (frameConfig.fxIntroEnabled) ExactTimeline.INTRO_DUR else ExactTimeline.FALLBACK_INTRO_DUR),
+                introDurationSec = if (frameConfig.fxIntroEnabled) ExactTimeline.INTRO_DUR else ExactTimeline.FALLBACK_INTRO_DUR
             )
         }
 
