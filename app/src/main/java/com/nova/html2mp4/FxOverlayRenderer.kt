@@ -537,15 +537,15 @@ class FxOverlayRenderer(private val context: Context) {
         val txtStartX = r.left + cap.pad + cap.lensD + if (cap.isVert) 9f else 13f
         val maxTW = (cap.btnX - if (cap.isVert) 8f else 12f) - txtStartX
         val handleStartSize = if (cap.isVert) 16f else 19f
-        fill.typeface = InterFonts.load(context, handleStartSize).bold
+        fill.typeface = ReferenceFonts.load().bold
         fill.textAlign = Paint.Align.LEFT
         var hPx = fitFont(handle, maxTW, handleStartSize, 9.2f)
         fill.textSize = hPx
-        fill.typeface = InterFonts.load(context, hPx).bold
+        fill.typeface = ReferenceFonts.load().bold
         while (fill.measureText(handle) > maxTW && hPx > 9.2f) {
             hPx = (hPx - 0.4f).coerceAtLeast(9.2f)
             fill.textSize = hPx
-            fill.typeface = InterFonts.load(context, hPx).bold
+            fill.typeface = ReferenceFonts.load().bold
         }
         val fm = fill.fontMetrics
         val textCenterOffset = -(fm.ascent + fm.descent) * 0.5f
@@ -622,14 +622,14 @@ class FxOverlayRenderer(private val context: Context) {
             val preTxt = "+ $followLbl"
             fill.textAlign = Paint.Align.CENTER
             val preStartSize = if (cap.isVert) 12.4f else 14f
-            fill.typeface = InterFonts.load(context, preStartSize).bold
+            fill.typeface = ReferenceFonts.load().bold
             var prePx = fitFont(preTxt, cap.btnW - 14f, preStartSize, 8.8f)
             fill.textSize = prePx
-            fill.typeface = InterFonts.load(context, prePx).bold
+            fill.typeface = ReferenceFonts.load().bold
             while (fill.measureText(preTxt) > cap.btnW - 14f && prePx > 8.8f) {
                 prePx = (prePx - 0.4f).coerceAtLeast(8.8f)
                 fill.textSize = prePx
-                fill.typeface = InterFonts.load(context, prePx).bold
+                fill.typeface = ReferenceFonts.load().bold
             }
             val preFm = fill.fontMetrics
             val preOffset = -(preFm.ascent + preFm.descent) * 0.5f
@@ -639,14 +639,14 @@ class FxOverlayRenderer(private val context: Context) {
         if (btnMorph > 0.01) {
             val doneAlpha = min(1.0, capAl) * btnMorph
             val doneStartSize = if (cap.isVert) 11.8f else 13.5f
-            fill.typeface = InterFonts.load(context, doneStartSize).bold
+            fill.typeface = ReferenceFonts.load().bold
             var donePx = fitFont(doneLbl, cap.btnW - 26f, doneStartSize, 8.6f)
             fill.textSize = donePx
-            fill.typeface = InterFonts.load(context, donePx).bold
+            fill.typeface = ReferenceFonts.load().bold
             while (fill.measureText(doneLbl) > cap.btnW - 26f && donePx > 8.6f) {
                 donePx = (donePx - 0.4f).coerceAtLeast(8.6f)
                 fill.textSize = donePx
-                fill.typeface = InterFonts.load(context, donePx).bold
+                fill.typeface = ReferenceFonts.load().bold
             }
             val doneFm = fill.fontMetrics
             val doneOffset = -(doneFm.ascent + doneFm.descent) * 0.5f
@@ -799,17 +799,17 @@ class FxOverlayRenderer(private val context: Context) {
         fill.textAlign = Paint.Align.CENTER
         var fPx = if (sb.isVert) 13.5f else 14.5f
         var lines: List<String> = emptyList()
-        fill.typeface = InterFonts.load(context, fPx).semiBold
+        fill.typeface = ReferenceFonts.load().semiBold
         while (fPx >= 10.5f) {
             fill.textSize = fPx
-            fill.typeface = InterFonts.load(context, fPx).semiBold
+            fill.typeface = ReferenceFonts.load().semiBold
             lines = wrap(clean, maxW, fill)
             val widest = lines.maxOfOrNull { fill.measureText(it) } ?: 0f
             if (widest <= maxW) break
             fPx -= 0.6f
         }
         fPx = max(10.5f, fPx)
-        fill.typeface = InterFonts.load(context, fPx).semiBold
+        fill.typeface = ReferenceFonts.load().semiBold
         fill.textSize = fPx
 
         val baseY = cap.capCy + cap.rect.height() * 0.5f + 32f + lerp(12.0, 0.0, cIn).toFloat()
