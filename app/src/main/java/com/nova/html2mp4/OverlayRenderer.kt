@@ -993,7 +993,7 @@ class OverlayRenderer(context: Context) {
         textPaint.isAntiAlias = true
         textPaint.isSubpixelText = true
         textPaint.textSize = layout.artistSize
-        textPaint.typeface = InterFonts.load(appContext, layout.artistSize / s).medium
+        textPaint.typeface = ReferenceFonts.load().medium
         textPaint.letterSpacing = -0.015f
         textPaint.color = Color.argb(209, 236, 242, 248) // rgba(236,242,248,.82)
         val artistDisplay = TextUtils.ellipsize(cfg.artist, textPaint, infoWidth, TextUtils.TruncateAt.END).toString()
@@ -1099,7 +1099,7 @@ class OverlayRenderer(context: Context) {
         textPaint.isAntiAlias = true
         textPaint.isSubpixelText = true
         textPaint.textSize = layout.artistSize
-        textPaint.typeface = InterFonts.load(appContext, layout.artistSize / s).regular
+        textPaint.typeface = ReferenceFonts.load().regular
         textPaint.color = Color.argb(189, 232, 240, 248) // var(--muted) rgba(232,240,248,.74)
         val artistDisplay = TextUtils.ellipsize(cfg.artist, textPaint, textMaxW, TextUtils.TruncateAt.END).toString()
         val artistFm = textPaint.fontMetrics
@@ -1134,7 +1134,7 @@ class OverlayRenderer(context: Context) {
         p.isSubpixelText = true
         p.color = Color.WHITE
         p.textSize = size
-        p.typeface = InterFonts.load(appContext, size / cssScale).bold
+        p.typeface = ReferenceFonts.load().bold
         p.letterSpacing = letterSpacing
         p.textAlign = Paint.Align.LEFT
         if (withShadow) {
@@ -1334,7 +1334,7 @@ class OverlayRenderer(context: Context) {
         p.isAntiAlias = true
         p.isSubpixelText = true
         p.textSize = timeSize
-        p.typeface = InterFonts.load(appContext, timeSize / s).regular
+        p.typeface = ReferenceFonts.load().regular
         p.fontFeatureSettings = "tnum"
         p.color = Color.argb(204, 232, 238, 246) // rgba(232,238,246,.80)
         val fm = p.fontMetrics
