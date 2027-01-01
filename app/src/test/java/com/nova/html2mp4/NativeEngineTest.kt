@@ -793,16 +793,15 @@ class NativeEngineTest {
     }
 
     @Test
-    fun interFontOpticalSizeIsRoundedAndCacheRemainsBoundedLru() {
-        assertEquals(14, InterFonts.cacheKey(14.01f))
-        assertEquals(14, InterFonts.cacheKey(14.04f))
-        assertEquals(14, InterFonts.cacheKey(14.06f))
-        assertEquals(14, InterFonts.cacheKey(14.49f))
-        assertEquals(15, InterFonts.cacheKey(14.50f))
-        assertEquals(32, InterFonts.cacheKey(60f))
-        assertEquals(14, InterFonts.cacheKey(Float.NaN))
+    fun referenceFontWeightsUseAndroidChromeSystemUiFamiliesAndBoundedCache() {
+        assertEquals(AndroidSystemFontSpec("sans-serif-light", 300), androidSystemFontSpec(300))
+        assertEquals(AndroidSystemFontSpec("sans-serif", 400), androidSystemFontSpec(400))
+        assertEquals(AndroidSystemFontSpec("sans-serif-medium", 500), androidSystemFontSpec(500))
+        assertEquals(AndroidSystemFontSpec("sans-serif-medium", 600), androidSystemFontSpec(600))
+        assertEquals(AndroidSystemFontSpec("sans-serif", 700), androidSystemFontSpec(700))
+        assertEquals(AndroidSystemFontSpec("sans-serif", 900), androidSystemFontSpec(1200))
 
-        val boundedCache = InterFontLruCache<String>(2)
+        val boundedCache = ReferenceTypefaceLruCache<String>(2)
         assertEquals("one", boundedCache.getOrPut(1) { "one" })
         assertEquals("two", boundedCache.getOrPut(2) { "two" })
         assertEquals("one", boundedCache.getOrPut(1) { "unused" })
@@ -811,19 +810,19 @@ class NativeEngineTest {
         assertEquals("one", boundedCache.getOrPut(1) { "unused" })
         assertEquals("three", boundedCache.getOrPut(3) { "unused" })
 
-        val roundedCache = InterFontLruCache<Any>(16)
+        val sharedCache = ReferenceTypefaceLruCache<Any>(1)
         var created = 0
-        val first = roundedCache.getOrPut(InterFonts.cacheKey(22.31f)) {
+        val first = sharedCache.getOrPut(0) {
             created++
             Any()
         }
-        val second = roundedCache.getOrPut(InterFonts.cacheKey(22.34f)) {
+        val second = sharedCache.getOrPut(0) {
             created++
             Any()
         }
         assertSame(first, second)
         assertEquals(1, created)
-        assertEquals(1, roundedCache.size())
+        assertEquals(1, sharedCache.size())
     }
 
     @Test
