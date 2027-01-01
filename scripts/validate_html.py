@@ -87,7 +87,7 @@ REQUIRED_MARKERS = {
     "PreviewAudioFeatureLoader.kt": (
         "PcmDecoderStream(",
         "decoded.resample(",
-        "isCanonicalFileWithinRoot",
+        "resolveSelectedMediaFile",
         "MAX_PREVIEW_CLIP_START_SEC",
     ),
     "ExportService.kt": (

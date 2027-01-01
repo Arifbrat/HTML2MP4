@@ -130,7 +130,7 @@ class OfflineExportEngine(
         val ptsUs: LongArray
     )
 
-    private class EglOutput(inputSurface: Surface) : AutoCloseable {
+    private class EglOutput(inputSurface: Surface, private val allowFboMirrorFallback: Boolean) : AutoCloseable {
         private val display: EGLDisplay = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
         private var eglContext: EGLContext = EGL14.EGL_NO_CONTEXT
         private var eglSurface: EGLSurface = EGL14.EGL_NO_SURFACE
@@ -183,18 +183,74 @@ class OfflineExportEngine(
             val previousPackAlignment = IntArray(1)
             GLES30.glGetIntegerv(GLES30.GL_PACK_ALIGNMENT, previousPackAlignment, 0)
             val rgba = ByteBuffer.allocateDirect(Math.multiplyExact(Math.multiplyExact(width, height), 4))
+            var framebufferMirrorUsed = false
+            var firstReadError = GLES30.GL_NO_ERROR
             try {
                 GLES30.glPixelStorei(GLES30.GL_PACK_ALIGNMENT, 1)
+                while (GLES30.glGetError() != GLES30.GL_NO_ERROR) Unit
                 GLES30.glReadPixels(0, 0, width, height, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, rgba)
-                val glError = GLES30.glGetError()
-                check(glError == GLES30.GL_NO_ERROR) {
-                    "Pre-codec glReadPixels alınmadı: GL error=0x${glError.toString(16)}"
+                firstReadError = GLES30.glGetError()
+                if (firstReadError != GLES30.GL_NO_ERROR) {
+                    check(allowFboMirrorFallback) {
+                        "Pre-codec glReadPixels alınmadı: GL error=0x${firstReadError.toString(16)}"
+                    }
+                    framebufferMirrorUsed = true
+                    val textures = IntArray(1)
+                    val framebuffers = IntArray(1)
+                    try {
+                        while (GLES30.glGetError() != GLES30.GL_NO_ERROR) Unit
+                        GLES30.glGenTextures(1, textures, 0)
+                        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textures[0])
+                        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_NEAREST)
+                        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_NEAREST)
+                        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+                        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+                        GLES30.glTexImage2D(
+                            GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, width, height, 0,
+                            GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, null
+                        )
+                        GLES30.glGenFramebuffers(1, framebuffers, 0)
+                        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, framebuffers[0])
+                        GLES30.glFramebufferTexture2D(
+                            GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0,
+                            GLES30.GL_TEXTURE_2D, textures[0], 0
+                        )
+                        check(GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER) == GLES30.GL_FRAMEBUFFER_COMPLETE) {
+                            "Pre-codec RGBA8 mirror framebuffer tam deyil."
+                        }
+                        GLES30.glBindFramebuffer(GLES30.GL_READ_FRAMEBUFFER, 0)
+                        GLES30.glBindFramebuffer(GLES30.GL_DRAW_FRAMEBUFFER, framebuffers[0])
+                        GLES30.glBlitFramebuffer(
+                            0, 0, width, height, 0, 0, width, height,
+                            GLES30.GL_COLOR_BUFFER_BIT, GLES30.GL_NEAREST
+                        )
+                        val blitError = GLES30.glGetError()
+                        check(blitError == GLES30.GL_NO_ERROR) {
+                            "Encoder surface RGBA8 FBO mirror alınmadı: GL error=0x${blitError.toString(16)}"
+                        }
+                        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, framebuffers[0])
+                        rgba.clear()
+                        GLES30.glReadPixels(0, 0, width, height, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, rgba)
+                        val mirrorReadError = GLES30.glGetError()
+                        check(mirrorReadError == GLES30.GL_NO_ERROR) {
+                            "RGBA8 FBO mirror glReadPixels alınmadı: GL error=0x${mirrorReadError.toString(16)}"
+                        }
+                    } finally {
+                        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+                        if (framebuffers[0] != 0) GLES30.glDeleteFramebuffers(1, framebuffers, 0)
+                        if (textures[0] != 0) GLES30.glDeleteTextures(1, textures, 0)
+                        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+                    }
                 }
             } finally {
+                GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
                 GLES30.glPixelStorei(
                     GLES30.GL_PACK_ALIGNMENT,
                     previousPackAlignment[0].takeIf { it > 0 } ?: 4
                 )
+            }
+            if (framebufferMirrorUsed) {
+                Log.w("HTML2MP4", "Pre-codec capture used the opt-in RGBA8 FBO mirror fallback.")
             }
 
             val pixels = IntArray(Math.multiplyExact(width, height))
@@ -550,7 +606,11 @@ class OfflineExportEngine(
             ?.ifEmpty { "manual" } ?: "manual"
         val preCodecCaptureEnabled = preCodecCapturePrefs?.getBoolean("precodec_rgba_enabled", false) == true
         try {
-            val outputEgl = EglOutput(inputSurface ?: throw IllegalStateException("Encoder input surface yoxdur."))
+            val outputEgl = EglOutput(
+                inputSurface ?: throw IllegalStateException("Encoder input surface yoxdur."),
+                allowFboMirrorFallback = preCodecCaptureEnabled &&
+                    preCodecCapturePrefs?.getBoolean("precodec_rgba_fbo_fallback", false) == true
+            )
             egl = outputEgl
             muxer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             shader.initialize(context)

@@ -63,7 +63,7 @@ The hook calls `glFinish()` and `glReadPixels(0, 0, width, height, GL_RGBA, GL_U
 
 Copy the captured PNGs into the scenario/size folders expected by `scripts/parity_scenarios.json`, capture matching Chromium screenshots at the exact same sequence timestamp, then run the batch comparison below. The separate `mp4_decoded_rgba` stage measures codec/output-path error and must not be conflated with pre-codec renderer parity.
 
-The hook currently reads the encoder EGL default framebuffer. If a device/driver cannot read that default framebuffer, the capture will report a GL readback error; an RGBA8 FBO fallback remains a device-specific follow-up rather than silently returning an invalid image. Do not alter production shader output or `Referans.html` to obtain the capture.
+The hook first reads the encoder EGL default framebuffer. On devices where that readback fails, an optional RGBA8 FBO mirror can be enabled in the same debuggable-only preferences with `precodec_rgba_fbo_fallback=true`. The fallback copies the encoder surface into an RGBA8 texture-backed framebuffer and retries the readback; if the driver also rejects the blit, the capture fails explicitly rather than writing invalid pixels. Do not alter production shader output or `Referans.html` to obtain the capture.
 
 ## Local, edge and region analysis
 
