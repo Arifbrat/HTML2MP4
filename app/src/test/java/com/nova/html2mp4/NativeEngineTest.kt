@@ -1305,6 +1305,25 @@ class NativeEngineTest {
     }
 
     @Test
+    fun explicitMp3ClipDecodesFromZeroButStopsAtRequestedPcmDuration() {
+        val policy = resolveAudioDecodePolicy(15.0, "audio/mpeg")
+
+        // MP3 must not seek into a VBR stream: clipStart=10s still decodes from 0:00.
+        assertTrue(policy.skipInitialSeek)
+        assertFalse(policy.measureFullTrackDuration)
+
+        val requestedSamples = 15L * ExactTimeline.AUDIO_SAMPLE_RATE
+        assertFalse(shouldStopAudioDecodeForClip(requestedSamples - 1L, requestedSamples, policy.measureFullTrackDuration))
+        assertTrue(shouldStopAudioDecodeForClip(requestedSamples, requestedSamples, policy.measureFullTrackDuration))
+        assertTrue(shouldStopAudioDecodeForClip(requestedSamples + 1L, requestedSamples, policy.measureFullTrackDuration))
+
+        val unknownDurationPolicy = resolveAudioDecodePolicy(0.0, "audio/mpeg")
+        assertTrue(unknownDurationPolicy.skipInitialSeek)
+        assertTrue(unknownDurationPolicy.measureFullTrackDuration)
+        assertFalse(shouldStopAudioDecodeForClip(requestedSamples, requestedSamples, unknownDurationPolicy.measureFullTrackDuration))
+    }
+
+    @Test
     fun motionMathSharedEasingsPreserveEndpointsAndMidpoints() {
         assertEquals(0.0, MotionMath.easeOutCubic(0.0), 0.0)
         assertEquals(1.0, MotionMath.easeOutCubic(1.0), 0.0)
