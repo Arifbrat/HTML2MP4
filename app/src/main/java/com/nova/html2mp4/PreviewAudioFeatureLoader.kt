@@ -98,16 +98,18 @@ internal class PreviewAudioFeatureLoader(context: Context) {
             require(selectedTrack >= 0) { "Seçilən faylda audio axını tapılmadı." }
             extractor.selectTrack(selectedTrack)
             val pcmStream = PcmDecoderStream(sourceRate, sourceChannels)
-            if (clipStartUs > 0L) {
+            val format = extractor.getTrackFormat(selectedTrack)
+            val mime = format.getString(MediaFormat.KEY_MIME)
+                ?: throw IllegalArgumentException("Audio MIME tipi müəyyən edilmədi.")
+            if (clipStartUs > 0L && !mime.equals("audio/mpeg", ignoreCase = true)) {
                 extractor.seekTo(max(0L, clipStartUs - 500_000L), MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
                 if (shouldRewindAudioSeek(clipStartUs, extractor.sampleTime)) {
                     Log.w("HTML2MP4", "Preview audio seek skipped the requested clip start; decoding from zero.")
                     extractor.seekTo(0L, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
                 }
+            } else if (clipStartUs > 0L) {
+                Log.i("HTML2MP4", "Preview MP3 clip starts after zero: decoding from source start for VBR timestamp accuracy.")
             }
-            val format = extractor.getTrackFormat(selectedTrack)
-            val mime = format.getString(MediaFormat.KEY_MIME)
-                ?: throw IllegalArgumentException("Audio MIME tipi müəyyən edilmədi.")
             decoder = MediaCodec.createDecoderByType(mime)
             decoder!!.configure(format, null, null, 0)
             decoder!!.start()
