@@ -887,7 +887,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
             renderer.updateConfig(buildConfig(false), lyrics)
             renderer.updateTime(previewTimeSec, previewPlaying)
         }
-        if (audioUri != null && mediaPlayer == null) runCatching { resetPreviewPlayer() }
+        if (audioUri != null && mediaPlayer == null) runCatching { resetPreviewPlayer(showError = false) }
         val requestedAnalysisDuration = readDurationSec()
         if (audioUri != null && requestedAnalysisDuration.isFinite() &&
             (requestedAnalysisDuration > 0.0 || previewTrackDurationSec > readClipStart())
@@ -2681,6 +2681,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
                         " · Təxmini qalan: " + if (eta >= 0L) formatDuration(eta) else "hesablanır"
                     showProgress(true)
                 } else {
+                    showProgress(false)
                     latestReport = "Tətbiq bağlandığı üçün əvvəlki ixrac dayandırılıb."
                     preferences.edit().putString("latestReport", latestReport).putString("export_state", ExportService.STATE_FAILED).apply()
                 }
@@ -2718,7 +2719,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
     private fun statusText(uri: Uri?, empty: String): TextView {
         val initial = if (uri == null) empty else displayName(uri)
         val status = text(initial, 12, MUTED)
-        if (uri != null) {
+        if (uri != null && uri != audioUri && uri != bgUri) {
             status.tag = uri
             mediaIoExecutor.execute {
                 val resolved = runCatching { mediaImportRepository.queryDisplayName(uri) }.getOrDefault(initial)
