@@ -2384,7 +2384,9 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 updateSeekBounds(computePreviewDurationSec())
                 if (safeAudio != null) {
                     val requestedDuration = readDurationSec()
-                    if (requestedDuration.isFinite()) {
+                    if (requestedDuration.isFinite() &&
+                        (requestedDuration > 0.0 || previewTrackDurationSec > readClipStart())
+                    ) {
                         scheduleAudioFeatureLoad(safeAudio, readClipStart(), requestedDuration)
                     }
                 }
