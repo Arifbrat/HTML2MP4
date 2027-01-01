@@ -484,8 +484,6 @@ class OfflineExportEngine(
     }
 
 
-    private fun MediaFormat.intOr(key: String, fallback: Int): Int =
-        if (containsKey(key)) runCatching { getInteger(key) }.getOrDefault(fallback) else fallback
 
     private fun loadCover(config: ExportConfig): Bitmap {
         config.coverUri?.let { return decodeImage(it, 1024) }
@@ -626,7 +624,7 @@ class OfflineExportEngine(
                         timeline.introActiveDur
                     )
                 } else 1
-                val transform = overlays.stageTransformAt(time, config, timeline)
+                val transform = overlays.stageTransformAt(time, config, timeline, hasLrc = hasLrc)
                 val overlay = overlays.renderFrame(
                     width = config.outputWidth,
                     height = config.outputHeight,

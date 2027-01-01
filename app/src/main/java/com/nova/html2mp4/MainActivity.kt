@@ -468,7 +468,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 }
             }
             surface.requestRender()
-            latch.await(500L, java.util.concurrent.TimeUnit.MILLISECONDS)
+            latch.await(75L, java.util.concurrent.TimeUnit.MILLISECONDS)
         }.onFailure {
             Log.w("HTML2MP4", "Could not synchronously release preview GL resources", it)
         }.getOrDefault(false)
@@ -745,8 +745,8 @@ class MainActivity : androidx.activity.ComponentActivity() {
         }
         startEdit = startField
         val stepRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val minusStep = pillButton("-0.01s") { changeStart(-0.01); updatePreviewConfig() }
-        val plusStep = pillButton("+0.01s") { changeStart(0.01); updatePreviewConfig() }
+        val minusStep = pillButton("-0.01s") {}
+        val plusStep = pillButton("+0.01s") {}
         installRepeatStep(minusStep, -0.01)
         installRepeatStep(plusStep, 0.01)
         stepRow.addView(minusStep, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(6) })
@@ -827,7 +827,9 @@ class MainActivity : androidx.activity.ComponentActivity() {
         }
         if (audioUri != null && mediaPlayer == null) runCatching { resetPreviewPlayer() }
         val requestedAnalysisDuration = readDurationSec()
-        if (audioUri != null && requestedAnalysisDuration.isFinite()) {
+        if (audioUri != null && requestedAnalysisDuration.isFinite() &&
+            (requestedAnalysisDuration > 0.0 || previewTrackDurationSec > readClipStart())
+        ) {
             scheduleAudioFeatureLoad(audioUri!!, readClipStart(), requestedAnalysisDuration)
         }
         if (isResumedState) resumePreviewSurface()
@@ -1201,7 +1203,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 val actualTrackDuration = previewTrackDurationSec
                 val fallbackTrackDuration = cfg.clipStartSec + max(if (cfg.clipDurationSec > 0.0) cfg.clipDurationSec else 30.0, 180.0)
                 val timeline = ExactTimeline(cfg, if (actualTrackDuration > 0.0) actualTrackDuration else fallbackTrackDuration)
-                val activePlaying = isPlayingNow && !timeline.isSilentTail(t)
+                val activePlaying = isPlayingNow && (listenOnlyMode || !timeline.isSilentTail(t))
 
                 val eq = if (activePlaying) {
                     val featureIndex = (t * ExactTimeline.FPS).toInt().coerceAtLeast(0)
@@ -1228,11 +1230,15 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 val transform = if (showLiveIdle || suppressFx) {
                     StageTransform()
                 } else {
-                    overlays.stageTransformAt(t, cfg, timeline)
+                    overlays.stageTransformAt(t, cfg, timeline, hasLrc = hasLrc)
                 }
 
                 // Use the same media-timeline easing as offline export; do not smooth twice.
-                playingSmoothValue = if (isPlayingNow) timeline.playingSmoothAt(t).toFloat() else 0f
+                playingSmoothValue = when {
+                    !isPlayingNow -> 0f
+                    listenOnlyMode -> 1f
+                    else -> timeline.playingSmoothAt(t).toFloat()
+                }
 
                 val overlay = overlays.renderFrame(
                     width = w,
@@ -1652,10 +1658,11 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 if (coverUri == null) {
                     coverBitmap = id3?.cover
                     previewRenderer?.setBitmaps(coverBitmap, bgBitmap)
+                } else {
+                    id3?.cover?.takeIf { !it.isRecycled && it !== coverBitmap && it !== bgBitmap }?.recycle()
                 }
                 startEdit?.setText("0:00.00")
                 if (startEdit == null) preferences.edit().putString("clipStart", "0:00.00").apply()
-                previewRenderer?.loadAudioFeatures(uri, 0.0, readDurationSec())
                 audioLabel?.setText(originalName)
                 resetPreviewPlayer()
                 updatePreviewConfig()
@@ -1812,6 +1819,10 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 currentPosition?.setText(formatTime(0.0))
                 updateSeekBounds(computePreviewDurationSec())
                 updateLiveSummary()
+                val analysisDuration = readDurationSec()
+                if (analysisDuration.isFinite() && (analysisDuration > 0.0 || previewTrackDurationSec > readClipStart())) {
+                    scheduleAudioFeatureLoad(uri, readClipStart(), analysisDuration)
+                }
                 if (previewStartPending) startPreviewPlayback()
             }
         }
@@ -1914,7 +1925,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
                     handler.post(previewTick)
                     return
                 }
-                val startMs = requestedTrackMs.coerceAtMost((knownDurationMs - 2L).coerceAtLeast(0L))
+                val startMs = if (knownDurationMs > 0L) requestedTrackMs.coerceAtMost((knownDurationMs - 2L).coerceAtLeast(0L)) else requestedTrackMs
                 player.seekTo(startMs, MediaPlayer.SEEK_CLOSEST)
                 previewSurface?.renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
                 player.setVolume(readVolume(), readVolume())
@@ -2042,7 +2053,6 @@ class MainActivity : androidx.activity.ComponentActivity() {
 
     private fun stopPreview() {
         pausePreview()
-        runCatching { mediaPlayer?.pause() }
     }
 
     private fun playSelectedPosition() {
@@ -2123,6 +2133,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 if (ExportService.isExporting) {
                     alreadyRunning = true
                 } else {
+                    startButton?.isEnabled = false
                     ContextCompat.startForegroundService(this, intent)
                 }
             }
@@ -2135,6 +2146,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
             progressText.text = "0%"
             progressDetail.text = "İxrac başladılır…"
         } catch (t: Throwable) {
+            startButton?.isEnabled = true
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             toast(t.message ?: "İxrac xidməti başladılmadı.")
         }
@@ -2153,8 +2165,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
         if (uri == null) return true
         if (!isAllowedMediaUriScheme(uri.scheme)) return false
         if (uri.scheme != "file") return true
-        val path = uri.path ?: return false
-        return isCanonicalFileWithinRoot(File(path), File(filesDir, "selected-media"))
+        return runCatching { resolveSelectedMediaFile(this, uri).isFile }.getOrDefault(false)
     }
 
     private fun isBackgroundVideoSource(localUri: Uri): Boolean =
@@ -2196,7 +2207,9 @@ class MainActivity : androidx.activity.ComponentActivity() {
         previewClipStartCacheSec = newClipStart
         previewTickConfig = updatedConfig
         previewRenderer?.updateConfig(updatedConfig, lyrics)
-        if (parsedConfig.clipDurationSec.isFinite()) {
+        if (parsedConfig.clipDurationSec.isFinite() &&
+            (clipDuration > 0.0 || previewTrackDurationSec > newClipStart)
+        ) {
             audioUri?.let { uri -> scheduleAudioFeatureLoad(uri, newClipStart, clipDuration) }
         }
         updateSeekBounds(computePreviewDurationSec())
@@ -2284,6 +2297,12 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 }
                 coverBitmap = restoredCover
                 bgBitmap = restoredBg
+                if (safeBg == null) {
+                    bgIsVideo = false
+                    preferences.edit().putBoolean("bgIsVideo", false).apply()
+                } else {
+                    bgIsVideo = savedBgIsVideo
+                }
                 lyrics = restoredLyrics
                 lrcStatus?.text = when {
                     safeLrc == null -> "LRC faylı seçilməyib."
@@ -2495,7 +2514,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
         }
         val effective = if (duration > 0.0) duration else max(0.0, trackDuration - start)
         val end = start + effective
-        val lineCount = lyrics.count { it.timeSec >= start && it.timeSec <= end }
+        val lineCount = lyrics.count { it.timeSec >= start - 0.05 && it.timeSec <= end }
         val shortTail = duration > 0.0 && trackDuration > 0.0 && trackDuration - start < duration
         summary.text = buildString {
             append("Musiqi hissəsi: ").append(formatTime(start)).append(" → ").append(formatTime(end))
@@ -2548,6 +2567,10 @@ class MainActivity : androidx.activity.ComponentActivity() {
     }
 
     private fun openExport(uri: Uri) {
+        if (uri.scheme != "content") {
+            toast("Yalnız MediaStore content:// video ünvanı açıla bilər.")
+            return
+        }
         val open = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "video/mp4")
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         runCatching { startActivity(open) }
