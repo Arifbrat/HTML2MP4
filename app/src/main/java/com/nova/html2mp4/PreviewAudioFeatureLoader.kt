@@ -22,6 +22,9 @@ import kotlin.math.max
 internal const val MAX_PREVIEW_CLIP_START_SEC = 36_000.0
 internal const val MAX_PREVIEW_DURATION_SEC = 600.0
 
+internal fun shouldPadPreviewAfterDecoderEos(requestedDurationSec: Double): Boolean =
+    requestedDurationSec.isFinite() && requestedDurationSec > 0.0
+
 internal fun effectivePreviewAnalysisDurationSec(
     requestedDurationSec: Double,
     trackDurationSec: Double,
@@ -199,7 +202,7 @@ internal class PreviewAudioFeatureLoader(context: Context) {
 
             // Match export's silent-tail behaviour: continue EQ analysis with zero
             // PCM until the full requested preview duration has been represented.
-            if (analysisDurationSec > 0.0) {
+            if (shouldPadPreviewAfterDecoderEos(analysisDurationSec)) {
                 while (nextSampleFrame < maxSamples) {
                     checkCancelled()
                     analyser.accept(0f, active = false)
