@@ -608,12 +608,7 @@ class BgVideoFrameReader(
         val created = MediaMetadataRetriever()
         try {
             if (uri.scheme == "file") {
-                val selectedRoot = java.io.File(appContext.filesDir, "selected-media")
-                val selectedFile = java.io.File(uri.path ?: throw IllegalArgumentException("Fon videosunun yolu tapılmadı."))
-                require(isCanonicalFileWithinRoot(selectedFile, selectedRoot)) {
-                    "file:// video URI-si yalnız tətbiqin selected-media qovluğundakı mövcud fayla aid ola bilər."
-                }
-                created.setDataSource(selectedFile.absolutePath)
+                created.setDataSource(resolveSelectedMediaFile(appContext, uri).absolutePath)
             } else {
                 created.setDataSource(appContext, uri)
             }

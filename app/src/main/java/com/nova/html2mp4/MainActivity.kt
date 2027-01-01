@@ -141,7 +141,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
         val lyrics: List<LyricLine> = emptyList()
     )
     private var previewSurfaceActive = false
-    private var isResumedState = false
+    @Volatile private var isResumedState = false
     private var activeTab = TAB_HOME
     private var mediaPlayer: MediaPlayer? = null
     @Volatile private var previewTrackDurationSec = 0.0
@@ -454,23 +454,36 @@ class MainActivity : androidx.activity.ComponentActivity() {
         super.onDestroy()
     }
 
-    private fun releasePreviewGlResources(): Boolean {
+    private fun releasePreviewGlResources(pauseAfterRelease: Boolean): Boolean {
         val surface = previewSurface ?: return true
         val renderer = previewRenderer ?: return true
         if (!previewSurfaceActive) return true
         val latch = java.util.concurrent.CountDownLatch(1)
         return runCatching {
             surface.queueEvent {
+                val releaseRequestedWhilePaused = !isResumedState
                 try {
-                    renderer.releaseOnGlThread()
+                    if (releaseRequestedWhilePaused) renderer.releaseOnGlThread()
                 } finally {
                     latch.countDown()
+                    if (pauseAfterRelease && releaseRequestedWhilePaused) {
+                        handler.post {
+                            // Never stop the EGL thread while its queued release event is pending.
+                            if (!isResumedState) {
+                                runCatching { surface.onPause() }
+                                if (previewSurface === surface) previewSurfaceActive = false
+                            }
+                        }
+                    }
                 }
             }
             surface.requestRender()
-            latch.await(75L, java.util.concurrent.TimeUnit.MILLISECONDS)
+            if (!latch.await(75L, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                Log.w("HTML2MP4", "Preview GL release was queued and will pause the EGL surface when the GL thread completes it.")
+            }
+            true
         }.onFailure {
-            Log.w("HTML2MP4", "Could not synchronously release preview GL resources", it)
+            Log.w("HTML2MP4", "Could not queue preview GL resource release", it)
         }.getOrDefault(false)
     }
 
@@ -498,11 +511,11 @@ class MainActivity : androidx.activity.ComponentActivity() {
     private fun pausePreviewSurface() {
         val surface = previewSurface
         if (surface != null && previewSurfaceActive) {
-            if (!releasePreviewGlResources()) {
-                Log.w("HTML2MP4", "Preview GL release did not finish within 500 ms before surface pause.")
+            if (!releasePreviewGlResources(pauseAfterRelease = true)) {
+                // Queueing failed, so stop the view and let EGL destroy the lost context.
+                runCatching { surface.onPause() }
+                previewSurfaceActive = false
             }
-            runCatching { surface.onPause() }
-            previewSurfaceActive = false
         }
     }
 
@@ -511,14 +524,12 @@ class MainActivity : androidx.activity.ComponentActivity() {
         val renderer = previewRenderer
         renderer?.cancelAudioAnalysis()
         renderer?.clearExternalBitmaps()
-        if (surface != null) {
-            if (renderer != null && previewSurfaceActive) {
-                runCatching {
-                    surface.queueEvent { renderer.releaseOnGlThread() }
-                    surface.requestRender()
-                }.onFailure { Log.w("HTML2MP4", "Could not queue preview renderer disposal", it) }
+        if (surface != null && renderer != null && previewSurfaceActive) {
+            if (!releasePreviewGlResources(pauseAfterRelease = true)) {
+                Log.w("HTML2MP4", "Preview surface disposal fell back to EGL context teardown.")
+                runCatching { surface.onPause() }
+                previewSurfaceActive = false
             }
-            if (previewSurfaceActive) runCatching { surface.onPause() }
         }
         previewSurfaceActive = false
         previewSurface = null
