@@ -22,6 +22,9 @@ import kotlin.math.max
 internal const val MAX_PREVIEW_CLIP_START_SEC = 36_000.0
 internal const val MAX_PREVIEW_DURATION_SEC = 600.0
 
+internal fun previewAnalysisMaxSamples(): Long =
+    MAX_PREVIEW_DURATION_SEC.toLong() * ExactTimeline.AUDIO_SAMPLE_RATE
+
 internal fun shouldPadPreviewAfterDecoderEos(requestedDurationSec: Double): Boolean =
     requestedDurationSec.isFinite() && requestedDurationSec > 0.0
 
@@ -66,8 +69,8 @@ internal class PreviewAudioFeatureLoader(context: Context) {
             ?.coerceAtMost(MAX_PREVIEW_DURATION_SEC) ?: 0.0
         val maxSamples = if (analysisDurationSec > 0.0) {
             (analysisDurationSec * ExactTimeline.AUDIO_SAMPLE_RATE).toLong()
-                .coerceIn(1L, MAX_PREVIEW_DURATION_SEC.toLong() * ExactTimeline.AUDIO_SAMPLE_RATE)
-        } else Long.MAX_VALUE
+                .coerceIn(1L, previewAnalysisMaxSamples())
+        } else previewAnalysisMaxSamples()
         val decoderInfo = MediaCodec.BufferInfo()
         val decodeGuard = PcmDecodeTimeoutGuard(totalTimeoutMs = 180_000L, inactivityTimeoutMs = 60_000L)
 
@@ -213,8 +216,8 @@ internal class PreviewAudioFeatureLoader(context: Context) {
                 }
             }
             appendReadyFrames()
-            if (analysisDurationSec >= MAX_PREVIEW_DURATION_SEC) {
-                Log.i("HTML2MP4", "Preview EQ analysis is capped at 10 minutes to keep memory bounded.")
+            if (nextSampleFrame >= maxSamples) {
+                Log.i("HTML2MP4", "Preview EQ analysis reached its 10-minute sample ceiling to keep memory bounded.")
             }
             if (nextSampleFrame % (ExactTimeline.AUDIO_SAMPLE_RATE / ExactTimeline.FPS) != 0L) {
                 features += analyser.finishFrame()
