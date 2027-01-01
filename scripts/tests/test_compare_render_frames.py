@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from PIL import Image, ImageDraw
 
-from compare_render_frames import compare_images
+from compare_render_frames import compare_images, json_safe
 
 
 class CompareRenderFramesTests(unittest.TestCase):
@@ -19,6 +19,12 @@ class CompareRenderFramesTests(unittest.TestCase):
         self.assertEqual(0, metrics["changed_pixels"])
         self.assertTrue(metrics["psnr_db"] == float("inf"))
         self.assertAlmostEqual(1.0, metrics["ssim_global"], places=8)
+
+    def test_json_safe_converts_infinite_metrics_before_strict_json_encoding(self) -> None:
+        safe = json_safe({"perfect": float("inf"), "nested": [float("-inf"), float("nan"), 1.5]})
+        self.assertEqual("Infinity", safe["perfect"])
+        self.assertEqual("-Infinity", safe["nested"][0])
+        self.assertIsNone(safe["nested"][1])
 
     def test_single_changed_pixel_is_counted_without_resizing(self) -> None:
         reference = Image.new("RGBA", (8, 6), (0, 0, 0, 255))

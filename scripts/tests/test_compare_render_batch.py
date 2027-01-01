@@ -42,6 +42,22 @@ class CompareRenderBatchTests(unittest.TestCase):
             self.assertEqual(1, result["pairs"][0]["metrics"]["exact_changed_pixels"])
             self.assertTrue((diff_dir / "tiny_scene--8x6.png").is_file())
 
+    def test_alpha_only_difference_is_preserved_in_heatmap_png(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            reference = root / "precodec_rgba/chromium/tiny_scene/8x6.png"
+            native = root / "precodec_rgba/native/tiny_scene/8x6.png"
+            reference.parent.mkdir(parents=True)
+            native.parent.mkdir(parents=True)
+            Image.new("RGBA", (8, 6), (20, 30, 40, 255)).save(reference)
+            Image.new("RGBA", (8, 6), (20, 30, 40, 200)).save(native)
+            diff_dir = root / "diffs"
+            result = compare_batch(self.small_manifest(), root, "precodec_rgba", diff_dir=diff_dir)
+            self.assertEqual(1, result["aggregate"]["exact_changed_pixels"])
+            with Image.open(diff_dir / "tiny_scene--8x6.png") as heatmap:
+                self.assertEqual("RGBA", heatmap.mode)
+                self.assertEqual((0, 0, 0, 220), heatmap.getpixel((0, 0)))
+
     def test_missing_capture_pair_is_reported_as_incomplete(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             result = compare_batch(self.small_manifest(), Path(temporary), "precodec_rgba")
@@ -61,7 +77,7 @@ class CompareRenderBatchTests(unittest.TestCase):
                          "max_channel_error": 0, "ssim_global": 1.0, "ssim_local_min": 1.0,
                          "ssim_local_mean": 1.0, "edge_mae": 0.0}},
         ]
-        result = aggregate_metrics(pairs, channels=4)
+        result = aggregate_metrics(pairs)
         self.assertEqual(16, result["total_pixels"])
         self.assertEqual(1, result["exact_changed_pixels"])
         self.assertEqual(1, result["exact_match_frames"])

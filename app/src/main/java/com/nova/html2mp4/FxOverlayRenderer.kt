@@ -55,6 +55,9 @@ data class StageTransform(
     val blurPx: Float = 0f
 )
 
+internal fun fallbackIntroOffsetYCss(formatMode: VideoFormatMode, hasLrc: Boolean): Double =
+    if (formatMode == VideoFormatMode.PORTRAIT_916 && !hasLrc) 12.0 else 10.0
+
 internal fun resolveOutroStartAt(sequenceDurationSec: Double, timelineOutroStartAt: Double): Double =
     timelineOutroStartAt.takeIf {
         it.isFinite() && it >= 0.0 && it <= sequenceDurationSec
@@ -154,7 +157,7 @@ class FxOverlayRenderer(private val context: Context) {
         }
         if (!config.fxIntroEnabled && timeSec < ExactTimeline.FALLBACK_INTRO_DUR) {
             val p = ExactTimeline.cubicBezier(timeSec / ExactTimeline.FALLBACK_INTRO_DUR, 0.18, 0.9, 0.26, 1.0)
-            val offsetStart = if (config.formatMode == VideoFormatMode.PORTRAIT_916 && !hasLrc) 12.0 else 10.0
+            val offsetStart = fallbackIntroOffsetYCss(config.formatMode, hasLrc)
             return StageTransform(
                 scale = (0.94 + 0.06 * p).toFloat(),
                 offsetYCss = (offsetStart * (1.0 - p)).toFloat(),
