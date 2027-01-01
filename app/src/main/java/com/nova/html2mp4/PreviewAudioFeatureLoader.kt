@@ -33,7 +33,7 @@ internal fun effectivePreviewAnalysisDurationSec(
     } else if (trackDurationSec.isFinite() && trackDurationSec > 0.0) {
         (trackDurationSec - safeStart).coerceAtLeast(0.0)
     } else {
-        MAX_PREVIEW_DURATION_SEC
+        0.0
     }
     return requested.coerceIn(0.0, MAX_PREVIEW_DURATION_SEC)
 }
@@ -60,9 +60,11 @@ internal class PreviewAudioFeatureLoader(context: Context) {
         val clipStartUs = (clipStartSec.takeIf { it.isFinite() }?.coerceIn(0.0, MAX_PREVIEW_CLIP_START_SEC) ?: 0.0)
             .times(1_000_000.0).toLong()
         val analysisDurationSec = durationSec.takeIf { it.isFinite() && it > 0.0 }
-            ?.coerceAtMost(MAX_PREVIEW_DURATION_SEC) ?: MAX_PREVIEW_DURATION_SEC
-        val maxSamples = (analysisDurationSec * ExactTimeline.AUDIO_SAMPLE_RATE).toLong()
-            .coerceIn(1L, MAX_PREVIEW_DURATION_SEC.toLong() * ExactTimeline.AUDIO_SAMPLE_RATE)
+            ?.coerceAtMost(MAX_PREVIEW_DURATION_SEC) ?: 0.0
+        val maxSamples = if (analysisDurationSec > 0.0) {
+            (analysisDurationSec * ExactTimeline.AUDIO_SAMPLE_RATE).toLong()
+                .coerceIn(1L, MAX_PREVIEW_DURATION_SEC.toLong() * ExactTimeline.AUDIO_SAMPLE_RATE)
+        } else Long.MAX_VALUE
         val decoderInfo = MediaCodec.BufferInfo()
         val decodeGuard = PcmDecodeTimeoutGuard(totalTimeoutMs = 180_000L, inactivityTimeoutMs = 60_000L)
 
@@ -197,12 +199,14 @@ internal class PreviewAudioFeatureLoader(context: Context) {
 
             // Match export's silent-tail behaviour: continue EQ analysis with zero
             // PCM until the full requested preview duration has been represented.
-            while (nextSampleFrame < maxSamples) {
-                checkCancelled()
-                analyser.accept(0f, active = false)
-                nextSampleFrame++
-                if (nextSampleFrame % (ExactTimeline.AUDIO_SAMPLE_RATE / ExactTimeline.FPS) == 0L) {
-                    appendReadyFrames()
+            if (analysisDurationSec > 0.0) {
+                while (nextSampleFrame < maxSamples) {
+                    checkCancelled()
+                    analyser.accept(0f, active = false)
+                    nextSampleFrame++
+                    if (nextSampleFrame % (ExactTimeline.AUDIO_SAMPLE_RATE / ExactTimeline.FPS) == 0L) {
+                        appendReadyFrames()
+                    }
                 }
             }
             appendReadyFrames()
