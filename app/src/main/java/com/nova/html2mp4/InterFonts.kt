@@ -2,6 +2,7 @@ package com.nova.html2mp4
 
 import android.content.Context
 import android.graphics.Typeface
+import android.util.Log
 import java.util.LinkedHashMap
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -55,6 +56,7 @@ internal class InterFontLruCache<T : Any>(private val maxEntries: Int = 16) {
 }
 
 object InterFonts {
+    private const val TAG = "HTML2MP4-InterFonts"
     private const val FONT_ASSET = "fonts/Inter[opsz,wght].ttf"
     private val cache = InterFontLruCache<InterTypefaceSet>(16)
 
@@ -69,18 +71,25 @@ object InterFonts {
         return cache.getOrPut(key) {
             val inter = runCatching {
                 Typeface.createFromAsset(appContext.assets, FONT_ASSET)
+            }.onFailure {
+                Log.w(TAG, "Bundled Inter font could not be loaded; using system sans-serif.", it)
             }.getOrElse { Typeface.create("sans-serif", Typeface.NORMAL) }
 
             InterTypefaceSet { weight, fallback ->
-                val settings = String.format(Locale.US, "\"wght\" %d, \"opsz\" %d", weight, key)
+                val settings = String.format(Locale.US, "'wght' %d, 'opsz' %d", weight, key)
                 runCatching {
                     Typeface.Builder(appContext.assets, FONT_ASSET)
                         .setFontVariationSettings(settings)
                         .build()
-                }.recoverCatching {
-                    Typeface.create(inter, weight, false)
-                }.getOrElse {
-                    Typeface.create(fallback, Typeface.NORMAL)
+                }.getOrElse { builderError ->
+                    Log.w(TAG, "Typeface.Builder failed for bundled Inter; trying Typeface.create fallback.", builderError)
+                    runCatching {
+                        Typeface.create(inter, weight, false)
+                    }.onFailure {
+                        Log.w(TAG, "Inter weight fallback failed; using system $fallback.", it)
+                    }.getOrElse {
+                        Typeface.create(fallback, Typeface.NORMAL)
+                    }
                 }
             }
         }
