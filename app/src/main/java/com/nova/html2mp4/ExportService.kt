@@ -241,12 +241,14 @@ class ExportService : Service() {
             if (activeRun?.runId == run.runId) {
                 activeRun = null
                 isExporting = false
-                !run.stoppedByTimeout
+                true
             } else false
         }
         run.executor.shutdown()
         if (shouldStop) {
-            stopForeground(if (run.terminalStatusSent.get()) STOP_FOREGROUND_DETACH else STOP_FOREGROUND_REMOVE)
+            if (!run.stoppedByTimeout) {
+                stopForeground(if (run.terminalStatusSent.get()) STOP_FOREGROUND_DETACH else STOP_FOREGROUND_REMOVE)
+            }
             stopSelf(run.serviceStartId)
         }
     }
@@ -375,6 +377,11 @@ class ExportService : Service() {
                             )
                             notificationText = "İxrac tamamlandı"
                             notificationProgress = 100
+                        } else {
+                            // The MediaStore row is committed; let the worker finish constructing
+                            // its real report rather than replacing it with a generic timeout result.
+                            notificationText = "İxrac tamamlandı — hesabat hazırlanır"
+                            notificationProgress = 100
                         }
                     }
                     run.publicationInProgress -> {
@@ -413,7 +420,12 @@ class ExportService : Service() {
                     )
                 }
                 if (!run.workerStarted) run.workerExited = true
-                run.executor.shutdownNow()
+                // A committed/in-flight publication must not be interrupted by service teardown.
+                if (run.publicationCommitted || run.publicationInProgress) {
+                    run.executor.shutdown()
+                } else {
+                    run.executor.shutdownNow()
+                }
             }
         }
         run?.takeIf { it.workerExited }?.let(::finishRun)
