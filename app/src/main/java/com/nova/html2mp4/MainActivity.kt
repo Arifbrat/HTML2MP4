@@ -1666,8 +1666,8 @@ class MainActivity : androidx.activity.ComponentActivity() {
     }
 
     private fun discardPreparedSelection(localUri: Uri?, prepared: PreparedSelection?) {
-        localUri?.path?.let { path ->
-            runCatching { File(path).delete() }
+        localUri?.let { uri ->
+            runCatching { resolveSelectedMediaFile(this@MainActivity, uri).delete() }
         }
         prepared?.bitmap?.let { bitmap ->
             if (!bitmap.isRecycled && bitmap !== coverBitmap && bitmap !== bgBitmap) {
@@ -2293,7 +2293,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
         if (!isAllowedMediaUriScheme(uri.scheme)) return false
         return when (uri.scheme) {
             "file" -> runCatching { resolveSelectedMediaFile(this, uri).isFile }.getOrDefault(false)
-            // Provider IPC is deferred to restoreState()'s mediaIoExecutor.
+            // Do not perform provider IPC synchronously; async media consumers validate availability when opening the URI.
             "content" -> true
             else -> false
         }
@@ -2378,17 +2378,13 @@ class MainActivity : androidx.activity.ComponentActivity() {
         val savedBg = bgUri
         val savedLrc = lrcUri
         val savedBgIsVideo = bgIsVideo
-        val restoreTitleEdited = userEditedTitle
-        val restoreArtistEdited = userEditedArtist
         mediaIoExecutor.execute {
             val safeAudio = savedAudio.takeIf { isRestoredMediaUriValid(it) }
             val safeCover = savedCover.takeIf { isRestoredMediaUriValid(it) }
             val safeBg = savedBg.takeIf { isRestoredMediaUriValid(it) }
             val safeLrc = savedLrc.takeIf { isRestoredMediaUriValid(it) }
             val restoreCoverWasCleared = preferences.getBoolean("coverCleared", false)
-            val needsId3TitleArtist = !restoreTitleEdited || !restoreArtistEdited
-            val needsId3Cover = safeCover == null && !restoreCoverWasCleared
-            val id3 = if (safeAudio != null && (needsId3TitleArtist || needsId3Cover)) {
+            val id3 = if (safeAudio != null && safeCover == null && !restoreCoverWasCleared) {
                 runCatching { MediaParsers.readId3(this@MainActivity, safeAudio) }.getOrNull()
             } else null
             val restoredCover = if (safeCover != null) {
