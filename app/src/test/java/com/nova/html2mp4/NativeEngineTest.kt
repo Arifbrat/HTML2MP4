@@ -35,6 +35,9 @@ class NativeEngineTest {
         assertTrue(TimeFormat.parse("1:60:00").isNaN())
         assertTrue(TimeFormat.parse("0:00:60").isNaN())
         assertTrue(TimeFormat.parse("-0:10").isNaN())
+        assertTrue(TimeFormat.parse("1:61:03").isNaN())
+        assertTrue(TimeFormat.parse("1:60.00").isNaN())
+        assertTrue(TimeFormat.parse("-1:00").isNaN())
     }
 
     @Test
@@ -68,18 +71,12 @@ class NativeEngineTest {
         assertEquals(34f, LrcTextShadowStyle.DEPTH_BLUR_CSS_PX, 0.0001f)
         assertEquals(0.48f, LrcTextShadowStyle.DEPTH_ALPHA, 0.0001f)
         assertEquals(6f, LrcTextShadowStyle.DEPTH_OFFSET_Y_CSS_PX, 0.0001f)
-        assertFalse(lrcBlurUsesGaussianFbo(0.049f))
-        assertTrue(lrcBlurUsesGaussianFbo(0.05f))
-        assertEquals(171, lrcGlyphTexturePaddingPx(3f))
-        assertTrue(lrcGlyphTexturePaddingPx(3f) <= 180)
-    }
-
-    @Test
-    fun lrcBlurUsesSharpFastPathBelowThresholdAndGaussianFboAtThreshold() {
         assertFalse(lrcBlurUsesGaussianFbo(0f))
         assertFalse(lrcBlurUsesGaussianFbo(0.049f))
         assertTrue(lrcBlurUsesGaussianFbo(0.05f))
         assertTrue(lrcBlurUsesGaussianFbo(10f))
+        assertEquals(171, lrcGlyphTexturePaddingPx(3f))
+        assertTrue(lrcGlyphTexturePaddingPx(3f) <= 180)
     }
 
     @Test
@@ -559,16 +556,6 @@ class NativeEngineTest {
     }
 
     @Test
-    fun hoursFormattingAndMalformedTimeStringsAreHandled() {
-        assertEquals("1:00:00.00", TimeFormat.formatCentiseconds(3600.0))
-        assertEquals("2:03:04.56", TimeFormat.formatCentiseconds(7384.56))
-        assertTrue(TimeFormat.parse("1:2:3:4").isNaN())
-        assertTrue(TimeFormat.parse("1:61:03").isNaN())
-        assertTrue(TimeFormat.parse("1:60.00").isNaN())
-        assertTrue(TimeFormat.parse("-1:00").isNaN())
-    }
-
-    @Test
     fun previewClipStartLimitMatchesTheValidatedExportLimit() {
         assertEquals(36_000.0, MAX_PREVIEW_CLIP_START_SEC, 0.0)
         assertTrue(isValidExportClipStartSec(MAX_PREVIEW_CLIP_START_SEC))
@@ -646,6 +633,26 @@ class NativeEngineTest {
         assertTrue(shouldUsePreviousLrcLine(3, lines[0].timeSec, lines[3].timeSec, 3.05, 0.0, 2.15, 0.21))
         assertFalse(shouldUsePreviousLrcLine(3, lines[0].timeSec, lines[3].timeSec, 3.22, 0.0, 2.15, 0.21))
         assertEquals(3, lrcPreviousLineIndex(lines, 4, 4.2, 0.0, 2.15))
+    }
+
+    @Test
+    fun lrcPreviousLineIndexReturnsNullWhenFirstLyricStartsAfterClipStart() {
+        val lines = listOf(
+            LyricLine(2.0, "intro-hidden first"),
+            LyricLine(3.0, "active")
+        )
+        assertNull(lrcPreviousLineIndex(lines, 1, 3.05, 1.0, 2.15))
+    }
+
+    @Test
+    fun defaultCoverVignetteUsesTwoCircleGradientEndpoints() {
+        val stops = defaultCoverVignetteStopPositions()
+        assertEquals(2, stops.size)
+        assertEquals(0f, stops[0], 0f)
+        assertEquals(1f, stops[1], 0f)
+        val geometry = defaultCoverVignetteGeometry(1000)
+        assertEquals(140f, geometry[2], 0.0001f)
+        assertEquals(760f, geometry[5], 0.0001f)
     }
 
     @Test
