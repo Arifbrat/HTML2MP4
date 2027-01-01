@@ -13,7 +13,6 @@ import android.opengl.Matrix
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.LinkedHashMap
-import kotlin.math.atan
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max

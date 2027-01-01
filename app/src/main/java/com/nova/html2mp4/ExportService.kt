@@ -146,7 +146,7 @@ class ExportService : Service() {
                                     val accepted = activeRun?.runId == run.runId && !run.terminalStatusSent.get()
                                     if (accepted) sendStatus(STATE_PROGRESS, completed, total, detail, null, elapsed, eta)
                                     run.lastProgressAt = now
-                                    accepted
+                                    accepted && !run.stoppedByTimeout
                                 }
                                 if (shouldNotify) updateNotification(detail, percent)
                             }
@@ -318,7 +318,11 @@ class ExportService : Service() {
 
     private fun updateNotification(text: String, progress: Int?, finished: Boolean = false) {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        manager.notify(NOTIFICATION_ID, buildNotification(text, progress, finished))
+        runCatching {
+            manager.notify(NOTIFICATION_ID, buildNotification(text, progress, finished))
+        }.onFailure {
+            Log.w("HTML2MP4", "Export notification could not be updated.", it)
+        }
     }
 
     private fun sendStatus(

@@ -177,10 +177,6 @@ internal fun shouldSeekAudioClipStart(
     decodeEntireSourceForDuration: Boolean = false
 ): Boolean = clipStartUs > 0L && !decodeEntireSourceForDuration
 
-internal fun decodedPcmDurationSeconds(totalDecodedFrames: Long, sampleRate: Int): Double =
-    if (totalDecodedFrames <= 0L || sampleRate <= 0) 0.0
-    else totalDecodedFrames.toDouble() / sampleRate.toDouble()
-
 internal fun shouldRewindAudioSeek(clipStartUs: Long, landedSampleTimeUs: Long, toleranceUs: Long = 2_000_000L): Boolean =
     clipStartUs > 0L && (landedSampleTimeUs < 0L || landedSampleTimeUs > clipStartUs ||
         clipStartUs - landedSampleTimeUs > toleranceUs.coerceAtLeast(0L))
@@ -261,7 +257,7 @@ class AudioTrackProcessor(
             var primingOffsetSet = false
             var totalDecodedDurationSec = 0.0
             val clipStartUs = (timeline.safeClipStartSec * 1_000_000.0).toLong()
-            if (shouldSeekAudioClipStart(clipStartUs) && !decodeEntireSourceForDuration) {
+            if (shouldSeekAudioClipStart(clipStartUs, decodeEntireSourceForDuration)) {
                 try {
                     extractor.seekTo(
                         max(0L, clipStartUs - 500_000L),

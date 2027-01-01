@@ -242,6 +242,13 @@ def main() -> int:
             fail(name + " sabiti Referans.html ilə ExactTimeline.kt arasında fərqlənir.")
 
     media_parsers = (JAVA / "MediaParsers.kt").read_text(encoding="utf-8")
+    vignette_stops_match = re.search(
+        r"\\binternal\\s+fun\\s+defaultCoverVignetteStopPositions\\s*\\(\\s*\\)\\s*:\\s*FloatArray"
+        r"\\s*=\\s*floatArrayOf\\s*\\(\\s*0f\\s*,\\s*1f\\s*\\)",
+        media_parsers
+    )
+    if vignette_stops_match is None:
+        fail("defaultCoverVignetteStopPositions() must return floatArrayOf(0f, 1f).")
 
     def integer_product_constant(source: str, name: str) -> int:
         expression = r"([0-9]+[lL]?(?:\s*\*\s*[0-9]+[lL]?)*)"
@@ -295,6 +302,16 @@ def main() -> int:
         fail("Skip icon bars must explicitly restore Paint.Style.FILL after insetTopArc.")
 
     lrc_renderer = (JAVA / "LrcPerspectiveRenderer.kt").read_text(encoding="utf-8")
+    word_layer_start = lrc_renderer.find("fun drawWordLayer(")
+    word_layer_end = lrc_renderer.find(
+        "\\n                    // The high-cost diffuse shadow", word_layer_start + 1
+    )
+    word_layer_source = lrc_renderer[
+        word_layer_start:word_layer_end if word_layer_end >= 0 else len(lrc_renderer)
+    ]
+    if word_layer_start < 0 or word_layer_end < 0 or word_layer_source.count("scaleLrcGlyphOffset(") < 2:
+        fail("LRC drawWordLayer must scale both glyph offsets with scaleLrcGlyphOffset().")
+
     word_texture_start = lrc_renderer.find("private fun wordTexture(")
     word_texture_end = lrc_renderer.find("\n    private fun ", word_texture_start + 1)
     word_texture_source = lrc_renderer[word_texture_start:word_texture_end if word_texture_end >= 0 else len(lrc_renderer)]

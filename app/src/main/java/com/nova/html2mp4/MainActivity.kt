@@ -1473,12 +1473,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
                     )
                     val report = preferences.getString("report:" + row.first, null)
                     if (!report.isNullOrBlank()) card.addView(text(report, 11, MUTED), margin(0, 0, 0, 8))
-                    card.addView(pillButton("Videonu aç") {
-                        val open = Intent(Intent.ACTION_VIEW).setDataAndType(row.first, "video/mp4")
-                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        runCatching { startActivity(open) }
-                            .onFailure { toast("Video açmaq üçün uyğun tətbiq tapılmadı.") }
-                    })
+                    card.addView(pillButton("Videonu aç") { openExport(row.first) })
                     content.addView(card, margin(0, 0, 0, 10))
                 }
                 content.addView(pillButton("↻ Yenilə") { renderFiles(forceRefresh = true) }, margin(0, 12, 0, 0))
@@ -1559,8 +1554,8 @@ class MainActivity : androidx.activity.ComponentActivity() {
                     try {
                         val backgroundIsVideo = requestCode == PICK_BACKGROUND && isBackgroundVideoSource(localUri)
                         if (requestCode == PICK_BACKGROUND && !backgroundIsVideo) {
-                            val importedFile = File(localUri.path ?: "")
-                            if (importedFile.length() > 25L * 1024L * 1024L) {
+                            val importedFile = resolveSelectedMediaFile(this@MainActivity, localUri)
+                            if (importedFile.length() > MediaParsers.MAX_COVER_BYTES) {
                                 throw IOException("Arxa fon şəkli 25 MB-dan böyük ola bilməz.")
                             }
                         }

@@ -1289,14 +1289,6 @@ class NativeEngineTest {
     }
 
     @Test
-    fun decodedPcmFrameDurationIsIndependentOfNonZeroInitialPresentationTimestamp() {
-        assertEquals(1.0, decodedPcmDurationSeconds(44_100L, 44_100), 0.000001)
-        assertEquals(1.0, decodedPcmDurationSeconds(48_000L, 48_000), 0.000001)
-        assertEquals(0.0, decodedPcmDurationSeconds(0L, 48_000), 0.0)
-        assertEquals(0.0, decodedPcmDurationSeconds(12L, 0), 0.0)
-    }
-
-    @Test
     fun decodedPcmDurationAccumulatesAcrossSampleRateChanges() {
         val first = accumulateDecodedPcmDuration(0.0, 4_800, 48_000)
         val total = accumulateDecodedPcmDuration(first, 9_600, 96_000)

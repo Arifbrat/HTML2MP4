@@ -1165,8 +1165,8 @@ class OverlayRenderer(context: Context) {
             else -> dist
         }
         val scrolling = phase >= 3.12 && phase < 3.0 + dur
-        val layerTop = baseline + fm.ascent - 18f * cssScale
-        val layerBottom = baseline + fm.descent + 18f * cssScale
+        val layerTop = baseline + fm.ascent - 27f * cssScale
+        val layerBottom = baseline + fm.descent + 27f * cssScale
         val clipLeft = x - 2f * cssScale
         val clipRight = x + maxWidth
         val layer = c.saveLayer(clipLeft, layerTop, clipRight, layerBottom, null)

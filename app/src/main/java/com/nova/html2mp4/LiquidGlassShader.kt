@@ -262,6 +262,9 @@ class LiquidGlassShader {
         val useCustomBg = backgroundTextureId != 0 || background !== cover
         if (useCustomBg) {
             if (backgroundTextureId != 0) {
+                lastBackground = null
+                lastBgGen = -1
+                lastBgMaxEdge = 0
                 bgTexW = backgroundTextureWidth.coerceAtLeast(1).toFloat()
                 bgTexH = backgroundTextureHeight.coerceAtLeast(1).toFloat()
             } else {
