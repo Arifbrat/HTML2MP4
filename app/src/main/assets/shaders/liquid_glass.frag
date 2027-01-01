@@ -430,8 +430,11 @@ void main() {
       col = mix(col, panelCol, cardMask * cardAlpha);
     }
   } else if (uLrcMode >= 0.5) {
-    stageCardColor = drawLrcIslands(vec3(0.0), px, scenePx);
-    col = drawLrcIslands(col, px, scenePx);
+    if (uStageOnlyPass > 0.5) {
+      stageCardColor = drawLrcIslands(vec3(0.0), px, scenePx);
+    } else {
+      col = drawLrcIslands(col, px, scenePx);
+    }
     float lrcCs = max(uCssScale, 0.5);
     float artDistance = sdRoundedBox(scenePx - uLrcArtRect.xy, uLrcArtRect.zw, uLrcArtRad);
     float metaDistance = sdRoundedBox(scenePx - uLrcMetaRect.xy, uLrcMetaRect.zw, uLrcMetaRad);
@@ -455,7 +458,7 @@ void main() {
     stageShadowAmount = islandShadow;
     if (uUseBackdropBlur > 0.5) {
       float eqDistance = sdRoundedBox(px - uLrcEqRect.xy, uLrcEqRect.zw, uLrcEqRadius);
-      float eqMask = 1.0 - smoothstep(-aa, aa, eqDistance);
+      float eqMask = 1.0 - smoothstep(-0.9, 0.9, eqDistance);
       vec3 eqBackdrop = texture(uBackdropBlur12Tex, px / max(uRes, vec2(1.0))).rgb;
       col = mix(col, eqBackdrop, eqMask * cardAlpha);
       stageCardColor = mix(stageCardColor, eqBackdrop, eqMask);
@@ -463,8 +466,6 @@ void main() {
     }
   }
 
-  float n1 = hash12(px + fract(uTime) * 17.0);
-  float n2 = hash12(px * 1.37 + fract(uTime) * 31.0);
   if (uStageOnlyPass > 0.5) {
     float cardCoverage = clamp(stageCardCoverage, 0.0, 1.0);
     float insideAlpha = cardCoverage * cardAlpha;
@@ -472,6 +473,8 @@ void main() {
     float alpha = insideAlpha + shadowAlpha * (1.0 - insideAlpha);
     outColor = vec4(clamp(stageCardColor, 0.0, 1.0) * insideAlpha, alpha);
   } else {
+    float n1 = hash12(px + fract(uTime) * 17.0);
+    float n2 = hash12(px * 1.37 + fract(uTime) * 31.0);
     col += (n1 - n2) * (2.2 / 255.0);
     outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
   }
