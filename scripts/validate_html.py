@@ -243,7 +243,7 @@ def main() -> int:
 
     media_parsers = (JAVA / "MediaParsers.kt").read_text(encoding="utf-8")
     vignette_stops_match = re.search(
-        r"\\binternal\\s+fun\\s+defaultCoverVignetteStopPositions\\s*\\(\\s*\\)\\s*:\\s*FloatArray"
+        r"\binternal\s+fun\s+defaultCoverVignetteStopPositions\s*\(\s*\)\s*:\s*FloatArray"
         r"\\s*=\\s*floatArrayOf\\s*\\(\\s*0f\\s*,\\s*1f\\s*\\)",
         media_parsers
     )
@@ -304,7 +304,7 @@ def main() -> int:
     lrc_renderer = (JAVA / "LrcPerspectiveRenderer.kt").read_text(encoding="utf-8")
     word_layer_start = lrc_renderer.find("fun drawWordLayer(")
     word_layer_end = lrc_renderer.find(
-        "\\n                    // The high-cost diffuse shadow", word_layer_start + 1
+        "\n                    // The high-cost diffuse shadow", word_layer_start + 1
     )
     word_layer_source = lrc_renderer[
         word_layer_start:word_layer_end if word_layer_end >= 0 else len(lrc_renderer)
