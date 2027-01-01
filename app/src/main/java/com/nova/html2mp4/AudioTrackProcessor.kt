@@ -196,13 +196,6 @@ internal fun shouldSeekAudioClipStart(
     skipInitialSeek: Boolean = false
 ): Boolean = clipStartUs > 0L && !skipInitialSeek
 
-internal fun shouldDecodeFromBeginningForAccurateClip(
-    clipStartUs: Long,
-    mime: String,
-    decodeEntireSourceForDuration: Boolean
-): Boolean = decodeEntireSourceForDuration ||
-    (clipStartUs > 0L && mime.equals("audio/mpeg", ignoreCase = true))
-
 internal fun shouldRewindAudioSeek(clipStartUs: Long, landedSampleTimeUs: Long, toleranceUs: Long = 2_000_000L): Boolean =
     clipStartUs > 0L && (landedSampleTimeUs < 0L || landedSampleTimeUs > clipStartUs ||
         clipStartUs - landedSampleTimeUs > toleranceUs.coerceAtLeast(0L))
@@ -293,7 +286,7 @@ class AudioTrackProcessor(
             var primingOffsetSet = false
             var totalDecodedDurationSec = 0.0
             val clipStartUs = (timeline.safeClipStartSec * 1_000_000.0).toLong()
-            if (!skipInitialSeek && clipStartUs > 0L) {
+            if (shouldSeekAudioClipStart(clipStartUs, skipInitialSeek)) {
                 try {
                     extractor.seekTo(
                         max(0L, clipStartUs - 500_000L),
