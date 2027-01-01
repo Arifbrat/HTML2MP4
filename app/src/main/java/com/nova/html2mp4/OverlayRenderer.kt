@@ -1493,9 +1493,9 @@ class OverlayRenderer(context: Context) {
                 c.drawRoundRect(5f, 5.5f, 7f, 18.5f, 1f, 1f, p)
                 val tri = Path().apply {
                     moveTo(18.2f, 6.1f)
-                    appendSvgArc(this, 18.2f, 6.1f, 19.7f, 6.95f, 1f, sweepClockwise = false)
+                    appendSvgArc(this, 18.2f, 6.1f, 19.7f, 6.95f, 1f, sweepClockwise = true)
                     lineTo(19.7f, 17.05f)
-                    appendSvgArc(this, 19.7f, 17.05f, 18.2f, 17.9f, 1f, sweepClockwise = false)
+                    appendSvgArc(this, 19.7f, 17.05f, 18.2f, 17.9f, 1f, sweepClockwise = true)
                     lineTo(9.8f, 12.85f)
                     appendSvgArc(this, 9.8f, 12.85f, 9.8f, 11.15f, 1f, sweepClockwise = true)
                     close()
@@ -1505,9 +1505,9 @@ class OverlayRenderer(context: Context) {
                 c.drawRoundRect(17f, 5.5f, 19f, 18.5f, 1f, 1f, p)
                 val tri = Path().apply {
                     moveTo(5.8f, 6.1f)
-                    appendSvgArc(this, 5.8f, 6.1f, 4.3f, 6.95f, 1f, sweepClockwise = true)
+                    appendSvgArc(this, 5.8f, 6.1f, 4.3f, 6.95f, 1f, sweepClockwise = false)
                     lineTo(4.3f, 17.05f)
-                    appendSvgArc(this, 4.3f, 17.05f, 5.8f, 17.9f, 1f, sweepClockwise = true)
+                    appendSvgArc(this, 4.3f, 17.05f, 5.8f, 17.9f, 1f, sweepClockwise = false)
                     lineTo(14.2f, 12.85f)
                     appendSvgArc(this, 14.2f, 12.85f, 14.2f, 11.15f, 1f, sweepClockwise = false)
                     close()

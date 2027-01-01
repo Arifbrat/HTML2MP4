@@ -70,7 +70,7 @@ internal fun backgroundTextureFlipY(isHardwareVideo: Boolean): Float =
     if (isHardwareVideo) 0f else 1f
 
 internal fun gaussianBlurTapStep(sigmaTargetPx: Float): Float =
-    sigmaTargetPx.coerceAtLeast(0.5f) / 4f
+    min(1f, max(0.25f, 3f * sigmaTargetPx.coerceAtLeast(0f) / 144f))
 
 /**
  * Offline & preview GLES3 compositor matching the supplied HTML WebGL2 shader.

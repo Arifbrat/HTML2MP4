@@ -1147,10 +1147,10 @@ class NativeEngineTest {
             val dy = endY - startY
             return dx * (midY - startY) - dy * (midX - startX)
         }
-        val previousTop = svgArcGeometry(5.8f, 6.1f, 4.3f, 6.95f, 1f, sweepClockwise = true)
-        val nextTop = svgArcGeometry(18.2f, 6.1f, 19.7f, 6.95f, 1f, sweepClockwise = false)
-        val previousBottom = svgArcGeometry(4.3f, 17.05f, 5.8f, 17.9f, 1f, sweepClockwise = true)
-        val nextBottom = svgArcGeometry(19.7f, 17.05f, 18.2f, 17.9f, 1f, sweepClockwise = false)
+        val previousTop = svgArcGeometry(18.2f, 6.1f, 19.7f, 6.95f, 1f, sweepClockwise = true)
+        val nextTop = svgArcGeometry(5.8f, 6.1f, 4.3f, 6.95f, 1f, sweepClockwise = false)
+        val previousBottom = svgArcGeometry(19.7f, 17.05f, 18.2f, 17.9f, 1f, sweepClockwise = true)
+        val nextBottom = svgArcGeometry(4.3f, 17.05f, 5.8f, 17.9f, 1f, sweepClockwise = false)
         assertTrue(previousTop.sweepDegrees > 0f)
         assertTrue(previousBottom.sweepDegrees > 0f)
         assertTrue(nextTop.sweepDegrees < 0f)
