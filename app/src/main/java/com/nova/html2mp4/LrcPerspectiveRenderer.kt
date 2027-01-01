@@ -90,7 +90,11 @@ internal fun lrcPreviousLineIndex(
     // Keep the first intro-visible row as the previous row when the first post-intro
     // lyric becomes active, so the intro row exits instead of a hidden intermediate line.
     val previousWasHiddenByIntro = previousTime > clipStartSec && previousTime < introEnd
-    return if (previousWasHiddenByIntro && lyricTimeSec >= activeTime) 0 else activeIndex - 1
+    return if (previousWasHiddenByIntro && lyricTimeSec >= activeTime) {
+        if (lines[0].timeSec <= clipStartSec) 0 else null
+    } else {
+        activeIndex - 1
+    }
 }
 
 internal fun shouldUsePreviousLrcLine(
@@ -227,6 +231,8 @@ class LrcPerspectiveRenderer(private val context: Context) {
         val shadowTexture: Int,
         val sharpTexture: Int,
         val rawWidth: Float,
+        val sharpOffsetX: Float,
+        val sharpOffsetY: Float,
         val shadowBitmapWidth: Float,
         val shadowBitmapHeight: Float,
         val sharpBitmapWidth: Float,
@@ -576,12 +582,18 @@ class LrcPerspectiveRenderer(private val context: Context) {
                     )
                     Matrix.rotateM(parentModel, 0, glRotateX, 1f, 0f, 0f)
 
-                    fun drawWordLayer(textureId: Int, bitmapWidth: Float, bitmapHeight: Float) {
+                    fun drawWordLayer(
+                        textureId: Int,
+                        bitmapWidth: Float,
+                        bitmapHeight: Float,
+                        offsetX: Float = 0f,
+                        offsetY: Float = 0f
+                    ) {
                         Matrix.setIdentityM(childModel, 0)
                         Matrix.translateM(
                             childModel, 0,
-                            wordCenterX - blockCenterX,
-                            blockCenterY - rowCenterY,
+                            wordCenterX - blockCenterX + offsetX,
+                            blockCenterY - rowCenterY + offsetY,
                             z
                         )
                         Matrix.scaleM(
@@ -606,7 +618,8 @@ class LrcPerspectiveRenderer(private val context: Context) {
                         tex.shadowTexture, tex.shadowBitmapWidth, tex.shadowBitmapHeight
                     )
                     drawWordLayer(
-                        tex.sharpTexture, tex.sharpBitmapWidth, tex.sharpBitmapHeight
+                        tex.sharpTexture, tex.sharpBitmapWidth, tex.sharpBitmapHeight,
+                        tex.sharpOffsetX, tex.sharpOffsetY
                     )
                 }
                 cursorX += tex.rawWidth + space
@@ -738,7 +751,8 @@ class LrcPerspectiveRenderer(private val context: Context) {
         accent: Int
     ): WordTexture {
         val sizeKey = (size * 10f).toInt()
-        val key = "$word|$sizeKey|$accent|$padPx"
+        val shadowRasterScale = lrcShadowRasterScale(scale)
+        val key = "$word|$sizeKey|$accent|$padPx|${shadowRasterScale.toBits()}"
         cache.get(key)?.let { return it }
 
         paint.typeface = font
@@ -759,8 +773,7 @@ class LrcPerspectiveRenderer(private val context: Context) {
         val glyphBottom = max(metrics.descent, glyphBounds.bottom.toFloat())
         val sharpWidth = max(1, ceil(glyphRight - glyphLeft).toInt()) + sharpPad * 2
         val sharpHeight = max(1, ceil(glyphBottom - glyphTop).toInt()) + sharpPad * 2
-        // Rasterize the broad accent/depth shadows at 50% linear resolution.
-        val shadowRasterScale = lrcShadowRasterScale(scale)
+        // Rasterize the broad accent/depth shadows at a bounded linear resolution.
         val shadowBitmapWidth = max(1, ceil(shadowWidth * shadowRasterScale).toInt())
         val shadowBitmapHeight = max(1, ceil(shadowHeight * shadowRasterScale).toInt())
         val estimatedTextureBytes = Math.addExact(
@@ -806,6 +819,8 @@ class LrcPerspectiveRenderer(private val context: Context) {
             val shadowDrawX = (shadowWidth - rawWidth) * 0.5f
             val shadowBaseline = shadowHeight * 0.5f - (metrics.ascent + metrics.descent) * 0.5f
 
+            paint.maskFilter = null
+            paint.style = Paint.Style.FILL
             paint.color = Color.argb(
                 (LrcTextShadowStyle.ACCENT_GLOW_ALPHA * 255f).roundToInt(),
                 Color.red(accent), Color.green(accent), Color.blue(accent)
@@ -834,6 +849,8 @@ class LrcPerspectiveRenderer(private val context: Context) {
             sharp.setHasAlpha(true)
             sharp.setPremultiplied(true)
             val sharpCanvas = Canvas(sharp)
+            paint.maskFilter = null
+            paint.style = Paint.Style.FILL
             paint.color = Color.WHITE
             val sharpDrawX = sharpPad.toFloat() - glyphLeft
             val sharpBaseline = sharpPad.toFloat() - glyphTop
@@ -847,6 +864,7 @@ class LrcPerspectiveRenderer(private val context: Context) {
             throw error
         } finally {
             paint.maskFilter = null
+            paint.style = Paint.Style.FILL
             shadowBitmap?.let { if (!it.isRecycled) it.recycle() }
             sharpBitmap?.let { if (!it.isRecycled) it.recycle() }
         }
@@ -855,6 +873,8 @@ class LrcPerspectiveRenderer(private val context: Context) {
             shadowTexture = shadowTexture,
             sharpTexture = sharpTexture,
             rawWidth = rawWidth,
+            sharpOffsetX = (glyphLeft + glyphRight - rawWidth) * 0.5f,
+            sharpOffsetY = (metrics.ascent + metrics.descent - glyphTop - glyphBottom) * 0.5f,
             shadowBitmapWidth = shadowWidth.toFloat(),
             shadowBitmapHeight = shadowHeight.toFloat(),
             sharpBitmapWidth = sharpWidth.toFloat(),
