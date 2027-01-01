@@ -172,6 +172,25 @@ internal object AudioPcmMath {
  */
 private const val AUDIO_SOURCE_EOS_TIMEOUT_MS = 180_000L
 
+internal data class AudioDecodePolicy(
+    val skipInitialSeek: Boolean,
+    val measureFullTrackDuration: Boolean
+)
+
+internal fun resolveAudioDecodePolicy(clipDurationSec: Double, mime: String): AudioDecodePolicy {
+    val measureFullTrackDuration = clipDurationSec <= 0.0
+    return AudioDecodePolicy(
+        skipInitialSeek = measureFullTrackDuration || mime.equals("audio/mpeg", ignoreCase = true),
+        measureFullTrackDuration = measureFullTrackDuration
+    )
+}
+
+internal fun shouldStopAudioDecodeForClip(
+    samplesQueued: Long,
+    totalAudioSamples: Long,
+    measureFullTrackDuration: Boolean
+): Boolean = !measureFullTrackDuration && samplesQueued >= totalAudioSamples
+
 internal fun shouldSeekAudioClipStart(
     clipStartUs: Long,
     decodeEntireSourceForDuration: Boolean = false
@@ -257,13 +276,11 @@ class AudioTrackProcessor(
 
             val decoderInfo = MediaCodec.BufferInfo()
             val encoderInfo = MediaCodec.BufferInfo()
-            val decodeEntireSourceForDuration = shouldDecodeFromBeginningForAccurateClip(
-                clipStartUs = (timeline.safeClipStartSec * 1_000_000.0).toLong(),
-                mime = mime,
-                decodeEntireSourceForDuration = timeline.config.clipDurationSec <= 0.0
-            )
+            val decodePolicy = resolveAudioDecodePolicy(timeline.config.clipDurationSec, mime)
+            val skipInitialSeek = decodePolicy.skipInitialSeek
+            val measureFullTrackDuration = decodePolicy.measureFullTrackDuration
             if (mime.equals("audio/mpeg", ignoreCase = true) &&
-                timeline.safeClipStartSec > 0.0 && decodeEntireSourceForDuration
+                timeline.safeClipStartSec > 0.0
             ) {
                 Log.i(
                     "HTML2MP4",
@@ -276,7 +293,7 @@ class AudioTrackProcessor(
             var primingOffsetSet = false
             var totalDecodedDurationSec = 0.0
             val clipStartUs = (timeline.safeClipStartSec * 1_000_000.0).toLong()
-            if (shouldSeekAudioClipStart(clipStartUs, decodeEntireSourceForDuration)) {
+            if (!skipInitialSeek && clipStartUs > 0L) {
                 try {
                     extractor.seekTo(
                         max(0L, clipStartUs - 500_000L),
@@ -526,9 +543,12 @@ class AudioTrackProcessor(
                 }
                 drainEncoder(false)
                 if (!didWork) Thread.sleep(2)
-                // When duration is explicitly user-selected, stop once its PCM is ready.
-                // Otherwise keep decoding through EOS so the actual VBR track tail is measured.
-                if (!decodeEntireSourceForDuration && samplesQueued >= timeline.totalAudioSamples) {
+                // Explicit clips stop as soon as their requested PCM has been queued.
+                // Only an unspecified duration scans to source EOS for a full-track measurement.
+                if (shouldStopAudioDecodeForClip(
+                        samplesQueued, timeline.totalAudioSamples, measureFullTrackDuration
+                    )
+                ) {
                     decoderEos = true
                 }
             }
