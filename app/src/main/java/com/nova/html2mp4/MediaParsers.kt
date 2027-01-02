@@ -187,7 +187,7 @@ object MediaParsers {
         val text = decodeText(bytes)
         val offsetMs = offsetTag.find(text)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
         val result = ArrayList<LyricLine>()
-        val blankMarkers = ArrayList<Double>()
+        val blankMarkers = ArrayList<Double>() // Preserve empty timestamps for the single A11 vocal-gap selector.
         var lineCount = 0
         for (rawLine in text.lineSequence()) {
             lineCount++
