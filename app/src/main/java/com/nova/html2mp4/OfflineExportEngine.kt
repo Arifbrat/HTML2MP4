@@ -641,7 +641,7 @@ class OfflineExportEngine(
         var written = 0
         val pts = LongArray(timeline.totalFrames)
         val info = MediaCodec.BufferInfo()
-        val hasLrc = lyrics.isNotEmpty()
+        val hasLrc = lyrics.isNotEmpty() || lrcMusicNoteMarkers.isNotEmpty()
         val preCodecCapturePrefs = if ((context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
             context.getSharedPreferences("html2mp4_debug", Context.MODE_PRIVATE)
         } else null
