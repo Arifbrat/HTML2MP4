@@ -1803,7 +1803,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 lrcMusicNoteMarkers = prepared.musicNoteMarkers
                 lrcStatus?.setText(
                     if (lyrics.isEmpty() && lrcMusicNoteMarkers.isEmpty()) "LRC oxunmadı və ya boşdur."
-                    else "✓ " + lyrics.size + " sətir, " + restoredLrcDocument.musicNoteMarkers.size + " not marker oxundu — sözlü görünüş (#16) aktivdir"
+                    else "✓ " + lyrics.size + " sətir, " + lrcMusicNoteMarkers.size + " not marker oxundu — sözlü görünüş (#16) aktivdir"
                 )
                 updatePreviewConfig()
             }
