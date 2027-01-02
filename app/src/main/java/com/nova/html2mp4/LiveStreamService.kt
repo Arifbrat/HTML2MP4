@@ -13,9 +13,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.net.Uri
 import android.os.Build
-import android.os.Handler
 import android.os.IBinder
-import android.os.Looper
 import android.view.Surface
 import android.media.MediaExtractor
 import android.media.MediaFormat
@@ -23,7 +21,6 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.pedro.common.ConnectChecker
 import com.pedro.encoder.input.sources.audio.AudioFileSource
-import com.pedro.encoder.input.sources.audio.NoAudioSource
 import com.pedro.encoder.input.sources.video.NoVideoSource
 import com.pedro.library.generic.GenericStream
 import io.github.jwdeveloper.tiktok.api.live.LiveClient
@@ -66,7 +63,6 @@ class LiveStreamService : Service(), ConnectChecker {
     private var configuredSampleRate = 44_100
     private var configuredStereo = true
     private var currentAudioUri: Uri? = null
-    private val mainHandler = Handler(Looper.getMainLooper())
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -179,7 +175,7 @@ class LiveStreamService : Service(), ConnectChecker {
             null, android.graphics.Shader.TileMode.CLAMP)
         c.drawRect(0f, 0f, w, h, p)
         p.shader = null
-        p.color = Color.rgb(169, 245, 255); p.textSize = 29f; p.letterSpacingCompat()
+        p.color = Color.rgb(169, 245, 255); p.textSize = 29f
         c.drawText("NOVA / OSCILLOSCOPE", 54f, 76f, p)
         p.color = Color.rgb(255, 120, 144); p.textSize = 24f
         c.drawRoundRect(RectF(w - 210f, 42f, w - 54f, 92f), 12f, 12f, p)
@@ -230,8 +226,6 @@ class LiveStreamService : Service(), ConnectChecker {
         while (size > 28f && p.measureText(text) > maxWidth) { size -= 2f; p.textSize = size }
         return size
     }
-
-    private fun Paint.letterSpacingCompat() { letterSpacing = 0f }
 
     private fun setTrack(intent: Intent) {
         val uri = intent.getStringExtra(EXTRA_AUDIO_URI)?.let(Uri::parse) ?: return
