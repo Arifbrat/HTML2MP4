@@ -2,431 +2,456 @@
 <html lang="az">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#080b13">
-<title>NOVA · Premium Live Overlay Lab</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#090c13">
+<title>NOVA · 20 fərqli Live Player konsepti</title>
 <style>
-:root{color-scheme:dark;--bg:#080b13;--panel:#111827;--line:#26334a;--text:#f5f7fc;--muted:#95a2b8;--accent:#a9ceff}
+:root{color-scheme:dark;--bg:#090c13;--panel:#111827;--line:#263247;--txt:#f5f7fb;--muted:#9aa8bd}
 *{box-sizing:border-box}
-body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 50% -15%,#243755 0,#0d1422 42%,#080b13 100%);color:var(--text);font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+body{margin:0;background:radial-gradient(ellipse at 50% -18%,#293c58 0,#111a2a 42%,#090c13 100%);color:var(--txt);font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
 button{font:inherit}
-.app{max-width:1440px;margin:auto;padding:24px 20px 50px}
-header{display:flex;justify-content:space-between;align-items:flex-end;gap:18px;margin-bottom:20px}
-.kicker{font-size:10px;font-weight:900;letter-spacing:.25em;text-transform:uppercase;color:#9dc3ff}
-h1{font-size:clamp(26px,4vw,43px);line-height:1.02;letter-spacing:-.055em;margin:8px 0}
-.sub{max-width:760px;color:#9eabc0;font-size:13px;line-height:1.65}
-.count{border:1px solid #354863;border-radius:99px;padding:9px 14px;background:#17243a;color:#dceaff;font-size:11px;white-space:nowrap}
-.workspace{display:grid;grid-template-columns:minmax(360px,1.1fr) minmax(310px,.9fr);gap:20px;align-items:start}
-.panel{min-width:0;border:1px solid #25334b;background:linear-gradient(145deg,#151f31ee,#0d1421f2);border-radius:23px;padding:15px;box-shadow:0 20px 65px #0005}
-.panel-head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px}
-.panel-title{font-size:10px;font-weight:900;letter-spacing:.16em;text-transform:uppercase;color:#b4c5df}
-.panel-meta{font-size:10px;color:#8090a9}
-.preview-actions{display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin-bottom:12px}
-.pill{border:1px solid #34445f;background:#17243a;color:#dce8fb;border-radius:10px;padding:8px 11px;font-size:10px;font-weight:800;cursor:pointer}
-.pill[aria-pressed="true"]{background:#dceaff;color:#142035;border-color:#dceaff}
-.stage-wrap{display:flex;justify-content:center;align-items:center;min-height:330px;padding:3px 0}
-.stage{--c1:#101c30;--c2:#294a72;--c3:#a9d2ff;--mut:#b7c5d9;--ink:#f8fbff;position:relative;isolation:isolate;overflow:hidden;width:min(100%,390px);aspect-ratio:9/16;max-height:700px;border:1px solid #ffffff2b;border-radius:22px;padding:14px;display:grid;grid-template-rows:auto minmax(0,1fr);gap:11px;background:#0c1422;color:var(--ink);box-shadow:0 25px 70px #0009;transition:aspect-ratio .25s,width .25s,border-radius .25s}
+.app{max-width:1480px;margin:auto;padding:23px 18px 46px}
+header{display:flex;align-items:flex-end;justify-content:space-between;gap:20px;margin-bottom:18px}
+.kicker{font-size:9px;font-weight:950;letter-spacing:.27em;color:#a9caff;text-transform:uppercase}
+h1{margin:8px 0 7px;font-size:clamp(25px,4.3vw,44px);letter-spacing:-.06em;line-height:1}
+.subtitle{max-width:800px;color:#a4b0c4;font-size:12px;line-height:1.65}
+.counter{border:1px solid #3b4a60;background:#19263a;border-radius:100px;padding:9px 13px;font-size:10px;color:#dfebff;white-space:nowrap}
+.workspace{display:grid;grid-template-columns:minmax(350px,1.1fr) minmax(300px,.9fr);gap:18px;align-items:start}
+.panel{min-width:0;border:1px solid #29364c;background:linear-gradient(145deg,#151f30ed,#0d1420f4);border-radius:21px;padding:14px;box-shadow:0 20px 65px #0005}
+.panel-head{display:flex;justify-content:space-between;align-items:center;gap:9px;margin-bottom:11px}
+.panel-title{font-size:9px;font-weight:950;letter-spacing:.18em;text-transform:uppercase;color:#c4d2e8}
+.panel-meta{font-size:9px;color:#8594aa}
+.toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin-bottom:10px}
+.toggle,.action{border:1px solid #3a4c67;background:#19263a;color:#e9f1ff;border-radius:9px;padding:8px 10px;font-size:9px;font-weight:850;cursor:pointer}
+.toggle[aria-pressed="true"],.action.primary{background:#e0edff;color:#142239;border-color:#e0edff}
+.stage-wrap{display:flex;justify-content:center;align-items:center;min-height:230px}
+.stage{--bg1:#101a2b;--bg2:#29496f;--accent:#a9d5ff;--ink:#f7faff;--soft:#b8c6da;position:relative;isolation:isolate;overflow:hidden;contain:layout paint size;container-type:size;width:min(100%,400px);aspect-ratio:9/16;max-height:690px;padding:13px;border-radius:19px;border:1px solid #ffffff27;background:#0c1320;color:var(--ink);display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:9px;box-shadow:0 23px 65px #0009;transition:width .2s,aspect-ratio .2s}
 .stage:before,.stage:after{content:"";position:absolute;inset:0;z-index:-2;pointer-events:none}
-.stage:before{background:radial-gradient(ellipse at 75% 10%,var(--c2),transparent 48%),linear-gradient(155deg,var(--c1),#080b12 82%)}
-.stage:after{z-index:-1;opacity:.15;background-image:radial-gradient(#fff 0.7px,transparent .8px);background-size:19px 19px;mask-image:linear-gradient(to bottom,#000,transparent 82%)}
-.stage.landscape{width:100%;max-width:850px;aspect-ratio:16/9;max-height:none;padding:17px 19px;border-radius:20px}
-.topbar{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
-.brand{display:flex;align-items:center;gap:7px;font-size:9px;font-weight:950;letter-spacing:.17em;text-transform:uppercase;white-space:nowrap}
-.brand-mark{width:23px;height:23px;display:grid;place-items:center;border-radius:8px;background:linear-gradient(145deg,var(--c3),#ffffff);color:#101826;font-size:11px;box-shadow:0 0 18px color-mix(in srgb,var(--c3) 45%,transparent)}
-.live-tag{display:flex;align-items:center;gap:5px;padding:5px 8px;border:1px solid #ff6e8866;border-radius:7px;background:#6c17254d;color:#ffd9e0;font-size:8px;font-weight:950;letter-spacing:.13em}
-.live-dot{width:6px;height:6px;border-radius:50%;background:#ff607c;box-shadow:0 0 10px #ff607c}
-.metrics{display:flex;align-items:center;gap:9px;color:var(--mut);font-size:8px;font-variant-numeric:tabular-nums;white-space:nowrap}
-.metric b{color:var(--ink);font-size:9px;margin-left:3px}
-.main-grid{display:grid;grid-template-columns:1fr;grid-template-rows:auto auto;gap:10px;min-height:0}
-.playing-card,.queue-card,.community-card{border:1px solid #ffffff22;background:#ffffff0b;border-radius:15px;backdrop-filter:blur(12px);min-width:0}
-.playing-card{padding:12px;display:flex;flex-direction:column;justify-content:center;gap:10px;min-height:0;overflow:hidden}
-.cover-row{display:flex;align-items:center;gap:12px;min-width:0}
-.cover{position:relative;flex:0 0 112px;width:112px;aspect-ratio:1;border-radius:17px;display:grid;place-items:center;overflow:hidden;background:linear-gradient(145deg,var(--c2),var(--c3));box-shadow:0 12px 30px #0007}
-.cover:before{content:"";position:absolute;inset:7%;border:1px solid #ffffff66;border-radius:inherit}
-.cover:after{content:"";position:absolute;width:50%;height:50%;border-radius:50%;background:linear-gradient(145deg,#ffffff65,#0002);filter:blur(.2px)}
-.cover-symbol{position:relative;z-index:1;font-size:48px;font-weight:950;letter-spacing:-.12em;text-shadow:0 7px 20px #0007}
-.cover-orbit{position:absolute;inset:-16%;border:1px solid #ffffff66;border-radius:50%;transform:rotate(-25deg) scaleY(.4)}
-.song-info{min-width:0;flex:1}
-.label{font-size:7px;font-weight:950;letter-spacing:.2em;text-transform:uppercase;color:var(--mut);margin-bottom:6px}
-.song{font-size:clamp(19px,4vw,31px);line-height:1.02;letter-spacing:-.055em;margin:0;overflow-wrap:anywhere}
-.artist{font-size:10px;color:var(--mut);margin-top:6px}
-.requester{font-size:8px;color:var(--mut);margin-top:7px}
-.wave{height:21px;display:flex;align-items:center;gap:2px;margin-top:7px}
-.wave i{width:3px;height:var(--h);border-radius:6px;background:linear-gradient(to top,var(--c3),#fff);opacity:.9;animation:wave .65s ease-in-out infinite alternate;animation-delay:var(--d)}
+.stage:before{background:radial-gradient(ellipse at 68% 8%,var(--bg2),transparent 48%),linear-gradient(150deg,var(--bg1),#080b11 85%)}
+.stage:after{z-index:-1;opacity:.13;background-image:radial-gradient(#fff .7px,transparent .8px);background-size:18px 18px}
+.stage.landscape{width:min(100%,900px);max-width:900px;aspect-ratio:16/9;max-height:none;padding:13px 15px;border-radius:17px}
+.topbar{display:flex;align-items:center;justify-content:space-between;gap:7px;min-width:0}
+.brand{display:flex;align-items:center;gap:6px;min-width:0;font-size:8px;font-weight:950;letter-spacing:.17em;white-space:nowrap;text-transform:uppercase}
+.brand-icon{width:21px;height:21px;display:grid;place-items:center;border-radius:7px;background:var(--accent);color:#111a28;font-size:10px;font-weight:1000;flex:none}
+.live{display:flex;align-items:center;gap:5px;padding:4px 7px;border:1px solid #ff708266;border-radius:6px;background:#851b3040;color:#ffe0e6;font-size:7px;letter-spacing:.13em;font-weight:950;white-space:nowrap}
+.dot{width:5px;height:5px;background:#ff5977;border-radius:50%;box-shadow:0 0 9px #ff5977}
+.stats{display:flex;gap:8px;align-items:center;color:var(--soft);font-size:7px;white-space:nowrap}
+.stats b{color:var(--ink);font-size:8px;margin-left:2px}
+.composition{min-height:0;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;gap:8px}
+.hero{min-height:0;display:grid;grid-template-columns:minmax(0,.82fr) minmax(0,1.18fr);gap:11px;align-items:center;border:1px solid #ffffff22;border-radius:14px;background:#ffffff0c;padding:11px;backdrop-filter:blur(11px)}
+.art{width:100%;aspect-ratio:1;min-width:0;position:relative;display:grid;place-items:center;overflow:hidden;border-radius:16px;background:linear-gradient(140deg,var(--bg2),var(--accent));box-shadow:0 12px 25px #0006}
+.art:before{content:"";position:absolute;inset:7%;border:1px solid #ffffff66;border-radius:inherit}
+.art:after{content:"";position:absolute;width:48%;height:48%;border-radius:50%;background:linear-gradient(145deg,#ffffff77,#0001)}
+.art-symbol{z-index:1;font-size:clamp(25px,6vw,53px);font-weight:1000;letter-spacing:-.1em;text-shadow:0 6px 20px #0008}
+.track-info{min-width:0}
+.eyebrow{font-size:7px;letter-spacing:.2em;text-transform:uppercase;font-weight:950;color:var(--soft);margin-bottom:5px}
+.song{font-size:clamp(16px,3.3vw,29px);line-height:1.02;letter-spacing:-.055em;font-weight:950;margin:0;overflow-wrap:anywhere}
+.artist{margin-top:5px;font-size:9px;color:var(--soft)}
+.requester{margin-top:6px;font-size:7px;color:var(--soft)}
+.wave{height:20px;display:flex;align-items:center;gap:2px;margin-top:6px}
+.wave i{display:block;width:3px;flex:none;height:var(--h);border-radius:5px;background:linear-gradient(to top,var(--accent),#fff);opacity:.85;animation:wave .7s ease-in-out infinite alternate;animation-delay:var(--delay)}
 .stage.paused .wave i{animation-play-state:paused}
-@keyframes wave{from{transform:scaleY(.35);opacity:.45}to{transform:scaleY(1);opacity:1}}
-.progress{height:3px;border-radius:9px;background:#ffffff2a;overflow:hidden;margin-top:6px}
-.progress span{display:block;width:38%;height:100%;background:var(--c3);box-shadow:0 0 12px var(--c3)}
-.times{display:flex;justify-content:space-between;font-size:7px;color:var(--mut);margin-top:5px;font-variant-numeric:tabular-nums}
-.bottom-grid{display:grid;grid-template-columns:1fr 1fr;gap:9px;min-height:0}
-.queue-card,.community-card{padding:10px;overflow:hidden}
-.card-title{display:flex;align-items:center;justify-content:space-between;gap:7px;font-size:8px;font-weight:950;letter-spacing:.14em;text-transform:uppercase;color:var(--mut);margin-bottom:8px}
-.card-title small{font-size:7px;color:var(--mut);font-weight:700;letter-spacing:.04em}
-.queue-list{display:grid;gap:7px}
-.track{display:grid;grid-template-columns:19px minmax(0,1fr) auto;align-items:center;gap:6px;min-width:0}
-.track-no{width:18px;height:18px;display:grid;place-items:center;border-radius:6px;background:#ffffff15;color:var(--mut);font-size:7px;font-weight:900}
-.track-copy{min-width:0}
-.track-name{font-size:8px;font-weight:850;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.track-by{font-size:7px;color:var(--mut);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.track-user{font-size:7px;color:var(--mut);white-space:nowrap}
-.welcome{display:flex;align-items:center;gap:6px;padding:6px 7px;margin-bottom:8px;border-radius:9px;border:1px solid color-mix(in srgb,var(--c3) 35%,transparent);background:color-mix(in srgb,var(--c3) 11%,transparent);font-size:8px;line-height:1.35}
-.welcome-mark{width:19px;height:19px;display:grid;place-items:center;flex:0 0 19px;border-radius:50%;background:var(--c3);color:#101826;font-size:8px;font-weight:950}
+@keyframes wave{from{transform:scaleY(.32);opacity:.45}to{transform:scaleY(1);opacity:1}}
+.progress{height:3px;border-radius:10px;background:#ffffff2b;overflow:hidden;margin-top:5px}
+.progress span{display:block;width:37%;height:100%;background:var(--accent);box-shadow:0 0 10px var(--accent)}
+.times{display:flex;justify-content:space-between;font-size:7px;color:var(--soft);margin-top:4px;font-variant-numeric:tabular-nums}
+.details{min-height:0;display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.card{min-width:0;min-height:0;border:1px solid #ffffff22;border-radius:12px;background:#ffffff0b;padding:9px;overflow:hidden;backdrop-filter:blur(10px)}
+.card-head{display:flex;justify-content:space-between;gap:5px;align-items:center;margin-bottom:7px;font-size:7px;letter-spacing:.14em;font-weight:950;color:var(--soft);text-transform:uppercase}
+.card-head small{font-size:6px;letter-spacing:0;color:var(--soft);font-weight:700;white-space:nowrap}
+.queue{display:grid;gap:6px}
+.queue-item{display:grid;grid-template-columns:17px minmax(0,1fr) auto;align-items:center;gap:5px;min-width:0}
+.q-no{width:16px;height:16px;border-radius:5px;display:grid;place-items:center;background:#ffffff15;color:var(--soft);font-size:7px;font-weight:950}
+.q-copy{min-width:0}
+.q-title{font-size:7px;font-weight:900;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.q-artist{font-size:6px;color:var(--soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+.q-user{font-size:6px;color:var(--soft);white-space:nowrap}
+.welcome{display:flex;align-items:center;gap:6px;padding:5px 6px;border:1px solid color-mix(in srgb,var(--accent) 40%,transparent);background:color-mix(in srgb,var(--accent) 12%,transparent);border-radius:8px;font-size:7px;line-height:1.25;margin-bottom:7px;min-width:0}
+.welcome-icon{width:17px;height:17px;flex:none;border-radius:50%;display:grid;place-items:center;background:var(--accent);color:#111a28;font-size:8px;font-weight:1000}
 .welcome strong{color:var(--ink)}
-.leader-list{display:grid;gap:5px}
-.leader{display:grid;grid-template-columns:17px minmax(0,1fr) auto;align-items:center;gap:5px}
-.rank{font-size:8px;color:var(--c3);font-weight:950;text-align:center}
-.leader-name{font-size:7px;font-weight:850;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.leader-likes{font-size:7px;color:var(--mut);font-variant-numeric:tabular-nums}
-.footer{display:flex;justify-content:space-between;gap:8px;color:var(--mut);font-size:7px;letter-spacing:.12em;text-transform:uppercase}
-.stage.portrait .main-grid{grid-template-rows:minmax(220px,1fr) auto}
-.stage.portrait .playing-card{justify-content:space-around}
-.stage.portrait .cover-row{flex-direction:column;text-align:center;gap:9px}
-.stage.portrait .cover{flex-basis:auto;width:min(46%,150px)}
-.stage.portrait .song-info{width:100%}
-.stage.portrait .song{font-size:clamp(21px,6vw,31px)}
-.stage.portrait .bottom-grid{grid-template-columns:1.04fr .96fr}
-.stage.landscape .main-grid{grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr);grid-template-rows:minmax(0,1fr);gap:12px}
-.stage.landscape .playing-card{justify-content:center;padding:13px}
-.stage.landscape .cover{flex-basis:clamp(105px,16vw,155px);width:clamp(105px,16vw,155px)}
-.stage.landscape .song{font-size:clamp(20px,3vw,34px)}
-.stage.landscape .bottom-grid{grid-template-columns:1fr;grid-template-rows:1fr 1fr;gap:9px;min-height:0}
-.stage.landscape .queue-card,.stage.landscape .community-card{padding:11px}
-.stage.landscape .track-name{font-size:9px}
-.stage.landscape .track-by,.stage.landscape .track-user,.stage.landscape .leader-name,.stage.landscape .leader-likes{font-size:8px}
-.stage.landscape .welcome{font-size:9px;padding:7px}
-.stage.landscape .queue-list{gap:7px}
-.stage.landscape .footer{font-size:8px}
-.stage.is-playing .cover{animation:float 4s ease-in-out infinite}
-@keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}
-.stage.skin-vinyl .cover{border-radius:50%;background:repeating-radial-gradient(circle,#1a1c24 0 6px,#50535a 7px 8px,#14161d 9px 12px);border:5px solid #ffffff22}
-.stage.skin-vinyl .cover:after{width:18%;height:18%;background:#e8d0a2;border:5px solid #25232a}
-.stage.skin-vinyl .cover-symbol{font-size:17px;color:#f2dfbd;letter-spacing:0}
-.stage.skin-neon{--c1:#12091f;--c2:#641b77;--c3:#ff55d5;--mut:#e8b0e5}
-.stage.skin-neon .playing-card,.stage.skin-neon .queue-card,.stage.skin-neon .community-card{border-color:#ff55d577;box-shadow:inset 0 0 22px #ff55d511,0 0 15px #d52acb22}
-.stage.skin-neon .cover{border-radius:12px;border:2px solid var(--c3);box-shadow:0 0 20px var(--c3)}
-.stage.skin-neon .song{text-shadow:0 0 15px #ff55d5}
-.stage.skin-editorial{--c1:#d9c6a7;--c2:#8b674b;--c3:#252019;--ink:#17120e;--mut:#4e4032}
-.stage.skin-editorial:before{background:linear-gradient(145deg,#eee2cc,#b99b75)}
-.stage.skin-editorial .topbar .brand-mark{background:#252019;color:#f5ead7}
-.stage.skin-editorial .live-tag{color:#362b20;border-color:#5c4b39;background:#ffffff55}
-.stage.skin-editorial .live-dot{background:#a53131}
-.stage.skin-editorial .playing-card,.stage.skin-editorial .queue-card,.stage.skin-editorial .community-card{background:#efe4d2aa;border-color:#6d5741}
-.stage.skin-editorial .cover{border-radius:2px;box-shadow:9px 9px 0 #2b201944}
-.stage.skin-editorial .song{font-family:Georgia,serif;font-weight:500}
-.stage.skin-editorial .metric b{color:#21180f}
-.stage.skin-cassette{--c1:#c7cec3;--c2:#8f9e91;--c3:#26322b;--ink:#1d2821;--mut:#526055}
-.stage.skin-cassette:before{background:linear-gradient(145deg,#e2e5dc,#a9b4a8)}
-.stage.skin-cassette .playing-card,.stage.skin-cassette .queue-card,.stage.skin-cassette .community-card{background:#e3e7dfb8;border-color:#647268}
-.stage.skin-cassette .cover{border-radius:9px;background:linear-gradient(145deg,#eee9dc,#a9b5a8);border:5px solid #4c5d50}
-.stage.skin-cassette .cover:before{inset:10% 9% 26%;border:3px solid #607065;border-radius:4px}
-.stage.skin-cassette .cover:after{width:48%;height:12%;border-radius:3px;background:repeating-linear-gradient(90deg,#344239 0 5px,#bec8bb 6px 8px)}
-.stage.skin-cassette .cover-symbol{color:#314035;font-size:25px}
-.stage.skin-terminal{--c1:#03180f;--c2:#075437;--c3:#72ffb1;--mut:#91c4a6}
-.stage.skin-terminal:before{background:linear-gradient(145deg,#00170d,#06432a 70%,#020d08)}
-.stage.skin-terminal:after{opacity:.1;background-size:5px 5px}
-.stage.skin-terminal .playing-card,.stage.skin-terminal .queue-card,.stage.skin-terminal .community-card{border-radius:4px;border-color:#72ffb177;background:#00180fc9}
-.stage.skin-terminal .cover{display:none}
-.stage.skin-terminal .cover-row{min-height:0}
-.stage.skin-terminal .song-info{padding:18px;border:1px solid #72ffb155;background:#00150b}
-.stage.skin-terminal .song,.stage.skin-terminal .artist,.stage.skin-terminal .label,.stage.skin-terminal .track-name,.stage.skin-terminal .leader-name{font-family:ui-monospace,monospace}
-.stage.skin-terminal .song{color:#a9ffd0;font-size:24px}
-.stage.skin-aurora{--c1:#07192d;--c2:#176a70;--c3:#baf4df}
-.stage.skin-aurora:before{background:radial-gradient(ellipse at 60% 15%,#5be0bc88,transparent 50%),linear-gradient(155deg,#091d34,#080b18)}
-.stage.skin-aurora .cover{border-radius:48% 52% 43% 57%/40% 42% 58% 60%;box-shadow:0 0 45px #55e8c655}
-.stage.skin-monogram .cover{border-radius:50%;background:linear-gradient(145deg,#a58bff,#33225f);border:1px solid #ffffff88}
-.stage.skin-monogram .cover-symbol{font-size:70px}
-.stage.skin-monogram .song-info{text-align:center}
-.stage.skin-spectrum .cover{width:100%;height:100%;aspect-ratio:1.7;flex-basis:100%;border-radius:10px;background:linear-gradient(135deg,#e8a8ff,#44237d)}
-.stage.skin-spectrum .cover:after{width:85%;height:55%;border-radius:8px;background:repeating-linear-gradient(90deg,#fff9 0 3px,transparent 4px 8px);clip-path:polygon(0 55%,5% 45%,10% 75%,15% 18%,20% 63%,25% 25%,30% 78%,35% 18%,40% 58%,45% 30%,50% 83%,55% 20%,60% 58%,65% 12%,70% 76%,75% 40%,80% 88%,85% 17%,90% 65%,95% 35%,100% 55%,100% 100%,0 100%)}
-.stage.skin-spectrum .cover-symbol{display:none}
-.stage.skin-spectrum .cover-orbit{display:none}
-.stage.skin-split .playing-card{border-radius:3px;border-left:3px solid var(--c3)}
-.stage.skin-split .cover{border-radius:50% 50% 8px 50%;margin-left:3%}
-.stage.skin-minimal{--c1:#14171e;--c2:#343944;--c3:#f1f1f1;--mut:#aeb3bf}
-.stage.skin-minimal:after{display:none}
-.stage.skin-minimal .playing-card,.stage.skin-minimal .queue-card,.stage.skin-minimal .community-card{background:transparent;border-color:#ffffff55;border-radius:4px;backdrop-filter:none}
-.stage.skin-minimal .cover{display:none}
-.stage.skin-minimal .song{font-size:36px;font-weight:500;letter-spacing:-.07em}
-.stage.skin-hologram{--c1:#05202b;--c2:#126b77;--c3:#7bfff0}
-.stage.skin-hologram .cover{border-radius:8px;clip-path:polygon(16% 0,84% 0,100% 50%,84% 100%,16% 100%,0 50%);filter:drop-shadow(0 0 19px #64fff2)}
-.stage.skin-hologram .playing-card,.stage.skin-hologram .queue-card,.stage.skin-hologram .community-card{border-color:#7bfff077;background:#05232bc9}
-.stage.skin-retro{--c1:#332015;--c2:#a46b3c;--c3:#edc58d;--mut:#dec19d}
-.stage.skin-retro:before{background:linear-gradient(155deg,#774a2b,#1d120c)}
-.stage.skin-retro .cover{border:7px solid #d2a573;border-radius:3px;background:linear-gradient(140deg,#d8a873,#493020);box-shadow:inset 0 0 0 2px #3a2517}
-.stage.skin-retro .cover:after{width:22%;height:22%;background:#241911;border:5px solid #e8c18b}
-.stage.skin-retro .song{font-family:Georgia,serif;letter-spacing:0}
-.stage.skin-liquid{--c1:#101f34;--c2:#4c7396;--c3:#c3ecff}
-.stage.skin-liquid .cover{border-radius:34% 66% 60% 40%/40% 42% 58% 60%;box-shadow:0 0 40px #87cfff55}
-.stage.skin-liquid .playing-card,.stage.skin-liquid .queue-card,.stage.skin-liquid .community-card{background:#d9efff14;backdrop-filter:blur(18px);border-color:#d8f0ff66}
-.stage.skin-cinema{--c1:#080b10;--c2:#364454;--c3:#e7d7b8;--mut:#c2c0b9}
-.stage.skin-cinema:before{background:linear-gradient(180deg,#273643,#07090e 75%)}
-.stage.skin-cinema .cover{width:100%;height:100%;flex-basis:100%;aspect-ratio:1.65;border-radius:3px;background:linear-gradient(130deg,#283b4c,#ac7d57)}
-.stage.skin-cinema .cover:before{display:none}
-.stage.skin-cinema .cover-symbol{font-family:Georgia,serif}
-.stage.skin-wave{--c1:#061c2b;--c2:#176d83;--c3:#60e6f3}
-.stage.skin-wave .cover{border-radius:50%;border:7px solid #ffffff2c;background:radial-gradient(circle,#d5ffff 0 8%,#128eaa 12% 100%)}
-.stage.skin-wave .cover:before{inset:-22%;border:2px solid #55deee88;border-radius:50%}
-.stage.skin-wave .cover:after{background:repeating-radial-gradient(circle,#ffffff27 0 2px,transparent 3px 8px)}
-.stage.skin-solar{--c1:#321a35;--c2:#bd6947;--c3:#ffd29a;--mut:#ffd7b5}
-.stage.skin-solar:before{background:radial-gradient(circle at 52% 45%,#ffc07877,transparent 43%),linear-gradient(150deg,#42233d,#130e20)}
-.stage.skin-solar .cover{border-radius:50%;background:radial-gradient(circle at 38% 32%,#fff4b8,#e58b50 38%,#56284b 77%)}
-.stage.skin-solar .cover-orbit{inset:-28%;border:2px solid #ffd6a877}
-.stage.skin-brutalist{--c1:#f2e6d2;--c2:#ff4e27;--c3:#111;--ink:#101010;--mut:#39322a}
-.stage.skin-brutalist:before{background:linear-gradient(135deg,#f8ead4,#ddc9a9)}
-.stage.skin-brutalist:after{display:none}
-.stage.skin-brutalist .playing-card,.stage.skin-brutalist .queue-card,.stage.skin-brutalist .community-card{background:#f5ead6;border:2px solid #111;border-radius:0;box-shadow:6px 6px 0 #111}
-.stage.skin-brutalist .cover{border:4px solid #111;border-radius:0;box-shadow:7px 7px 0 #111}
-.stage.skin-brutalist .cover:before{border:2px solid #111;border-radius:0}
-.stage.skin-brutalist .song{font-weight:1000;text-transform:uppercase;letter-spacing:-.08em}
-.stage.skin-brutalist .live-tag{border-color:#111;color:#111;background:#ff4e2722}
-.stage.skin-brutalist .live-dot{background:#e32e26}
-.stage.skin-brutalist .metric b{color:#111}
-.stage.skin-pixel{--c1:#101b32;--c2:#4a67a8;--c3:#c4edff}
-.stage.skin-pixel .playing-card,.stage.skin-pixel .queue-card,.stage.skin-pixel .community-card{border-radius:5px;border:2px solid #bce6ff;background:#142849}
-.stage.skin-pixel .cover{border-radius:4px;background-color:#203a68;background-image:linear-gradient(90deg,#ffffff15 50%,transparent 50%),linear-gradient(#ffffff15 50%,transparent 50%);background-size:15px 15px;image-rendering:pixelated;box-shadow:6px 6px 0 #0007}
-.stage.skin-pixel .cover:before{inset:0;border:5px solid #d3efff;border-radius:0}
-.stage.skin-pixel .cover:after{border-radius:0;background:conic-gradient(#c1eaff 25%,#5e8abc 0 50%,#1b2d56 0 75%,#90d6e7 0)}
-.stage.skin-pixel .cover-symbol{font-family:monospace}
-.stage.skin-constellation{--c1:#08132c;--c2:#294477;--c3:#d0deff;--mut:#adbee8}
-.stage.skin-constellation:after{opacity:.55;background-size:23px 23px}
-.stage.skin-constellation .cover{border-radius:50%;background:radial-gradient(circle at 38% 30%,#fff,#a5b9e9 12%,#3b4d86 35%,#0b173b 73%);box-shadow:0 0 42px #8fb9ff77}
-.stage.skin-constellation .cover:before{inset:-20%;border:1px dashed #b6d4ff88;border-radius:50%}
-.stage.skin-constellation .cover:after{width:14%;height:14%;background:#fff;box-shadow:0 0 16px #fff}
-.stage.skin-vinyl .playing-card,.stage.skin-editorial .playing-card,.stage.skin-cassette .playing-card,.stage.skin-retro .playing-card,.stage.skin-cinema .playing-card{backdrop-filter:none}
-.stage.landscape.skin-spectrum .cover,.stage.landscape.skin-cinema .cover{max-width:200px}
-.stage.landscape.skin-minimal .cover{display:grid}
-.stage.landscape.skin-terminal .cover{display:grid}
-.stage.landscape.skin-terminal .cover-symbol{font-family:ui-monospace,monospace}
-.stage.landscape.skin-spectrum .cover{height:auto;flex-basis:clamp(105px,16vw,155px);width:clamp(105px,16vw,155px);aspect-ratio:1}
-.stage.landscape.skin-cinema .cover{height:auto;flex-basis:clamp(105px,16vw,155px);width:clamp(105px,16vw,155px);aspect-ratio:1}
-.stage.landscape.skin-minimal .cover{width:clamp(105px,16vw,155px);flex-basis:clamp(105px,16vw,155px);aspect-ratio:1}
-.stage.landscape .cover-row{flex-direction:row;text-align:left}
-.stage.landscape .song-info{width:auto;text-align:left}
-.stage.landscape .song-info .wave{justify-content:flex-start}
-@media(max-width:1100px){.workspace{grid-template-columns:1fr}.preview-panel{max-width:900px;width:100%;margin:auto}.picker-panel{width:100%}.stage.landscape{max-width:850px}}
-.thumb-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}
-.thumb{border:1px solid #2a3850;background:#111a2a;border-radius:13px;padding:8px;text-align:left;cursor:pointer;color:#eaf0fa;min-width:0;transition:transform .16s,border-color .16s,background .16s}
-.thumb:hover{transform:translateY(-2px);border-color:#829fc9}
-.thumb[aria-pressed="true"]{border-color:#b1d0ff;background:#203450;box-shadow:0 0 0 1px #a8caff55}
-.swatch{display:block;height:55px;border-radius:8px;margin-bottom:7px;position:relative;overflow:hidden;background:linear-gradient(140deg,var(--s1),var(--s2) 65%,var(--s3))}
-.swatch:before{content:"";position:absolute;width:32px;height:32px;border-radius:50%;background:linear-gradient(140deg,#ffffffbb,#ffffff18);left:calc(50% - 16px);top:7px;box-shadow:0 0 16px #ffffff33}
-.swatch:after{content:"";position:absolute;width:53px;height:4px;border-radius:5px;background:#ffffffb5;left:calc(50% - 26px);bottom:7px}
-.swatch.vinyl:before{border:4px solid #ffffff88;background:repeating-radial-gradient(circle,#20222a 0 3px,#777 4px 5px,#171923 6px 8px)}
-.swatch.editorial:before{width:38%;height:72%;left:12%;top:8%;border-radius:1px;background:#eadfcf;box-shadow:17px 6px 0 #17120f44}
-.swatch.editorial:after{width:26%;left:59%;bottom:17px;height:3px;box-shadow:0 6px 0 #ffffff88,0 12px 0 #ffffff55}
-.swatch.cassette:before{width:72%;height:65%;left:14%;top:7%;border-radius:5px;border:4px solid #e2e3d7;background:linear-gradient(#a5b1a5 0 68%,#303b37 69%)}
-.swatch.terminal:before{width:72%;height:46%;left:14%;top:12%;border-radius:2px;background:repeating-linear-gradient(0deg,#7dffb7 0 2px,transparent 3px 8px)}
-.swatch.terminal:after{width:25%;left:14%;background:#7dffb7}
-.swatch.spectrum:before{width:80%;height:52%;left:10%;top:16%;border-radius:5px;background:repeating-linear-gradient(90deg,#fff9 0 3px,transparent 3px 7px);clip-path:polygon(0 60%,5% 34%,10% 72%,15% 16%,20% 60%,25% 31%,30% 83%,35% 22%,40% 60%,45% 8%,50% 70%,55% 35%,60% 78%,65% 15%,70% 55%,75% 22%,80% 85%,85% 24%,90% 62%,95% 37%,100% 60%,100% 100%,0 100%)}
-.swatch.minimal:before{display:none}
-.swatch.minimal:after{width:76%;left:12%;height:2px;bottom:25px;box-shadow:0 8px 0 #ffffff55}
-.swatch.hologram:before{border-radius:4px;clip-path:polygon(25% 0,75% 0,100% 50%,75% 100%,25% 100%,0 50%);background:linear-gradient(135deg,#b5ffff,#278eae)}
-.swatch.brutalist:before{border-radius:0;border:3px solid #111;background:#ff4c25;box-shadow:4px 4px 0 #111}
-.swatch.brutalist:after{background:#111;border-radius:0}
-.swatch.pixel:before{border-radius:0;background:conic-gradient(#d5efff 25%,#547bb0 0 50%,#14274b 0 75%,#91c7e3 0);background-size:12px 12px}
-.thumb-no{display:block;font-size:8px;color:#8292ac;margin-bottom:3px}
-.thumb-name{display:block;font-size:10px;font-weight:900;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.controls{display:flex;flex-wrap:wrap;gap:8px;margin-top:13px}
-.control{border:1px solid #3b4c68;border-radius:11px;padding:9px 12px;background:#1a2941;color:#eaf2ff;font-size:10px;font-weight:850;cursor:pointer}
-.control.primary{background:#dceaff;color:#111e32;border-color:#dceaff}
-.control:active,.pill:active,.thumb:active{transform:scale(.98)}
-.selected-note{margin-top:10px;min-height:32px;color:#a8b6cb;font-size:10px;line-height:1.5}
-.notice{margin-top:13px;border:1px solid #344863;background:#142136;border-radius:13px;padding:11px 13px;color:#aebbd0;font-size:10px;line-height:1.6}
-.notice strong{color:#eef4ff}
-@media(max-width:620px){.app{padding:17px 11px 34px}header{align-items:flex-start;flex-direction:column}.count{align-self:flex-start}.workspace{gap:13px}.panel{padding:11px;border-radius:17px}.stage{padding:11px;border-radius:17px}.stage.portrait{width:min(100%,390px)}.stage.landscape{padding:11px;border-radius:13px}.thumb-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}.thumb{padding:6px}.swatch{height:47px}.thumb-name{font-size:9px}.stage.portrait .playing-card{padding:9px}.stage.portrait .cover{width:min(43%,132px)}.stage.portrait .queue-card,.stage.portrait .community-card{padding:7px}.stage.portrait .track-name,.stage.portrait .leader-name{font-size:7px}.stage.portrait .track-by,.stage.portrait .track-user,.stage.portrait .leader-likes{font-size:6px}.stage.portrait .card-title{font-size:7px}.stage.landscape .cover{width:clamp(72px,18vw,112px);flex-basis:clamp(72px,18vw,112px)}.stage.landscape{min-height:220px}.stage.landscape .playing-card{padding:7px}.stage.landscape .queue-card,.stage.landscape .community-card{padding:6px}.stage.landscape .cover-row{gap:7px}.stage.landscape .song{font-size:clamp(13px,3.3vw,21px)}.stage.landscape .artist{font-size:8px}.stage.landscape .track-name,.stage.landscape .leader-name{font-size:6px}.stage.landscape .track-by,.stage.landscape .track-user,.stage.landscape .leader-likes{font-size:6px}.stage.landscape .card-title{font-size:6px}.stage.landscape .welcome{font-size:7px;padding:5px}.stage.landscape .brand{font-size:7px}.stage.landscape .metrics{font-size:6px;gap:4px}.stage.landscape .footer{font-size:6px}}
+.ranks{display:grid;gap:5px}
+.rank{display:grid;grid-template-columns:16px minmax(0,1fr) auto;align-items:center;gap:5px;min-width:0}
+.rank-no{font-size:7px;color:var(--accent);font-weight:1000;text-align:center}
+.rank-name{font-size:7px;font-weight:850;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rank-likes{font-size:6px;color:var(--soft);white-space:nowrap;font-variant-numeric:tabular-nums}
+.footer{display:flex;justify-content:space-between;gap:8px;color:var(--soft);font-size:6px;letter-spacing:.15em;text-transform:uppercase;white-space:nowrap;overflow:hidden}
+.footer span{overflow:hidden;text-overflow:ellipsis}
+.stage.landscape .composition{grid-template-columns:minmax(0,1.18fr) minmax(0,.82fr);grid-template-rows:minmax(0,1fr)}
+.stage.landscape .hero{grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr);padding:9px;gap:9px}
+.stage.landscape .details{grid-template-columns:1fr;grid-template-rows:1fr 1fr;gap:7px}
+.stage.landscape .card{padding:7px}
+.stage.landscape .queue{gap:4px}
+.stage.landscape .queue-item{grid-template-columns:15px minmax(0,1fr) auto;gap:4px}
+.stage.landscape .q-no{width:14px;height:14px}
+.stage.landscape .q-title,.stage.landscape .rank-name{font-size:clamp(5px,.9cqw,8px)}
+.stage.landscape .q-artist,.stage.landscape .q-user,.stage.landscape .rank-likes{font-size:clamp(4px,.72cqw,6px)}
+.stage.landscape .card-head{font-size:clamp(5px,.85cqw,7px);margin-bottom:4px}
+.stage.landscape .welcome{font-size:clamp(5px,.8cqw,7px);padding:3px 5px;margin-bottom:4px}
+.stage.landscape .welcome-icon{width:13px;height:13px;font-size:6px}
+.stage.landscape .ranks{gap:3px}
+.stage.landscape .rank-no{font-size:6px}
+.stage.landscape .eyebrow{font-size:clamp(5px,.75cqw,7px)}
+.stage.landscape .song{font-size:clamp(12px,2.5cqw,26px)}
+.stage.landscape .artist,.stage.landscape .requester{font-size:clamp(5px,.85cqw,8px)}
+.stage.landscape .wave{height:14px;margin-top:3px}
+.stage.landscape .times{font-size:5px}
+.stage.landscape .brand{font-size:clamp(5px,.9cqw,8px)}
+.stage.landscape .brand-icon{width:16px;height:16px;font-size:8px}
+.stage.landscape .stats{font-size:clamp(5px,.8cqw,7px);gap:5px}
+.stage.landscape .live{font-size:6px;padding:3px 5px}
+.stage.landscape .footer{font-size:5px}
+.stage.landscape .art{border-radius:12px}
+.stage.landscape .art-symbol{font-size:clamp(20px,4cqw,43px)}
+.stage.landscape .art:before{inset:6%}
+.stage.landscape.skin-cinema .art{aspect-ratio:1.45}
+.stage.landscape.skin-poster .hero{grid-template-columns:1fr 1.4fr}
+@media(max-width:1120px){.workspace{grid-template-columns:1fr}.preview-panel{width:100%;max-width:950px;margin:auto}.picker-panel{width:100%}}
+@media(max-width:620px){.app{padding:16px 10px 32px}header{align-items:flex-start;flex-direction:column;gap:10px}.counter{align-self:flex-start}.panel{padding:10px;border-radius:16px}.workspace{gap:12px}.stage{padding:10px;border-radius:15px}.stage.portrait{width:min(100%,390px)}.stage.landscape{width:100%;padding:7px;border-radius:11px;gap:5px}.stage.landscape .composition{gap:5px}.stage.landscape .hero{padding:5px;gap:5px;border-radius:7px}.stage.landscape .details{gap:4px}.stage.landscape .card{padding:4px;border-radius:6px}.stage.landscape .card-head{margin-bottom:3px}.stage.landscape .queue{gap:2px}.stage.landscape .queue-item{gap:2px;grid-template-columns:12px minmax(0,1fr) auto}.stage.landscape .q-no{width:11px;height:11px;font-size:5px}.stage.landscape .q-title,.stage.landscape .rank-name{font-size:5px}.stage.landscape .q-artist,.stage.landscape .q-user,.stage.landscape .rank-likes{font-size:4px}.stage.landscape .welcome{font-size:5px;padding:2px 3px;gap:3px}.stage.landscape .welcome-icon{width:10px;height:10px}.stage.landscape .ranks{gap:1px}.stage.landscape .song{font-size:clamp(11px,3.5vw,17px)}.stage.landscape .artist,.stage.landscape .requester{font-size:5px}.stage.landscape .wave{height:9px;margin-top:2px}.stage.landscape .progress{height:2px;margin-top:2px}.stage.landscape .times{font-size:4px}.stage.landscape .brand{font-size:5px;letter-spacing:.08em;gap:3px}.stage.landscape .brand-icon{width:12px;height:12px;font-size:6px}.stage.landscape .stats{font-size:4px;gap:3px}.stage.landscape .stats b{font-size:5px}.stage.landscape .live{font-size:4px;padding:2px 3px;gap:3px}.stage.landscape .dot{width:3px;height:3px}.stage.landscape .topbar{gap:3px}.stage.landscape .footer{font-size:4px}.stage.landscape .art-symbol{font-size:clamp(16px,5vw,27px)}.thumb-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}.thumb{padding:6px}.swatch{height:48px}.thumb-name{font-size:9px}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+/* Twenty independent visual compositions: geometry and hierarchy change, not just palette. */
+.stage.skin-01 .hero{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) auto;text-align:center;border:0;background:transparent}
+.stage.skin-01 .art{width:58%;max-height:46%;margin:auto;border-radius:30% 70% 62% 38%/41% 42% 58% 59%}
+.stage.skin-01 .track-info{text-align:center}.stage.skin-01 .wave{justify-content:center}
+.stage.skin-01 .details{grid-template-columns:1fr 1fr}
+.stage.skin-02{background:#101116}.stage.skin-02:before{background:repeating-radial-gradient(circle at 32% 48%,#20232b 0 3px,#11131a 4px 8px,#30343a 9px 10px,#101116 11px 17px)}
+.stage.skin-02:after{display:none}.stage.skin-02 .composition{grid-template-columns:1fr .85fr}
+.stage.skin-02 .hero{grid-template-columns:1fr;grid-template-rows:auto auto;text-align:center;background:#090b11dd;border:1px solid #d9c49a66}
+.stage.skin-02 .art{width:60%;margin:auto;border-radius:50%;background:repeating-radial-gradient(circle,#262832 0 5px,#0d0e12 6px 10px);border:7px solid #c6ad7d}
+.stage.skin-02 .art:after{width:15%;height:15%;background:#d4bd8e}
+.stage.skin-02 .track-info{text-align:center}.stage.skin-02 .wave{justify-content:center}
+.stage.skin-02 .details{grid-template-columns:1fr;grid-template-rows:1fr 1fr}
+.stage.skin-03{--bg1:#d6c5a7;--bg2:#92704e;--accent:#2b2118;--ink:#1b1712;--soft:#554735}
+.stage.skin-03:before{background:linear-gradient(135deg,#e9ddc8,#b99e78)}
+.stage.skin-03:after{opacity:.05;background-size:4px 4px}
+.stage.skin-03 .composition{grid-template-columns:1.2fr .8fr}
+.stage.skin-03 .hero{grid-template-columns:1fr;grid-template-rows:auto auto;border-radius:2px;background:#eee4d2;border:1px solid #594733}
+.stage.skin-03 .art{width:100%;border-radius:2px;aspect-ratio:1.45}
+.stage.skin-03 .track-info{padding:5px}.stage.skin-03 .song{font-family:Georgia,serif;font-weight:500}
+.stage.skin-03 .details{grid-template-columns:1fr;grid-template-rows:1fr 1fr}
+.stage.skin-04 .composition{grid-template-columns:.9fr 1.1fr}
+.stage.skin-04 .hero{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) auto;text-align:center;border-radius:22px}
+.stage.skin-04 .art{width:76%;margin:auto;border-radius:50%;background:repeating-radial-gradient(circle,#272a32 0 6px,#08090d 7px 11px);border:8px solid #d7bd91}
+.stage.skin-04 .art:after{width:17%;height:17%;background:#d3bb91}
+.stage.skin-04 .track-info{text-align:center}.stage.skin-04 .wave{justify-content:center}
+.stage.skin-04 .details{grid-template-columns:1fr;grid-template-rows:1fr 1fr}
+.stage.skin-05:before{background:repeating-linear-gradient(0deg,#0a1826,#0a1826 2px,#101e2c 3px,#101e2c 5px),radial-gradient(ellipse at center,var(--bg2),transparent)}
+.stage.skin-05 .composition{grid-template-columns:1fr;grid-template-rows:1fr auto}
+.stage.skin-05 .hero{grid-template-columns:1fr;grid-template-rows:auto auto;text-align:center;background:transparent;border:0}
+.stage.skin-05 .art{display:none}.stage.skin-05 .track-info{text-align:center}
+.stage.skin-05 .wave{height:40px;justify-content:center;transform:scaleY(1.5)}
+.stage.skin-05 .song{font-size:clamp(23px,6cqw,45px)}
+.stage.skin-06 .composition{grid-template-columns:1fr 1fr}
+.stage.skin-06 .hero{grid-template-columns:1fr;grid-template-rows:auto auto;text-align:left;border-radius:4px;border-left:5px solid var(--accent)}
+.stage.skin-06 .art{width:100%;aspect-ratio:1.25;border-radius:4px}
+.stage.skin-06 .details{grid-template-columns:1fr;grid-template-rows:1fr 1fr}
+.stage.skin-07{font-family:ui-monospace,monospace;--bg1:#00170e;--bg2:#075537;--accent:#80ffb3;--soft:#8ebca0}
+.stage.skin-07:before{background:linear-gradient(145deg,#00160d,#063b27)}
+.stage.skin-07 .composition{grid-template-columns:1fr;grid-template-rows:1fr auto}
+.stage.skin-07 .hero,.stage.skin-07 .card{border:1px solid #80ffb366;border-radius:2px;background:#00170edb}
+.stage.skin-07 .hero{grid-template-columns:1fr;grid-template-rows:auto auto}
+.stage.skin-07 .art{display:none}.stage.skin-07 .track-info{padding:8px}
+.stage.skin-07 .song{font-size:clamp(17px,4cqw,31px);color:#aaffcb}
+.stage.skin-07 .details{grid-template-columns:1fr 1fr}
+.stage.skin-08 .composition{grid-template-columns:1.35fr .65fr}
+.stage.skin-08 .hero{grid-template-columns:1fr;grid-template-rows:auto auto;text-align:left;border-radius:0;border:0;background:transparent}
+.stage.skin-08 .art{width:100%;aspect-ratio:1.35;border-radius:0;box-shadow:8px 8px 0 var(--accent)}
+.stage.skin-08 .song{font-size:clamp(24px,6cqw,52px);font-weight:1000;text-transform:uppercase;letter-spacing:-.09em}
+.stage.skin-08 .details{grid-template-columns:1fr;grid-template-rows:1fr 1fr}
+.stage.skin-09{--bg1:#070b20;--bg2:#313f8a;--accent:#b7caff}
+.stage.skin-09 .composition{grid-template-columns:1fr;grid-template-rows:1fr auto}
+.stage.skin-09 .hero{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) auto;text-align:center;border:0;background:transparent}
+.stage.skin-09 .art{width:52%;margin:auto;border-radius:50%;box-shadow:0 0 0 9px #ffffff12,0 0 0 18px #ffffff0b,0 0 48px #92aaff77}
+.stage.skin-09 .art:before{inset:-20%;border:1px dashed #c4d6ff88;border-radius:50%}
+.stage.skin-09 .track-info{text-align:center}.stage.skin-09 .wave{justify-content:center}
+.stage.skin-09 .details{grid-template-columns:1fr 1fr}
+.stage.skin-10{--bg1:#bfc8bc;--bg2:#718174;--accent:#27352d;--ink:#17231c;--soft:#4c5b50}
+.stage.skin-10:before{background:linear-gradient(155deg,#e0e4d8,#9faa9f)}
+.stage.skin-10 .hero,.stage.skin-10 .card{background:#e6e9e0;border:2px solid #455349;border-radius:8px}
+.stage.skin-10 .composition{grid-template-columns:1fr .9fr}
+.stage.skin-10 .hero{grid-template-columns:1fr;grid-template-rows:auto auto}
+.stage.skin-10 .art{width:100%;aspect-ratio:1.55;border-radius:3px;border:7px solid #59665a;background:linear-gradient(#e6e1d3 0 65%,#7b887d 66%)}
+.stage.skin-10 .art:before{inset:8% 8% 27%;border:3px solid #657267;border-radius:2px}
+.stage.skin-10 .art:after{width:38%;height:12%;border-radius:2px;background:repeating-linear-gradient(90deg,#334238 0 5px,#c3ccbd 6px 8px)}
+.stage.skin-10 .details{grid-template-columns:1fr;grid-template-rows:1fr 1fr}
+.stage.skin-11{--bg1:#08090e;--bg2:#46515d;--accent:#e6d6b7;--soft:#b8b7b0}
+.stage.skin-11:before{background:linear-gradient(180deg,#2e3b48,#07090d 74%)}
+.stage.skin-11 .composition{grid-template-columns:1.2fr .8fr}
+.stage.skin-11 .hero{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) auto;border:0;background:transparent}
+.stage.skin-11 .art{width:100%;height:100%;max-height:100%;aspect-ratio:1.7;border-radius:3px;background:linear-gradient(140deg,#243849,#a6805e)}
+.stage.skin-11 .art:before{inset:8% 0;border-left:0;border-right:0;border-radius:0}
+.stage.skin-11 .song{font-family:Georgia,serif;font-weight:500}
+.stage.skin-11 .details{grid-template-columns:1fr;grid-template-rows:1fr 1fr}
+.stage.skin-12 .composition{grid-template-columns:1fr;grid-template-rows:auto 1fr}
+.stage.skin-12 .hero{grid-template-columns:1fr;grid-template-rows:auto auto;text-align:center}
+.stage.skin-12 .art{display:none}
+.stage.skin-12 .track-info{text-align:center}
+.stage.skin-12 .details{grid-template-columns:1fr 1fr}
+.stage.skin-12 .card:first-child{border-radius:30px 5px 30px 5px}
+.stage.skin-12 .card:last-child{border-radius:5px 30px 5px 30px}
+.stage.skin-13{--bg1:#111b2a;--bg2:#4e6a8b;--accent:#b9d8ff}
+.stage.skin-13 .composition{grid-template-columns:.65fr 1.35fr}
+.stage.skin-13 .hero{grid-template-columns:1fr;grid-template-rows:auto auto;border:0;background:transparent}
+.stage.skin-13 .art{width:100%;border-radius:50% 50% 8px 8px}
+.stage.skin-13 .details{grid-template-columns:1fr;grid-template-rows:1fr 1fr}
+.stage.skin-13 .queue-item{border-left:2px solid var(--accent);padding-left:5px}
+.stage.skin-14{--bg1:#061a29;--bg2:#14758b;--accent:#70eafa}
+.stage.skin-14 .composition{grid-template-columns:1fr;grid-template-rows:1fr auto}
+.stage.skin-14 .hero{grid-template-columns:1fr;grid-template-rows:auto auto;text-align:center;border:0;background:transparent}
+.stage.skin-14 .art{display:none}
+.stage.skin-14 .track-info{text-align:center}
+.stage.skin-14 .wave{height:52px;justify-content:center;transform:scaleY(1.65)}
+.stage.skin-14 .details{grid-template-columns:1fr 1fr}
+.stage.skin-15{--bg1:#14171c;--bg2:#343b45;--accent:#e9e9e9;--soft:#b1b5bd}
+.stage.skin-15:after{display:none}
+.stage.skin-15 .hero,.stage.skin-15 .card{background:transparent;border-color:#ffffff55;border-radius:2px;backdrop-filter:none}
+.stage.skin-15 .composition{grid-template-columns:1fr;grid-template-rows:1fr auto}
+.stage.skin-15 .hero{grid-template-columns:1fr;grid-template-rows:auto auto;text-align:center}
+.stage.skin-15 .art{display:none}.stage.skin-15 .track-info{text-align:center}
+.stage.skin-15 .song{font-size:clamp(26px,6cqw,56px);font-weight:500}
+.stage.skin-15 .wave{justify-content:center}
+.stage.skin-15 .details{grid-template-columns:1fr 1fr}
+.stage.skin-16{--bg1:#1a1031;--bg2:#6941a7;--accent:#f0c8ff}
+.stage.skin-16 .composition{grid-template-columns:1fr .9fr}
+.stage.skin-16 .hero{grid-template-columns:1fr;grid-template-rows:auto auto;text-align:center;border-radius:4px;border:3px solid #a780d8;background:#281c45}
+.stage.skin-16 .art{width:70%;margin:auto;border-radius:4px;border:3px solid #e8ceff;background:repeating-linear-gradient(0deg,#553d81 0 8px,#38265e 9px 16px)}
+.stage.skin-16 .track-info{text-align:center}
+.stage.skin-16 .details{grid-template-columns:1fr;grid-template-rows:1fr 1fr}
+.stage.skin-16 .rank-no{background:#61418d;border-radius:3px;padding:3px}
+.stage.skin-17{--bg1:#101d30;--bg2:#506f8d;--accent:#d4ecff}
+.stage.skin-17 .composition{grid-template-columns:1fr 1fr}
+.stage.skin-17 .hero{position:relative;display:block;padding:0;background:transparent;border:0}
+.stage.skin-17 .art{position:absolute;inset:3% 9% 34%;width:82%;height:63%;border-radius:25px;box-shadow:0 16px 32px #0008}
+.stage.skin-17 .track-info{position:absolute;left:0;right:0;bottom:0;padding:12px 9px;background:#122238e8;border:1px solid #ffffff3c;border-radius:15px;backdrop-filter:blur(15px)}
+.stage.skin-17 .details{grid-template-columns:1fr;grid-template-rows:1fr 1fr}
+.stage.skin-18{--bg1:#321528;--bg2:#c46e4a;--accent:#ffd29a;--soft:#f5d4bc}
+.stage.skin-18:before{background:radial-gradient(circle at 50% 33%,#ffca8266,transparent 35%),linear-gradient(145deg,#58223c,#171020)}
+.stage.skin-18 .composition{grid-template-columns:1fr;grid-template-rows:1fr auto}
+.stage.skin-18 .hero{grid-template-columns:1fr;grid-template-rows:auto auto;text-align:center;border:0;background:transparent}
+.stage.skin-18 .art{width:47%;margin:auto;border-radius:50%;background:radial-gradient(circle at 37% 32%,#fff5c4,#ed9154 46%,#672b53);box-shadow:0 0 0 8px #ffd29a22,0 0 0 16px #ffd29a13,0 0 40px #ffb76a66}
+.stage.skin-18 .art:before{inset:-22%;border:1px solid #ffd29a88;border-radius:50%}
+.stage.skin-18 .track-info{text-align:center}.stage.skin-18 .wave{justify-content:center}
+.stage.skin-18 .details{grid-template-columns:1fr 1fr}
+.stage.skin-19{--bg1:#0d1930;--bg2:#4166a5;--accent:#c6efff}
+.stage.skin-19:after{opacity:.18;background-size:10px 10px}
+.stage.skin-19 .hero,.stage.skin-19 .card{border:2px solid #a9dfff;border-radius:3px;background:#122849}
+.stage.skin-19 .composition{grid-template-columns:1fr 1fr}
+.stage.skin-19 .hero{grid-template-columns:1fr;grid-template-rows:auto auto}
+.stage.skin-19 .art{border:5px solid #d5f2ff;border-radius:0;background:conic-gradient(#d5efff 25%,#547bb0 0 50%,#14274b 0 75%,#91c7e3 0);background-size:22px 22px}
+.stage.skin-19 .art:before{inset:0;border:0;border-radius:0}
+.stage.skin-19 .art:after{display:none}
+.stage.skin-19 .art-symbol{font-family:monospace}
+.stage.skin-19 .details{grid-template-columns:1fr;grid-template-rows:1fr 1fr}
+.stage.skin-20{--bg1:#070d22;--bg2:#273c71;--accent:#d0dcff;--soft:#b8c6eb}
+.stage.skin-20:after{opacity:.55;background-size:25px 25px}
+.stage.skin-20 .composition{grid-template-columns:1fr;grid-template-rows:1fr auto}
+.stage.skin-20 .hero{grid-template-columns:1fr;grid-template-rows:auto auto;text-align:center;border:0;background:transparent}
+.stage.skin-20 .art{width:53%;margin:auto;border-radius:50%;background:radial-gradient(circle at 39% 32%,#fff,#a4b8e8 12%,#394a84 34%,#0b173b 72%);box-shadow:0 0 34px #9dbaff66}
+.stage.skin-20 .art:before{inset:-20%;border:1px dashed #c3d4ff99;border-radius:50%}
+.stage.skin-20 .track-info{text-align:center}.stage.skin-20 .wave{justify-content:center}
+.stage.skin-20 .details{grid-template-columns:1fr 1fr}
+.stage.skin-20 .footer{letter-spacing:.25em}
 </style>
 </head>
 <body>
 <main class="app">
 <header>
-  <div>
-    <div class="kicker">NOVA · TIKTOK LIVE OVERLAY LAB</div>
-    <h1>20 premium canlı yayım şablonu</h1>
-    <div class="sub">Musiqi yayımına uyğun tam overlay: hazırda oxunan mahnı, növbəti mahnılar, canlıya qoşulanlara xoş gəldin mesajı, bəyənmə liderləri və canlı statistika. Hər dizaynı həm şaquli, həm də üfüqi formatda yoxla.</div>
-  </div>
-  <div class="count">20 konsept · 9:16 + 16:9</div>
+ <div>
+  <div class="kicker">NOVA · LIVE PLAYER DESIGN STUDIO</div>
+  <h1>20 tam fərqli canlı yayım dizaynı</h1>
+  <div class="subtitle">Bu dəfə hər şablonun quruluşu ayrıdır: albom mərkəzli, panel tipli, editorial, vinyl, terminal, poster, orbit, kaset, cinema, minimal və digər fərqli vizual dillər. Hər birində mahnı, növbə, xoş gəldin və bəyənmə sıralaması var.</div>
+ </div>
+ <div class="counter">20 unikal kompozisiya · 9:16 / 16:9</div>
 </header>
-
 <section class="workspace">
-  <div class="panel preview-panel">
-    <div class="panel-head"><span class="panel-title">Canlı önizləmə</span><span class="panel-meta" id="selected-id">Şablon 01 / 20</span></div>
-    <div class="preview-actions" aria-label="Önizləmə formatı">
-      <button class="pill" id="portrait" aria-pressed="true">Şaquli 9:16</button>
-      <button class="pill" id="landscape" aria-pressed="false">Üfüqi 16:9</button>
-      <button class="pill" id="auto" aria-pressed="false">Avtomatik</button>
+ <div class="panel preview-panel">
+  <div class="panel-head"><span class="panel-title">Şablon önizləməsi</span><span class="panel-meta" id="template-label">01 / 20 · AURA</span></div>
+  <div class="toolbar">
+   <button class="toggle" id="portrait" aria-pressed="true">Şaquli 9:16</button>
+   <button class="toggle" id="landscape" aria-pressed="false">Üfüqi 16:9</button>
+   <button class="toggle" id="auto" aria-pressed="false">Avtomatik</button>
+  </div>
+  <div class="stage-wrap">
+   <div class="stage portrait skin-01 is-playing" id="stage">
+    <div class="topbar">
+     <div class="brand"><span class="brand-icon">N</span><span>NOVA MUSIC LIVE</span></div>
+     <div class="live"><span class="dot"></span>CANLI</div>
+     <div class="stats"><span>İZLƏYİCİ <b id="viewers">128</b></span><span>BƏYƏNMƏ <b id="likes">12.4K</b></span></div>
     </div>
-    <div class="stage-wrap">
-      <div class="stage portrait skin-glass is-playing" id="stage">
-        <div class="topbar">
-          <div class="brand"><span class="brand-mark">N</span><span>NOVA MUSIC LIVE</span></div>
-          <div class="live-tag"><span class="live-dot"></span> CANLI</div>
-          <div class="metrics"><span class="metric">İZLƏYİCİ <b id="viewers">128</b></span><span class="metric">BƏYƏNMƏ <b id="likes">12.4K</b></span></div>
-        </div>
-        <div class="main-grid">
-          <section class="playing-card">
-            <div class="cover-row">
-              <div class="cover"><span class="cover-symbol" id="cover-symbol">M</span><span class="cover-orbit"></span></div>
-              <div class="song-info">
-                <div class="label">İNDİ OXUNUR · NOW PLAYING</div>
-                <h2 class="song" id="song">Mavi gecə</h2>
-                <div class="artist" id="artist">NOVA MUSIC · 03:48</div>
-                <div class="requester" id="requester">İstək göndərən: @leyla</div>
-                <div class="wave" id="wave"></div>
-                <div class="progress"><span></span></div>
-                <div class="times"><span id="elapsed">01:24</span><span id="duration">03:48</span></div>
-              </div>
-            </div>
-            <div class="footer"><span id="footer-left">MUSIC IS A MOOD</span><span>PLAYING LIVE</span></div>
-          </section>
-          <div class="bottom-grid">
-            <section class="queue-card">
-              <div class="card-title"><span>NÖVBƏTİ MAHNILAR</span><small id="queue-count">03 mahnı</small></div>
-              <div class="queue-list" id="queue-list"></div>
-            </section>
-            <section class="community-card">
-              <div class="card-title"><span>CANLI İCMA</span><small>LIVE ACTIVITY</small></div>
-              <div class="welcome" id="welcome"><span class="welcome-mark">+</span><span><strong>@nightowl</strong> xoş gəldin!</span></div>
-              <div class="card-title"><span>BƏYƏNMƏ LİDERLƏRİ</span><small>TOP 3</small></div>
-              <div class="leader-list" id="leader-list"></div>
-            </section>
-          </div>
-        </div>
+    <div class="composition">
+     <section class="hero">
+      <div class="art"><span class="art-symbol" id="art-symbol">A</span></div>
+      <div class="track-info">
+       <div class="eyebrow">İNDİ OXUNUR · NOW PLAYING</div>
+       <h2 class="song" id="song">Mavi gecə</h2>
+       <div class="artist" id="artist">NOVA MUSIC · 03:48</div>
+       <div class="requester" id="requester">İstək göndərən: @leyla</div>
+       <div class="wave" id="wave"></div>
+       <div class="progress"><span></span></div>
+       <div class="times"><span>01:24</span><span>03:48</span></div>
       </div>
+     </section>
+     <div class="details">
+      <section class="card">
+       <div class="card-head"><span>NÖVBƏTİ MAHNILAR</span><small>03 MAHNı</small></div>
+       <div class="queue" id="queue"></div>
+      </section>
+      <section class="card">
+       <div class="card-head"><span>CANLI İCMA</span><small>TOP 3</small></div>
+       <div class="welcome" id="welcome"><span class="welcome-icon">+</span><span><strong>@nightowl</strong> xoş gəldin!</span></div>
+       <div class="ranks" id="ranks"></div>
+      </section>
+     </div>
     </div>
-    <div class="controls">
-      <button class="control" id="previous">← Əvvəlki</button>
-      <button class="control" id="next-template">Növbəti →</button>
-      <button class="control" id="simulate-join">+ İstifadəçi qoşulsun</button>
-      <button class="control" id="simulate-likes">+ Bəyənmə</button>
-      <button class="control" id="simulate-track">Mahnını dəyiş</button>
-      <button class="control primary" id="save-selection">Bu şablonu seç</button>
-    </div>
-    <div class="selected-note" id="selected-note">01 · Liquid Glass — yumşaq işıq, şüşə panellər və zərif animasiya.</div>
+    <div class="footer"><span id="footer-left">MUSIC IS A MOOD</span><span>NOVA · LIVE SESSION</span></div>
+   </div>
   </div>
-
-  <div class="panel picker-panel">
-    <div class="panel-head"><span class="panel-title">Bütün şablonlar</span><span class="panel-meta">Seçmək üçün toxun</span></div>
-    <div class="thumb-grid" id="thumb-grid"></div>
-    <div class="notice"><strong>Canlı məlumatlar:</strong> bu səhifədəki adlar, mahnılar, istifadəçilər və bəyənmə rəqəmləri yalnız önizləmə nümunələridir. Tətbiqə qoşulduqda onlar TikTok LIVE hadisələri və musiqi növbəsindən real məlumatlarla əvəz edilməlidir. Seçim etdikdə şablon ID-si yadda saxlanır və kopyalanır.</div>
+  <div class="toolbar" style="margin-top:10px">
+   <button class="action" id="previous">← Əvvəlki</button>
+   <button class="action" id="next">Növbəti →</button>
+   <button class="action" id="join">+ Qoşulma</button>
+   <button class="action" id="like">+ Bəyənmə</button>
+   <button class="action" id="track">Mahnını dəyiş</button>
+   <button class="action primary" id="choose">Bu dizaynı seç</button>
   </div>
+  <div class="panel-meta" id="description" style="line-height:1.6;min-height:30px">01 · AURA — mərkəzə yığılmış albom, yumşaq işıq və dairəvi kompozisiya.</div>
+ </div>
+ <div class="panel picker-panel">
+  <div class="panel-head"><span class="panel-title">20 ayrı dizayn</span><span class="panel-meta">Birini seç və yoxla</span></div>
+  <div class="thumb-grid" id="thumbs"></div>
+  <div class="notice" style="margin-top:12px;border:1px solid #344863;background:#142136;border-radius:12px;padding:11px;color:#aebbd0;font-size:10px;line-height:1.6">
+   <b style="color:#eef4ff">Qeyd:</b> nümunədəki mahnı, izləyici, istifadəçi və bəyənmə rəqəmləri demo məlumatlarıdır. Seçilmiş dizayn tətbiqə inteqrasiya ediləndə bunlar real TikTok LIVE hadisələrindən və musiqi növbəsindən gəlməlidir.
+  </div>
+ </div>
 </section>
 </main>
-
 <script>
-const templates = [
-{id:1,name:"Liquid Glass",skin:"glass",symbol:"M",note:"Şəffaf şüşə panellər, yumşaq işıq və zərif parıltı.",colors:["#14243c","#426d9c","#afd7ff"],foot:"MUSIC IS A MOOD"},
-{id:2,name:"Vinyl Room",skin:"vinyl",symbol:"♫",note:"Vinil disk, retro səs atmosferi və dairəvi örtük.",colors:["#211b18","#654c39","#e4c291"],foot:"SIDE A · PLAYING"},
-{id:3,name:"Neon Pulse",skin:"neon",symbol:"N",note:"Neon çəhrayı işıq, konturlar və gecə klubu üslubu.",colors:["#150a25","#69247e","#ff55d5"],foot:"AFTER DARK"},
-{id:4,name:"Editorial",skin:"editorial",symbol:"A",note:"Jurnal tərzi serif yazılar, kağız teksturası və premium sadəlik.",colors:["#ddc9a7","#9c7650","#282018"],foot:"THE SOUND EDITION"},
-{id:5,name:"Cassette",skin:"cassette",symbol:"90",note:"Kaset formasında albom, analoq detallar və nostalji estetika.",colors:["#c4cdc1","#819184","#26322b"],foot:"SIDE B · NOVA"},
-{id:6,name:"Terminal",skin:"terminal",symbol:">_",note:"Monospace mətn, yaşıl terminal işığı və texnoloji panel.",colors:["#03180f","#075437","#72ffb1"],foot:"SYS // AUDIO"},
-{id:7,name:"Aurora",skin:"aurora",symbol:"✦",note:"Şimal işıqları, üzən örtük və yumşaq rəng keçidləri.",colors:["#07192d","#176a70","#baf4df"],foot:"AURORA RADIO"},
-{id:8,name:"Monogram",skin:"monogram",symbol:"M",note:"Nəhəng monoqram, dairəvi kompozisiya və imza görünüşü.",colors:["#21183b","#7555ad","#f2c8ff"],foot:"NOVA SIGNATURE"},
-{id:9,name:"Spectrum",skin:"spectrum",symbol:"≋",note:"Geniş səs spektri, ritmik vizual və parlaq gradient.",colors:["#1c1032","#6541a2","#ffc6ff"],foot:"FREQUENCY 01"},
-{id:10,name:"Split Frame",skin:"split",symbol:"◈",note:"Asimmetrik quruluş, yan xətt və editorial düzülüş.",colors:["#071c30","#1c6788","#a2edff"],foot:"DUAL PERSPECTIVE"},
-{id:11,name:"Quiet Minimal",skin:"minimal",symbol:"—",note:"Az element, iri tipografiya və incə progress xətti.",colors:["#15171d","#30343e","#e9edf5"],foot:"LESS · BUT BETTER"},
-{id:12,name:"Hologram",skin:"hologram",symbol:"◇",note:"Holografik örtük, parlaq kənarlar və futuristik şüşə.",colors:["#071d2b","#146776","#7bf9ec"],foot:"HOLO AUDIO"},
-{id:13,name:"Retro Tape",skin:"retro",symbol:"R",note:"İsti qəhvəyi tonlar, retro albom çərçivəsi və serif şrift.",colors:["#342118","#a66e40","#f0c58f"],foot:"VINTAGE SESSION"},
-{id:14,name:"Liquid Orbit",skin:"liquid",symbol:"O",note:"Orqanik formalar, maye gradient və buz kimi şəffaf panel.",colors:["#12243b","#52779c","#c3ecff"],foot:"FLOW STATE"},
-{id:15,name:"Cinema",skin:"cinema",symbol:"C",note:"Kino kadrı, film titrləri və geniş vizual sahə.",colors:["#0a0d13","#465362","#e9d9b9"],foot:"A NOVA PICTURE"},
-{id:16,name:"Wave",skin:"wave",symbol:"∿",note:"Dairəvi audio nüvəsi, dalğa halqaları və simmetriya.",colors:["#082034","#176780","#5ce4ed"],foot:"WAVEFORM RADIO"},
-{id:17,name:"Solar",skin:"solar",symbol:"☼",note:"Günəş diski, orbit xətləri və isti narıncı işıq.",colors:["#351a32","#b85e42","#ffd5a0"],foot:"GOLDEN HOUR"},
-{id:18,name:"Brutalist",skin:"brutalist",symbol:"X",note:"Kəskin bloklar, sərt kontrast və böyük qalın hərflər.",colors:["#f1e5ce","#fc4d27","#111111"],foot:"NO SOFT EDGES"},
-{id:19,name:"Pixel Art",skin:"pixel",symbol:"PX",note:"Piksel blokları, retro oyun estetikası və sərt çərçivə.",colors:["#101c35","#4965a5","#c0eeff"],foot:"8-BIT SOUND"},
-{id:20,name:"Constellation",skin:"constellation",symbol:"✧",note:"Ulduz nöqtələri, orbitli planet və gecə səması.",colors:["#09132c","#294477","#d2dfff"],foot:"MIDNIGHT FREQUENCY"}
+const templates=[
+ {name:"AURA",desc:"Mərkəzə yığılmış albom, yumşaq işıq və dairəvi kompozisiya.",symbol:"A",colors:["#13213a","#476d9b","#b9dcff"],foot:"A SOUND EXPERIENCE"},
+ {name:"VINYL ROOM",desc:"Bütün player vinil estetikasında: dairəvi disk və yan məlumat paneli.",symbol:"♫",colors:["#17171b","#53463b","#dfc28e"],foot:"SIDE A · LIVE"},
+ {name:"EDITORIAL",desc:"Jurnal üz qabığına bənzər asimmetrik kompozisiya və serif tipografiya.",symbol:"M",colors:["#d9c6a7","#9a7652","#282018"],foot:"THE SOUND JOURNAL"},
+ {name:"ORBIT",desc:"Mərkəzi planet, orbit halqaları və ətrafda yığılmış canlı məlumatlar.",symbol:"O",colors:["#09112b","#344a8e","#c0d0ff"],foot:"ORBITAL FREQUENCY"},
+ {name:"OSCILLOSCOPE",desc:"Tam ekran audio dalğa atmosferi, mərkəzdə böyük mahnı adı.",symbol:"∿",colors:["#061b2b","#12627b","#6ceafa"],foot:"SIGNAL / LIVE"},
+ {name:"SPLIT STAGE",desc:"İki sütunlu səhnə: solda albom, sağda iri player məlumatı.",symbol:"S",colors:["#091b30","#1b668a","#a3eaff"],foot:"TWO SIDES OF SOUND"},
+ {name:"TERMINAL 01",desc:"Terminal interfeysi, monospace yazılar və texnoloji status panelləri.",symbol:">_",colors:["#02170e","#075537","#85ffb7"],foot:"AUDIO SYSTEM ONLINE"},
+ {name:"POSTER TYPE",desc:"Nəhəng tipografiya, sərt poster quruluşu və albom nişanı.",symbol:"P",colors:["#25112b","#a13b6f","#ffb8dc"],foot:"LISTEN LOUD"},
+ {name:"NEBULA",desc:"Dumanlı kosmik fon, parlaq albom və dərin rəng layları.",symbol:"✦",colors:["#170e35","#6949a7","#f0c9ff"],foot:"DEEP SPACE RADIO"},
+ {name:"CASSETTE DECK",desc:"Retro kaset quruluşu, mexaniki detallar və kompakt məlumat blokları.",symbol:"90",colors:["#bbc7b8","#829083","#27342d"],foot:"TAPE 01 · PLAY"},
+ {name:"CINEMA FRAME",desc:"Film kadrı, kino zolaqları və titr üslubunda mahnı təqdimatı.",symbol:"C",colors:["#090c12","#495562","#e8d8b9"],foot:"A NOVA PICTURE"},
+ {name:"BENTO GRID",desc:"Bento tipli bölmələr: mahnı, növbə, icma və reytinq ayrı kartlarda.",symbol:"B",colors:["#152338","#3e6d87","#b1e8e4"],foot:"LIVE DASHBOARD"},
+ {name:"TIMELINE",desc:"Musiqi növbəsini timeline kimi göstərən xətti və ardıcıl kompozisiya.",symbol:"T",colors:["#161b29","#545c78","#d0d7ff"],foot:"NEXT IN LINE"},
+ {name:"SPECTRUM",desc:"Böyük spektr zolaqları, səslə əlaqəli vizual ritm və güclü kontrast.",symbol:"≋",colors:["#1c1032","#7042a5","#ffc5ef"],foot:"FREQUENCY 98.4"},
+ {name:"QUIET LUXE",desc:"Minimal lüks görünüş, boşluq, incə serif və səssiz vurğu.",symbol:"L",colors:["#171717","#49433d","#e6d9c5"],foot:"LESS · MORE FEELING"},
+ {name:"ARCADE",desc:"Oyun konsolu ekranı, score board və piksel detalları.",symbol:"PX",colors:["#111a35","#435f9c","#c9eeff"],foot:"PLAYER ONE · LIVE"},
+ {name:"GLASS STACK",desc:"Üst-üstə düşən şüşə kartlar və dərinlik effekti.",symbol:"G",colors:["#11253d","#4d7697","#d2eeff"],foot:"LAYERED SOUND"},
+ {name:"SOLAR HOUR",desc:"Günəş diski, isti gradient, orbit xətləri və yumru formalar.",symbol:"☼",colors:["#32172f","#b75f45","#ffd49b"],foot:"GOLDEN HOUR"},
+ {name:"BRUTAL",desc:"Kəskin bloklar, sərt çərçivələr və qrafik poster dili.",symbol:"X",colors:["#f0e4cf","#ef4b29","#101010"],foot:"NO SOFT EDGES"},
+ {name:"CONSTELLATION",desc:"Ulduz xəritəsi, nöqtələr və səma xəritəsi kompozisiyası.",symbol:"✧",colors:["#07132c","#2c477a","#d1deff"],foot:"MIDNIGHT FREQUENCY"}
 ];
-const tracks=[
-{title:"Gecənin səsi",artist:"NOVA MUSIC",by:"@mira"},
-{title:"Uzaq sahil",artist:"Kahraman Deniz",by:"@ali"},
-{title:"Səssiz şəhər",artist:"NOVA MUSIC",by:"@aysu"},
-{title:"Yarım qalan",artist:"Studio Session",by:"@murad"},
-{title:"Mavi gecə",artist:"NOVA MUSIC",by:"@leyla"}
+const songs=[
+ {title:"Mavi gecə",artist:"NOVA MUSIC",by:"@leyla"},
+ {title:"Gecənin səsi",artist:"Studio Session",by:"@mira"},
+ {title:"Uzaq sahil",artist:"Kahraman Deniz",by:"@ali"},
+ {title:"Səssiz şəhər",artist:"NOVA MUSIC",by:"@aysu"},
+ {title:"Yarım qalan",artist:"Live Request",by:"@murad"}
 ];
-let current=0,playing=true,orientation="portrait",trackIndex=4,joinIndex=0,likeTotal=12400,viewerTotal=128;
-let leaders=[{name:"@aydan",likes:4820},{name:"@murad",likes:3150},{name:"@leyla",likes:2080}];
-const joins=["@nightowl","@deniz","@melo","@sahil","@narin","@musiclover"];
+const joiners=["@nightowl","@deniz","@melo","@sahil","@narin","@musiclover"];
+let selected=0,orientation="portrait",songIndex=0,joinIndex=0,viewers=128,likes=12400;
+let leaderboard=[{name:"@aydan",likes:4820},{name:"@murad",likes:3150},{name:"@leyla",likes:2080}];
 const stage=document.getElementById("stage");
-const grid=document.getElementById("thumb-grid");
-function waveBars(){
- const el=document.getElementById("wave");el.innerHTML="";
- const heights=[5,11,17,8,20,13,7,19,10,21,8,15,20,11,6,17,9,21,12,6,18,10,15,20,7,13,18,9];
- heights.forEach((h,i)=>{const b=document.createElement("i");b.style.setProperty("--h",h+"px");b.style.setProperty("--d",(i*-31)+"ms");el.appendChild(b);});
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+function makeWave(){
+ const box=document.getElementById("wave");box.innerHTML="";
+ [5,9,15,8,19,12,7,20,10,16,6,18,11,21,8,13,19,7,15,10,20,9,14,18,6,12,19,8].forEach((h,i)=>{
+  const bar=document.createElement("i");bar.style.setProperty("--h",h+"px");bar.style.setProperty("--delay",(i*-29)+"ms");box.appendChild(bar);
+ });
 }
-function safeText(value){return String(value).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
 function renderQueue(){
- const list=document.getElementById("queue-list");list.innerHTML="";
- const upcoming=[tracks[(trackIndex+1)%tracks.length],tracks[(trackIndex+2)%tracks.length],tracks[(trackIndex+3)%tracks.length]];
- upcoming.forEach((t,i)=>{const row=document.createElement("div");row.className="track";row.innerHTML='<span class="track-no">'+String(i+1).padStart(2,"0")+'</span><span class="track-copy"><span class="track-name">'+safeText(t.title)+'</span><span class="track-by">'+safeText(t.artist)+'</span></span><span class="track-user">'+safeText(t.by)+'</span>';list.appendChild(row);});
- document.getElementById("queue-count").textContent=upcoming.length+" mahnı";
+ const box=document.getElementById("queue");box.innerHTML="";
+ for(let i=1;i<=3;i++){
+  const t=songs[(songIndex+i)%songs.length],row=document.createElement("div");row.className="queue-item";
+  row.innerHTML='<span class="q-no">'+String(i).padStart(2,"0")+'</span><span class="q-copy"><span class="q-title">'+esc(t.title)+'</span><span class="q-artist">'+esc(t.artist)+'</span></span><span class="q-user">'+esc(t.by)+'</span>';
+  box.appendChild(row);
+ }
 }
-function renderLeaders(){
- const list=document.getElementById("leader-list");list.innerHTML="";
- leaders.slice().sort((a,b)=>b.likes-a.likes).slice(0,3).forEach((p,i)=>{const row=document.createElement("div");row.className="leader";row.innerHTML='<span class="rank">0'+(i+1)+'</span><span class="leader-name">'+safeText(p.name)+'</span><span class="leader-likes">'+p.likes.toLocaleString("en-US")+'</span>';list.appendChild(row);});
+function renderRanks(){
+ const box=document.getElementById("ranks");box.innerHTML="";
+ leaderboard.slice().sort((a,b)=>b.likes-a.likes).slice(0,3).forEach((p,i)=>{
+  const row=document.createElement("div");row.className="rank";
+  row.innerHTML='<span class="rank-no">#'+(i+1)+'</span><span class="rank-name">'+esc(p.name)+'</span><span class="rank-likes">'+p.likes.toLocaleString("en-US")+'</span>';
+  box.appendChild(row);
+ });
 }
-function renderTrack(){
- const t=tracks[trackIndex];
+function renderSong(){
+ const t=songs[songIndex];
  document.getElementById("song").textContent=t.title;
  document.getElementById("artist").textContent=t.artist+" · 03:48";
  document.getElementById("requester").textContent="İstək göndərən: "+t.by;
- document.getElementById("cover-symbol").textContent=t.title.slice(0,1).toUpperCase();
  renderQueue();
 }
-function renderTemplate(index){
- current=(index+templates.length)%templates.length;
- const t=templates[current];
- stage.className="stage "+orientation+" skin-"+t.skin+(playing?" is-playing":" paused");
- stage.style.setProperty("--c1",t.colors[0]);stage.style.setProperty("--c2",t.colors[1]);stage.style.setProperty("--c3",t.colors[2]);
- document.getElementById("cover-symbol").textContent=t.symbol;
+function renderTemplate(i){
+ selected=(i+templates.length)%templates.length;
+ const t=templates[selected];
+ stage.className="stage "+orientation+" skin-"+String(selected+1).padStart(2,"0")+" is-playing";
+ stage.style.setProperty("--bg1",t.colors[0]);stage.style.setProperty("--bg2",t.colors[1]);stage.style.setProperty("--accent",t.colors[2]);
+ document.getElementById("art-symbol").textContent=t.symbol;
  document.getElementById("footer-left").textContent=t.foot;
- document.getElementById("selected-id").textContent="Şablon "+String(t.id).padStart(2,"0")+" / 20";
- document.getElementById("selected-note").textContent=String(t.id).padStart(2,"0")+" · "+t.name+" — "+t.note;
- document.querySelectorAll(".thumb").forEach((el,i)=>el.setAttribute("aria-pressed",i===current?"true":"false"));
+ document.getElementById("template-label").textContent=String(selected+1).padStart(2,"0")+" / 20 · "+t.name;
+ document.getElementById("description").textContent=String(selected+1).padStart(2,"0")+" · "+t.name+" — "+t.desc;
+ document.querySelectorAll(".thumb").forEach((b,j)=>b.setAttribute("aria-pressed",j===selected?"true":"false"));
 }
-function renderGrid(){
- grid.innerHTML="";
+function renderThumbs(){
+ const box=document.getElementById("thumbs");box.innerHTML="";
  templates.forEach((t,i)=>{
-  const b=document.createElement("button");b.type="button";b.className="thumb";b.setAttribute("aria-pressed",i===current?"true":"false");
-  b.innerHTML='<span class="swatch '+t.skin+'" style="--s1:'+t.colors[0]+';--s2:'+t.colors[1]+';--s3:'+t.colors[2]+'"></span><span class="thumb-no">'+String(t.id).padStart(2,"0")+' / 20</span><span class="thumb-name">'+safeText(t.name)+'</span>';
-  b.addEventListener("click",()=>renderTemplate(i));grid.appendChild(b);
+  const b=document.createElement("button");b.className="thumb";b.type="button";b.setAttribute("aria-pressed",i===selected?"true":"false");
+  b.style.cssText="--a:"+t.colors[0]+";--b:"+t.colors[1]+";--c:"+t.colors[2];
+  b.innerHTML='<span class="swatch"><i>'+esc(t.symbol)+'</i></span><span class="thumb-index">'+String(i+1).padStart(2,"0")+'</span><span class="thumb-name">'+esc(t.name)+'</span>';
+  b.addEventListener("click",()=>renderTemplate(i));box.appendChild(b);
  });
 }
 function setOrientation(value){
  orientation=value;
- stage.classList.toggle("portrait",value==="portrait");
- stage.classList.toggle("landscape",value==="landscape");
+ stage.classList.toggle("portrait",value==="portrait" || value==="auto" && !matchMedia("(orientation:landscape)").matches);
+ stage.classList.toggle("landscape",value==="landscape" || value==="auto" && matchMedia("(orientation:landscape)").matches);
  document.getElementById("portrait").setAttribute("aria-pressed",value==="portrait"?"true":"false");
  document.getElementById("landscape").setAttribute("aria-pressed",value==="landscape"?"true":"false");
  document.getElementById("auto").setAttribute("aria-pressed",value==="auto"?"true":"false");
- if(value==="auto"){
-  const landscape=window.matchMedia("(orientation: landscape)").matches;
-  stage.classList.toggle("portrait",!landscape);stage.classList.toggle("landscape",landscape);
- }
 }
 document.getElementById("portrait").addEventListener("click",()=>setOrientation("portrait"));
 document.getElementById("landscape").addEventListener("click",()=>setOrientation("landscape"));
 document.getElementById("auto").addEventListener("click",()=>setOrientation("auto"));
 window.addEventListener("resize",()=>{if(orientation==="auto")setOrientation("auto");});
-document.getElementById("previous").addEventListener("click",()=>renderTemplate(current-1));
-document.getElementById("next-template").addEventListener("click",()=>renderTemplate(current+1));
-document.getElementById("simulate-join").addEventListener("click",()=>{
- const name=joins[joinIndex++%joins.length];viewerTotal++;
- document.getElementById("viewers").textContent=viewerTotal.toLocaleString("en-US");
- document.getElementById("welcome").innerHTML='<span class="welcome-mark">+</span><span><strong>'+safeText(name)+'</strong> xoş gəldin!</span>';
+document.getElementById("previous").addEventListener("click",()=>renderTemplate(selected-1));
+document.getElementById("next").addEventListener("click",()=>renderTemplate(selected+1));
+document.getElementById("join").addEventListener("click",()=>{
+ const name=joiners[joinIndex++%joiners.length];viewers++;
+ document.getElementById("viewers").textContent=viewers.toLocaleString("en-US");
+ document.getElementById("welcome").innerHTML='<span class="welcome-icon">+</span><span><strong>'+esc(name)+'</strong> xoş gəldin!</span>';
 });
-document.getElementById("simulate-likes").addEventListener("click",()=>{
- likeTotal+=1000;leaders[0].likes+=1000;
- document.getElementById("likes").textContent=(likeTotal/1000).toFixed(1)+"K";renderLeaders();
+document.getElementById("like").addEventListener("click",()=>{
+ likes+=1000;leaderboard[0].likes+=1000;
+ document.getElementById("likes").textContent=(likes/1000).toFixed(1)+"K";renderRanks();
 });
-document.getElementById("simulate-track").addEventListener("click",()=>{
- trackIndex=(trackIndex+1)%tracks.length;renderTrack();
-});
-document.getElementById("save-selection").addEventListener("click",async()=>{
- const t=templates[current],code="nova-live-player-"+String(t.id).padStart(2,"0");
+document.getElementById("track").addEventListener("click",()=>{songIndex=(songIndex+1)%songs.length;renderSong();});
+document.getElementById("choose").addEventListener("click",async()=>{
+ const code="nova-live-player-"+String(selected+1).padStart(2,"0");
  try{localStorage.setItem("novaLivePlayerTemplate",code);}catch(e){}
- try{if(navigator.clipboard&&navigator.clipboard.writeText){await navigator.clipboard.writeText(code);document.getElementById("selected-note").textContent=t.name+" seçildi. ID yadda saxlandı və kopyalandı: "+code;}else{document.getElementById("selected-note").textContent=t.name+" seçildi. ID: "+code;}}catch(e){document.getElementById("selected-note").textContent=t.name+" seçildi. ID: "+code;}
+ try{if(navigator.clipboard&&navigator.clipboard.writeText)await navigator.clipboard.writeText(code);}catch(e){}
+ document.getElementById("description").textContent="Seçildi: "+templates[selected].name+" · "+code;
 });
-renderGrid();waveBars();renderTrack();renderLeaders();renderTemplate(0);setOrientation("portrait");
+renderThumbs();makeWave();renderSong();renderRanks();renderTemplate(0);setOrientation("portrait");
 </script>
+<style>
+.thumb-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.thumb{min-width:0;text-align:left;cursor:pointer;color:#eaf1ff;border:1px solid #2d3b52;background:#111a29;border-radius:12px;padding:7px;transition:transform .15s,border-color .15s}
+.thumb:hover{transform:translateY(-2px);border-color:#8dacd7}
+.thumb[aria-pressed="true"]{border-color:#b7d4ff;background:#20344f;box-shadow:0 0 0 1px #b7d4ff44}
+.swatch{display:grid;place-items:center;height:48px;border-radius:7px;margin-bottom:6px;overflow:hidden;background:radial-gradient(circle at 65% 20%,var(--c),transparent 35%),linear-gradient(140deg,var(--a),var(--b));position:relative}
+.swatch:before{content:"";position:absolute;inset:0;background:repeating-linear-gradient(135deg,transparent 0 8px,#ffffff0b 9px 10px)}
+.swatch i{font-style:normal;font-size:23px;font-weight:950;text-shadow:0 3px 15px #0009}
+.thumb-index{display:block;font-size:7px;color:#8d9db6;margin-bottom:3px}
+.thumb-name{display:block;font-size:9px;font-weight:900;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.notice b{font-weight:950}
+@media(max-width:560px){.thumb-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.thumb{padding:5px}.swatch{height:43px}.thumb-name{font-size:8px}}
+</style>
 </body>
 </html>
