@@ -334,7 +334,7 @@ class LiveStreamService : Service(), ConnectChecker {
     }
 
     override fun onConnectionStarted(url: String) { broadcast(STATE_CONNECTING, "RTMP bağlantısı qurulur…") }
-    override fun onConnectionSuccess() { playing = true; broadcast(STATE_CONNECTED, "NOVA RTMP bağlantısı aktivdir.") }
+    override fun onConnectionSuccess() { broadcast(STATE_CONNECTED, "NOVA RTMP bağlantısı aktivdir.") }
     override fun onNewBitrate(bitrate: Long) { broadcast(STATE_CONNECTED, "Canlı yayım · ${bitrate / 1000} Kbit/s") }
     override fun onConnectionFailed(reason: String) { failureMessage = "RTMP bağlantısı alınmadı: $reason"; stopLiveStream() }
     override fun onDisconnect() { playing = false; broadcast(STATE_STOPPED, "RTMP bağlantısı kəsildi.") }
