@@ -128,11 +128,15 @@ class LiveStreamService : Service(), ConnectChecker {
             check(publisher.prepareAudio(sampleRate, stereo, AUDIO_BITRATE, false, false)) {
                 "Musiqi faylının audio formatı encoder üçün hazırlana bilmədi."
             }
+            broadcast(STATE_CONNECTING, "NOVA ayrıca səhnəni və musiqi mənbəyini hazırlayır…")
+            publisher.startStream(rtmpUrl)
+            val gl = publisher.getGlInterface()
+            val glDeadline = android.os.SystemClock.elapsedRealtime() + 4_000L
+            while (!gl.isRunning && android.os.SystemClock.elapsedRealtime() < glDeadline) Thread.sleep(10L)
+            check(gl.isRunning) { "NOVA render səthi vaxtında hazırlanmadı." }
             val texture = publisher.getSurfaceTexture()
             texture.setDefaultBufferSize(STREAM_WIDTH, STREAM_HEIGHT)
             renderSurface = Surface(texture)
-            broadcast(STATE_CONNECTING, "NOVA ayrıca səhnəni və musiqi mənbəyini hazırlayır…")
-            publisher.startStream(rtmpUrl)
             startSceneRenderer()
             startTikTokEvents(username)
         } catch (error: Throwable) {
