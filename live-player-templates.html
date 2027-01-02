@@ -292,7 +292,7 @@ h1{margin:8px 0 7px;font-size:clamp(25px,4.3vw,44px);letter-spacing:-.06em;line-
      </section>
      <div class="details">
       <section class="card">
-       <div class="card-head"><span>NÖVBƏTİ MAHNILAR</span><small>03 MAHNı</small></div>
+       <div class="card-head"><span>NÖVBƏTİ MAHNILAR</span><small>03 MAHNI</small></div>
        <div class="queue" id="queue"></div>
       </section>
       <section class="card">
@@ -452,6 +452,37 @@ renderThumbs();makeWave();renderSong();renderRanks();renderTemplate(0);setOrient
 .thumb-name{display:block;font-size:9px;font-weight:900;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .notice b{font-weight:950}
 @media(max-width:560px){.thumb-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.thumb{padding:5px}.swatch{height:43px}.thumb-name{font-size:8px}}
+
+/* Hard orientation contract: every template uses the same fully visible content grid. */
+.stage.portrait .composition{
+ grid-template-columns:minmax(0,1fr)!important;
+ grid-template-rows:minmax(0,1fr) auto!important;
+}
+.stage.portrait .details{
+ grid-template-columns:minmax(0,1fr) minmax(0,1fr)!important;
+ grid-template-rows:minmax(0,1fr)!important;
+}
+.stage.landscape .composition{
+ grid-template-columns:minmax(0,1.18fr) minmax(0,.82fr)!important;
+ grid-template-rows:minmax(0,1fr)!important;
+}
+.stage.landscape .details{
+ grid-template-columns:minmax(0,1fr)!important;
+ grid-template-rows:minmax(0,1fr) minmax(0,1fr)!important;
+}
+.stage.landscape .hero{min-width:0;min-height:0}
+.stage.landscape .details,.stage.landscape .card,.stage.landscape .queue,.stage.landscape .ranks{min-width:0;min-height:0}
+.stage.landscape .queue-item,.stage.landscape .rank{min-width:0}
+.stage.landscape .q-title,.stage.landscape .q-artist,.stage.landscape .q-user,.stage.landscape .rank-name,.stage.landscape .rank-likes{overflow:hidden;text-overflow:ellipsis}
+@media(max-width:620px){
+ .stage.landscape{min-height:190px}
+ .stage.landscape .composition{gap:4px}
+ .stage.landscape .details{gap:3px}
+ .stage.landscape .card{padding:3px}
+ .stage.landscape .queue{gap:1px}
+ .stage.landscape .ranks{gap:1px}
+ .stage.landscape .welcome{margin-bottom:2px}
+}
 </style>
 </body>
 </html>
