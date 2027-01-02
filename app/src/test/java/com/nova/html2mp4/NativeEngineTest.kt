@@ -1380,6 +1380,31 @@ class NativeEngineTest {
     }
 
     @Test
+    fun lrcMusicNoteRowIsStoredAsInstrumentalMarkerNotVisibleLyric() {
+        val document = MediaParsers.parseLrcDocument(
+            "[00:01:44.300]son misra\\n[00:01:51.940]♪\\n[00:02:10.940]növbəti misra"
+                .toByteArray(StandardCharsets.UTF_8)
+        )
+        assertEquals(listOf("son misra", "növbəti misra"), document.lyrics.map { it.text })
+        assertEquals(listOf(111.94), document.blankMarkers)
+    }
+
+    @Test
+    fun a11UsesInstrumentalMusicNoteTimestampToStartAndNextVocalToEnd() {
+        val selected = findSingleA11Interlude(
+            listOf(
+                LyricLine(104.30, "son misra"),
+                LyricLine(130.94, "növbəti misra")
+            ),
+            listOf(111.94)
+        )
+        assertNotNull(selected)
+        assertEquals(111.94, selected!!.startSec, 0.000001)
+        assertEquals(130.94, selected.endSec, 0.000001)
+        assertEquals(19.0, selected.durationSec, 0.000001)
+    }
+
+    @Test
     fun a11PrefersExplicitlyMarkedVocalGapOverLongerUnmarkedGap() {
         val lines = listOf(
             LyricLine(0.0, "bir"),
