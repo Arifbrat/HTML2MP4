@@ -49,6 +49,7 @@ class LiveStudioActivity : ComponentActivity() {
     private var mediaPlayer: MediaPlayer? = null
     private var streamSession: TikTokStreamSession? = null
     private val api by lazy { TikTokLiveApi(applicationContext) }
+    private val preferences by lazy { getSharedPreferences("live_studio_settings", MODE_PRIVATE) }
     private val io = Executors.newSingleThreadExecutor()
     private val handler = Handler(Looper.getMainLooper())
     private var receiverRegistered = false
@@ -142,7 +143,7 @@ class LiveStudioActivity : ComponentActivity() {
                     if (!liveStatus.text.toString().contains("aktiv")) liveStatus.text = message
                 }
                 LiveStreamService.STATE_EVENTS_WARNING -> {
-                    if (message.isNotBlank()) eventInfo.text = message + "\\n" + eventInfo.text
+                    if (message.isNotBlank()) eventInfo.text = message + "\n" + eventInfo.text
                 }
                 LiveStreamService.STATE_CONNECTED -> {
                     startLiveButton.text = "YAYIMI DAYANDIR"
@@ -387,22 +388,22 @@ class LiveStudioActivity : ComponentActivity() {
         val text = StringBuilder()
             .append("CANLI İZLƏYİCİ: ").append(viewers)
             .append("     BƏYƏNMƏ: ").append(likes)
-            .append("\\n\\nBƏYƏNMƏ LİDERLƏRİ")
+            .append("\n\nBƏYƏNMƏ LİDERLƏRİ")
         if (leaders.length() == 0) {
-            text.append("\\nHələ bəyənmə hadisəsi gəlməyib.")
+            text.append("\nHələ bəyənmə hadisəsi gəlməyib.")
         } else {
             for (i in 0 until leaders.length()) {
                 val item = leaders.optJSONObject(i) ?: continue
-                text.append("\\n")
+                text.append("\n")
                     .append(item.optInt("rank")).append(". ")
                     .append(item.optString("name"))
                     .append("  ·  ")
                     .append(item.optLong("likes")).append(" bəyənmə")
             }
         }
-        text.append("\\n\\nSON QOŞULANLAR")
+        text.append("\n\nSON QOŞULANLAR")
         if (joiners.length() == 0) {
-            text.append("\\nYeni qoşulma hadisəsi yoxdur.")
+            text.append("\nYeni qoşulma hadisəsi yoxdur.")
         } else {
             for (i in 0 until joiners.length()) {
                 if (i > 0) text.append("  ·  ")
@@ -446,9 +447,8 @@ class LiveStudioActivity : ComponentActivity() {
                     liveStatus.text = "Yayım otağı hazırdır. Ekran və daxili audio capture başladılmağa hazırdır."
                     createRoomButton.text = "YAYIM OTAĞI HAZIRDIR"
                     if (session.shareUrl.isNotBlank()) {
-                        eventInfo.text =
-                            "Yayım linki: " + session.shareUrl +
-                                "\nİzləyici və bəyənmə sıralaması üçün ayrıca TikTok LIVE hadisə bağlantısı hələ qoşulmayıb."
+                        eventInfo.text = "Yayım linki: " + session.shareUrl +
+                            "\nCanlı statistikalar yayım başladıqdan sonra görünəcək."
                     }
                 }.onFailure { error ->
                     liveStatus.text = error.message ?: "TikTok yayım otağı yaradıla bilmədi."
@@ -477,10 +477,6 @@ class LiveStudioActivity : ComponentActivity() {
         LiveStreamService.stop(this)
         startLiveButton.text = "YAYIMA BAŞLA"
         liveStatus.text = "Yayım dayandırılır…"
-        val session = streamSession
-        if (session != null) {
-            io.execute { api.endStream(session.roomId) }
-        }
         streamSession = null
         startLiveButton.isEnabled = false
     }
