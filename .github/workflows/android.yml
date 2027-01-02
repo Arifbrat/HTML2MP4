@@ -1,4 +1,5 @@
 name: Validate and build HTML2MP4
+# Feature branch also exercises the TikTok LIVE Kotlin module.
 # CI gates: validate structure, run lint and unit tests, then assemble the debug APK.
 
 on:
