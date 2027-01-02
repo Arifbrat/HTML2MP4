@@ -325,22 +325,12 @@ class LrcPerspectiveRenderer(private val context: Context) {
         val a11Gap = selectedA11Interlude(lines, blankMarkers)
         if (a11Gap != null && lyricTime >= a11Gap.startSec && lyricTime < a11Gap.endSec) {
             val elapsedInGap = lyricTime - a11Gap.startSec
-            val remainingInGap = a11Gap.endSec - lyricTime
+            val elapsedInGap = lyricTime - a11Gap.startSec
             val noteEnvelope = a11InterludeEnvelope(elapsedInGap, a11Gap.durationSec)
             val fadeOutPrevious = a11TransitionProgress(elapsedInGap)
-            val nextLineIndex = lines.indexOfFirst {
-                it.timeSec == a11Gap.nextTimeSec && it.text == a11Gap.nextText
-            }
-            val nextLineDuration = if (nextLineIndex >= 0) {
-                lines.getOrNull(nextLineIndex + 1)?.let {
-                    (it.timeSec - a11Gap.endSec).coerceAtLeast(1.0)
-                } ?: 3.6
-            } else {
-                3.6
-            }
 
-            // The explicitly empty LRC row marks the previous lyric's end.
-            // Fade it away while the note field fades in instead of hard-cutting it.
+            // The explicit blank LRC timestamp marks the vocal-free interval.
+            // Keep the last lyric only during the short opening crossfade.
             if (elapsedInGap < A11_TRANSITION_SECONDS) {
                 drawLine(
                     text = a11Gap.previousText,
@@ -371,36 +361,6 @@ class LrcPerspectiveRenderer(private val context: Context) {
                 stageOffsetYCss = stageOffsetYCss,
                 cardAlpha = (cardAlpha * noteEnvelope).toFloat()
             )
-
-            // Start the next lyric just before its LRC timestamp. The same elapsed
-            // value is continued by the normal lyric path after the gap, avoiding a
-            // second entrance animation or a 0.21s reappearance of the old line.
-            val nextEntryElapsed = A11_TRANSITION_SECONDS - remainingInGap.coerceAtMost(A11_TRANSITION_SECONDS)
-            if (
-                nextLineIndex >= 0 && lyricTime >= a11Gap.endSec - A11_TRANSITION_SECONDS &&
-                !instantMode && !freezeTransitions
-            ) {
-                val enterProgress = ExactTimeline.cubicBezier(
-                    (nextEntryElapsed / ENTER_DUR_SEC).coerceIn(0.0, 1.0),
-                    0.16, 1.0, 0.3, 1.0
-                )
-                drawLine(
-                    text = a11Gap.nextText,
-                    width = width,
-                    height = height,
-                    layout = layout,
-                    scale = layout.cssScale,
-                    accent = accent,
-                    glRotateX = (80.0 * (1.0 - enterProgress)).toFloat(),
-                    glTranslateY = (-22.0 * layout.cssScale * (1.0 - enterProgress)).toFloat(),
-                    alpha = (enterProgress * cardAlpha).toFloat(),
-                    wordDuration = nextLineDuration,
-                    elapsed = nextEntryElapsed,
-                    instant = false,
-                    stageScale = stageScale,
-                    stageOffsetYCss = stageOffsetYCss
-                )
-            }
             return
         }
         val active = lines.indexOfLast { it.timeSec <= lyricTime }
@@ -411,21 +371,39 @@ class LrcPerspectiveRenderer(private val context: Context) {
         val lineDuration = nextLine?.let { max(1.0, it.timeSec - activeLine.timeSec) } ?: 3.6
         val isA11ReturnLine = a11Gap != null &&
             activeLine.timeSec == a11Gap.endSec && activeLine.text == a11Gap.nextText
-        val regularTransitionStart = lrcTransitionStartAt(
+        if (isA11ReturnLine) {
+            // Do not pre-roll the incoming lyric into the silent interval.
+            // Its first word begins at the exact LRC timestamp, when the notes have
+            // completed their fade-out. Word-by-word timing is measured from that
+            // timestamp, not from the start of the preceding visual interlude.
+            val lyricElapsed = a11SynchronizedLyricElapsed(lyricTime, activeLine.timeSec)
+            drawLine(
+                text = activeLine.text,
+                width = width,
+                height = height,
+                layout = layout,
+                scale = layout.cssScale,
+                accent = accent,
+                glRotateX = 0f,
+                glTranslateY = 0f,
+                alpha = cardAlpha,
+                wordDuration = lineDuration,
+                elapsed = if (instantMode || freezeTransitions) 5.0 else lyricElapsed,
+                instant = instantMode || freezeTransitions,
+                stageScale = stageScale,
+                stageOffsetYCss = stageOffsetYCss
+            )
+            return
+        }
+
+        val transitionStart = lrcTransitionStartAt(
             activeLine.timeSec, clipStartSec, introDurationSec
         )
-        val transitionStart = if (isA11ReturnLine) {
-            maxOf(regularTransitionStart, a11Gap!!.endSec - A11_TRANSITION_SECONDS)
-        } else {
-            regularTransitionStart
-        }
         val currentElapsed = (lyricTime - transitionStart).coerceAtLeast(0.0)
         val isInitialAtStart = activeLine.timeSec <= clipStartSec
         val previousIndex = lrcPreviousLineIndex(lines, active, lyricTime, clipStartSec, introDurationSec)
         val previousLine = previousIndex?.let(lines::getOrNull)
-        // The old lyric has already exited into A11. Never resurrect it after the
-        // note animation; the incoming line continues the pre-end transition instead.
-        val previous = if (!instantMode && !isA11ReturnLine && previousLine != null &&
+        val previous = if (!instantMode && previousLine != null &&
             shouldUsePreviousLrcLine(
                 active, previousLine.timeSec, activeLine.timeSec, lyricTime, clipStartSec,
                 introDurationSec, EXIT_DUR_SEC
