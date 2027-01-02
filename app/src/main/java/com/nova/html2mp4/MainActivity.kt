@@ -1324,7 +1324,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 val lyricRowCount = if (hasLrc) {
                     LrcPerspectiveRenderer.estimateRowCount(
                         this@MainActivity, w, h, t, timeline.safeClipStartSec,
-                        activeLyrics, cfg.formatMode, timeline.isIntroFrame(t), timeline.introActiveDur
+                        activeLyrics, cfg.formatMode
                     )
                 } else 1
 
@@ -1379,7 +1379,6 @@ class MainActivity : androidx.activity.ComponentActivity() {
                         cardBlur = transform.blurPx,
                         playingSmooth = if (showLiveIdle) 0f else playingSmoothValue,
                         lyricRowCount = lyricRowCount,
-                        instantLrc = showLiveIdle,
                         backgroundTextureId = bgTextureId,
                         backgroundTextureWidth = videoReader?.textureWidth ?: 0,
                         backgroundTextureHeight = videoReader?.textureHeight ?: 0,
