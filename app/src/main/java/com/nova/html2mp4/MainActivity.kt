@@ -139,7 +139,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
         val bitmap: Bitmap? = null,
         val isVideo: Boolean = false,
         val lyrics: List<LyricLine> = emptyList(),
-        val blankMarkers: List<Double> = emptyList()
+        val musicNoteMarkers: List<Double> = emptyList()
     )
     private var previewSurfaceActive = false
     @Volatile private var isResumedState = false
@@ -159,7 +159,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
     private var coverBitmap: Bitmap? = null
     private var bgBitmap: Bitmap? = null
     private var lyrics: List<LyricLine> = emptyList()
-    private var lrcBlankMarkers: List<Double> = emptyList()
+    private var lrcMusicNoteMarkers: List<Double> = emptyList()
     private var latestReport = ""
     private var latestExportUri: Uri? = null
     private var receiverRegistered = false
@@ -737,7 +737,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
         content.addView(pillButton("LRC faylını sil  ×") {
             lrcUri = null
             lyrics = emptyList()
-            lrcBlankMarkers = emptyList()
+            lrcMusicNoteMarkers = emptyList()
             lrcStatus?.text = "LRC söz faylı (ixtiyari) — seçilməyib"
             updatePreviewConfig()
             saveState()
@@ -1003,7 +1003,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
         private val overlays = OverlayRenderer(this@MainActivity)
         @Volatile private var config = ExportConfig()
         @Volatile private var previewLyrics: List<LyricLine> = emptyList()
-        @Volatile private var previewLrcBlankMarkers: List<Double> = emptyList()
+        @Volatile private var previewLrcMusicNoteMarkers: List<Double> = emptyList()
         @Volatile private var timeSec = 0.0
         @Volatile private var playing = false
         private var externalCover: Bitmap? = null
@@ -1133,11 +1133,11 @@ class MainActivity : androidx.activity.ComponentActivity() {
         fun updateConfig(
             value: ExportConfig,
             lyricLines: List<LyricLine>,
-            blankMarkers: List<Double> = this@MainActivity.lrcBlankMarkers
+            musicNoteMarkers: List<Double> = this@MainActivity.lrcMusicNoteMarkers
         ) {
             config = value
             previewLyrics = lyricLines
-            previewLrcBlankMarkers = blankMarkers
+            previewLrcMusicNoteMarkers = musicNoteMarkers
         }
 
         fun setBitmaps(newCover: Bitmap?, newBg: Bitmap?) {
@@ -1286,7 +1286,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
 
                 val savedConfig = config
                 val activeLyrics = previewLyrics
-                val activeBlankMarkers = previewLrcBlankMarkers
+                val activeMusicNoteMarkers = previewLrcMusicNoteMarkers
                 val t = timeSec
                 val isPlayingNow = playing
                 val showLiveIdle = !isPlayingNow && t == 0.0
@@ -1369,7 +1369,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
                         playing = activePlaying,
                         hasLrc = hasLrc,
                         lrcLines = activeLyrics,
-                        lrcBlankMarkers = activeBlankMarkers,
+                        lrcMusicNoteMarkers = activeMusicNoteMarkers,
                         clipStartSec = timeline.safeClipStartSec,
                         availableMusicSec = timeline.availableMusicSec,
                         lyricsVisible = if (showLiveIdle) true else timeline.lyricsAllowed(t),
@@ -1634,7 +1634,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
                             ).let { document ->
                                 PreparedSelection(
                                     lyrics = document.lyrics,
-                                    blankMarkers = document.blankMarkers
+                                    musicNoteMarkers = document.musicNoteMarkers
                                 )
                             }
                             else -> PreparedSelection()
@@ -1800,7 +1800,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
             PICK_LRC -> {
                 lrcUri = uri
                 lyrics = prepared.lyrics
-                lrcBlankMarkers = prepared.blankMarkers
+                lrcMusicNoteMarkers = prepared.musicNoteMarkers
                 lrcStatus?.setText(
                     if (lyrics.isEmpty()) "LRC oxunmadı və ya boşdur."
                     else "✓ " + lyrics.size + " sətir oxundu — sözlü görünüş (#16) aktivdir"
@@ -2463,7 +2463,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
                     bgIsVideo = savedBgIsVideo
                 }
                 lyrics = restoredLyrics
-                lrcBlankMarkers = restoredLrcDocument.blankMarkers
+                lrcMusicNoteMarkers = restoredLrcDocument.musicNoteMarkers
                 lrcStatus?.text = when {
                     safeLrc == null -> "LRC faylı seçilməyib."
                     lyrics.isEmpty() -> "LRC oxunmadı və ya boşdur."
