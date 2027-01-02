@@ -231,7 +231,7 @@ object MediaParsers {
                     (fracStr.toLongOrNull() ?: 0L) / 10.0.pow(fracStr.length)
                 }
                 val time = max(0.0, (minutes * 60.0) + seconds + fractionSec + offsetMs / 1000.0)
-                if (lyric.isEmpty()) {
+                if (lyric.isEmpty() || isInstrumentalMarker) {
                     blankMarkers += time
                 } else {
                     result += LyricLine(time, lyric)
