@@ -186,6 +186,33 @@ h1{font-size:clamp(25px,4vw,42px);line-height:1.05;letter-spacing:-.045em;margin
 .swatch{display:block;height:58px;border-radius:8px;margin-bottom:8px;position:relative;overflow:hidden;background:var(--swatch)}
 .swatch:before{content:"";position:absolute;width:36px;height:36px;border-radius:50%;background:#ffffff36;left:calc(50% - 18px);top:11px;box-shadow:0 0 20px #ffffff33}
 .swatch:after{content:"";position:absolute;width:48px;height:5px;border-radius:9px;background:#ffffffb0;left:calc(50% - 24px);bottom:7px}
+.swatch.mode-vinyl:before{border:4px solid #ffffff88;background:repeating-radial-gradient(circle,#1b1d25 0 3px,#777 4px 5px,#171923 6px 8px);box-shadow:0 0 0 3px #ffffff22}
+.swatch.mode-editorial:before{width:40%;height:72%;left:12%;top:9%;border-radius:1px;background:#e8ddc9;box-shadow:18px 6px 0 #1b172044}
+.swatch.mode-editorial:after{width:27%;left:58%;bottom:20px;height:3px;box-shadow:0 6px 0 #ffffff88,0 12px 0 #ffffff55}
+.swatch.mode-cassette:before{width:72%;height:65%;left:14%;top:7%;border-radius:6px;border:4px solid #e2e3d7;background:linear-gradient(#9da99f 0 68%,#303b37 69%);box-shadow:inset 0 0 0 2px #303b37}
+.swatch.mode-cassette:after{width:28%;height:8px;left:36%;bottom:7px;background:#fff}
+.swatch.mode-terminal:before{width:70%;height:46%;left:15%;top:13%;border-radius:2px;background:repeating-linear-gradient(0deg,#7dffb7 0 2px,transparent 3px 8px);box-shadow:0 0 0 1px #7dffb755}
+.swatch.mode-terminal:after{width:24%;left:15%;bottom:8px;background:#7dffb7}
+.swatch.mode-aurora:before{width:44px;height:44px;left:calc(50% - 22px);top:7px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#e4fff1,#35bba9 40%,#14365a);box-shadow:0 0 22px #66ffe0}
+.swatch.mode-monogram:before{width:49px;height:49px;left:calc(50% - 24px);top:4px;border-radius:50%;background:linear-gradient(130deg,#a48aff,#3e2c75);box-shadow:inset 0 0 0 3px #ffffff88}
+.swatch.mode-spectrum:before{width:80%;height:54%;left:10%;top:15%;border-radius:5px;background:repeating-linear-gradient(90deg,#fff9 0 3px,transparent 3px 7px);clip-path:polygon(0 60%,5% 34%,10% 72%,15% 16%,20% 60%,25% 31%,30% 83%,35% 22%,40% 60%,45% 8%,50% 70%,55% 35%,60% 78%,65% 15%,70% 55%,75% 22%,80% 85%,85% 24%,90% 62%,95% 37%,100% 60%,100% 100%,0 100%)}
+.swatch.mode-spectrum:after{display:none}
+.swatch.mode-split:before{width:44%;height:72%;left:8%;top:8%;border-radius:8px 24px 7px 8px}
+.swatch.mode-split:after{width:29%;left:60%;bottom:17px;height:3px;box-shadow:0 6px 0 #ffffff77,0 12px 0 #ffffff44}
+.swatch.mode-minimal:before{display:none}
+.swatch.mode-minimal:after{width:76%;left:12%;height:2px;bottom:27px;box-shadow:0 8px 0 #ffffff55}
+.swatch.mode-hologram:before{width:48px;height:48px;left:calc(50% - 24px);top:5px;border-radius:5px;clip-path:polygon(25% 0,75% 0,100% 50%,75% 100%,25% 100%,0 50%);background:linear-gradient(135deg,#b5ffff,#278eae)}
+.swatch.mode-retro:before{width:57%;height:69%;left:21%;top:6%;border-radius:2px;border:4px solid #e0b27c;background:linear-gradient(135deg,#b7814d,#493022);box-shadow:inset 0 0 0 2px #342116}
+.swatch.mode-liquid:before{width:49px;height:49px;left:calc(50% - 24px);top:5px;border-radius:34% 66% 60% 40% / 40% 42% 58% 60%;background:linear-gradient(135deg,#d1f6ff,#526dba);box-shadow:0 0 20px #95d7ff99}
+.swatch.mode-cinema:before{width:82%;height:53%;left:9%;top:15%;border-radius:3px;background:linear-gradient(130deg,#293a4a,#b48a66);box-shadow:inset 0 7px 0 #05070b,inset 0 -7px 0 #05070b}
+.swatch.mode-cinema:after{width:36%;left:32%;bottom:8px}
+.swatch.mode-wave:before{width:46px;height:46px;left:calc(50% - 23px);top:6px;border-radius:50%;border:4px solid #ffffff77;background:radial-gradient(circle,#d8ffff 0 8%,#158eac 10% 100%);box-shadow:0 0 0 8px #ffffff17}
+.swatch.mode-solar:before{width:43px;height:43px;left:calc(50% - 21px);top:7px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff5bb,#e17b47 48%,#56274c);box-shadow:0 0 0 7px #ffd39a55,0 0 18px #ffd39a}
+.swatch.mode-brutalist:before{width:48px;height:48px;left:calc(50% - 24px);top:5px;border-radius:0;border:3px solid #111;background:#ff4c25;box-shadow:5px 5px 0 #111}
+.swatch.mode-brutalist:after{background:#111;border-radius:0}
+.swatch.mode-pixel:before{width:48px;height:48px;left:calc(50% - 24px);top:5px;border-radius:0;background:conic-gradient(#d5efff 25%,#547bb0 0 50%,#14274b 0 75%,#91c7e3 0);background-size:12px 12px;box-shadow:0 0 0 3px #d5efff}
+.swatch.mode-constellation:before{width:48px;height:48px;left:calc(50% - 24px);top:5px;border-radius:50%;background:radial-gradient(circle at 45% 40%,#f8fbff 0 5%,#8ba8df 7% 23%,#182c5e 58%,#07132e 70%);box-shadow:0 0 0 5px #a9c9ff55,0 0 17px #a9c9ff}
+.swatch.mode-constellation:after{width:65%;left:17%;height:2px;bottom:7px;background:#d5e2ff}
 .thumb-name{font-size:10px;font-weight:800;display:block;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .thumb-no{font-size:9px;color:#8190a9;display:block;margin-bottom:4px}
 .actions{display:flex;flex-wrap:wrap;gap:9px;margin-top:15px}
@@ -310,7 +337,7 @@ function renderGrid() {
     button.className = "thumb";
     button.setAttribute("aria-pressed", index === current ? "true" : "false");
     button.innerHTML =
-      '<span class="swatch" style="--swatch:linear-gradient(140deg,' + template.colors[0] + ',' + template.colors[1] + ' 65%,' + template.colors[2] + ')"></span>' +
+      '<span class="swatch mode-' + template.mode + '" style="--swatch:linear-gradient(140deg,' + template.colors[0] + ',' + template.colors[1] + ' 65%,' + template.colors[2] + ')"></span>' +
       '<span class="thumb-no">' + String(template.id).padStart(2,"0") + ' / 20</span>' +
       '<span class="thumb-name">' + template.name + '</span>';
     button.addEventListener("click",function(){selectTemplate(index);});
