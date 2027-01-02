@@ -35,6 +35,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import java.util.concurrent.Executors
+import org.json.JSONArray
 
 /**
  * Single-app live studio: TikTok room creation, playlist player, and RTMP screen
@@ -96,6 +97,7 @@ class LiveStudioActivity : ComponentActivity() {
                     action = LiveStreamService.ACTION_START
                     putExtra(LiveStreamService.EXTRA_RTMP_URL, session.rtmpUrl)
                     putExtra(LiveStreamService.EXTRA_TIKTOK_USERNAME, username)
+                    putExtra(LiveStreamService.EXTRA_ROOM_ID, session.roomId)
                     putExtra(LiveStreamService.EXTRA_RESULT_CODE, result.resultCode)
                     putExtra(LiveStreamService.EXTRA_RESULT_DATA, data)
                 }
@@ -131,7 +133,9 @@ class LiveStudioActivity : ComponentActivity() {
             if (intent?.action != LiveStreamService.ACTION_STATUS) return
             val state = intent.getStringExtra(LiveStreamService.EXTRA_STATE).orEmpty()
             val message = intent.getStringExtra(LiveStreamService.EXTRA_MESSAGE).orEmpty()
-            liveStatus.text = message
+            if (message.isNotBlank() && state != LiveStreamService.STATE_LIVE_STATS) {
+                liveStatus.text = message
+            }
             when (state) {
                 LiveStreamService.STATE_LIVE_STATS -> renderLiveStats(intent)
                 LiveStreamService.STATE_EVENTS_CONNECTED -> {
@@ -360,7 +364,7 @@ class LiveStudioActivity : ComponentActivity() {
         val eventsCard = card()
         eventsCard.addView(label("CANLI İZLƏYİCİLƏR VƏ BƏYƏNMƏ SIRALAMASI", 10, Color.rgb(140, 153, 176), true))
         eventInfo = label(
-            "Bu panel üçün TikTok LIVE hadisə axını lazımdır. RTMP stream-key API-si izləyiciləri və bəyənmələri vermir; real məlumat bağlantısı qoşulmadan burada rəqəm göstərilmir.",
+            "Canlı yayım başlayanda izləyici sayı, son qoşulanlar və bəyənmə liderləri burada görünəcək.",
             12,
             Color.rgb(177, 187, 204)
         )
@@ -590,13 +594,13 @@ class LiveStudioActivity : ComponentActivity() {
         playCurrentTrack()
     }
 
-    private fun releasePlayer() {
+    private fun releasePlayer(scheduleTick: Boolean = true) {
         handler.removeCallbacks(progressTick)
         runCatching { mediaPlayer?.setOnCompletionListener(null) }
         runCatching { mediaPlayer?.stop() }
         runCatching { mediaPlayer?.release() }
         mediaPlayer = null
-        handler.post(progressTick)
+        if (scheduleTick && !isFinishing && !isDestroyed) handler.post(progressTick)
     }
 
     private fun queryDisplayName(uri: Uri): String {
@@ -639,7 +643,7 @@ class LiveStudioActivity : ComponentActivity() {
         if (isFinishing) {
             if (streamSession != null) stopLive()
         }
-        releasePlayer()
+        releasePlayer(scheduleTick = false)
         io.shutdown()
         super.onDestroy()
     }
