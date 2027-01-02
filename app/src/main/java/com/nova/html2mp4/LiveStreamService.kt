@@ -7,20 +7,24 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.graphics.drawable.Icon
-import android.media.projection.MediaProjection
-import android.media.projection.MediaProjectionManager
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.view.Surface
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.pedro.common.ConnectChecker
-import com.pedro.encoder.input.sources.audio.InternalAudioSource
+import com.pedro.encoder.input.sources.audio.AudioFileSource
 import com.pedro.encoder.input.sources.audio.NoAudioSource
 import com.pedro.encoder.input.sources.video.NoVideoSource
-import com.pedro.encoder.input.sources.video.ScreenSource
 import com.pedro.library.generic.GenericStream
 import io.github.jwdeveloper.tiktok.api.live.LiveClient
 import io.github.jwdeveloper.tiktok.client.TikTokLive
@@ -30,29 +34,39 @@ import java.time.Duration
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
+import kotlin.math.sin
 
 /**
- * Owns the screen/audio capture and RTMP connection independently from the UI.
- * The microphone is deliberately not selected: audio is captured from Android
- * playback output, after explicit user approval through MediaProjection.
+ * Standalone NOVA scene publisher.
+ *
+ * Video is drawn into RootEncoder's own SurfaceTexture. Audio is decoded from
+ * the selected audio file and sent directly to AAC; Android screen capture,
+ * playback capture and microphone capture are never used.
  */
 class LiveStreamService : Service(), ConnectChecker {
     private var stream: GenericStream? = null
-    private var projection: MediaProjection? = null
-    private var isStopping = false
+    private var renderSurface: Surface? = null
+    @Volatile private var renderRunning = false
+    private var renderThread: Thread? = null
     @Volatile private var failureMessage: String? = null
     @Volatile private var liveClient: LiveClient? = null
     @Volatile private var viewerCount = 0
     @Volatile private var totalLikes = 0
     @Volatile private var activeRoomId = ""
+    @Volatile private var trackTitle = "NOVA MUSIC"
+    @Volatile private var trackArtist = "Musiqi seçilməyib"
+    @Volatile private var playing = false
     private val likeLeaders = ConcurrentHashMap<String, Long>()
     private val recentJoiners = Collections.synchronizedList(mutableListOf<String>())
-    private val requestPreferences by lazy {
-        getSharedPreferences("tiktok_music_request_limits", MODE_PRIVATE)
-    }
+    private val requestPreferences by lazy { getSharedPreferences("tiktok_music_request_limits", MODE_PRIVATE) }
     private val requestLock = Any()
     private val pendingMusicRequests = ConcurrentHashMap<String, Long>()
     private val musicRequestCounter = AtomicLong(0L)
+    private var configuredSampleRate = 44_100
+    private var configuredStereo = true
+    private var currentAudioUri: Uri? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -64,141 +78,218 @@ class LiveStreamService : Service(), ConnectChecker {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> stopLiveStream()
-            ACTION_COMPLETE_MUSIC_REQUEST -> intent?.let { completeMusicRequest(it) }
+            ACTION_COMPLETE_MUSIC_REQUEST -> completeMusicRequest(intent)
+            ACTION_SET_TRACK -> setTrack(intent)
             ACTION_START -> {
                 val rtmpUrl = intent.getStringExtra(EXTRA_RTMP_URL).orEmpty()
-                val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
-                val projectionData = readProjectionData(intent)
-                val tiktokUsername = intent.getStringExtra(EXTRA_TIKTOK_USERNAME).orEmpty().trim().removePrefix("@")
+                val username = intent.getStringExtra(EXTRA_TIKTOK_USERNAME).orEmpty().trim().removePrefix("@")
                 activeRoomId = intent.getStringExtra(EXTRA_ROOM_ID).orEmpty()
-                if (rtmpUrl.isBlank() || projectionData == null || tiktokUsername.isBlank()) {
-                    broadcast(STATE_FAILED, "Yayım parametrləri natamamdır.")
+                val audio = intent.getStringExtra(EXTRA_AUDIO_URI)?.let(Uri::parse)
+                trackTitle = intent.getStringExtra(EXTRA_TRACK_TITLE).orEmpty().ifBlank { "NOVA MUSIC" }
+                trackArtist = intent.getStringExtra(EXTRA_TRACK_ARTIST).orEmpty().ifBlank { "NOVA MUSIC" }
+                if (rtmpUrl.isBlank() || username.isBlank() || audio == null) {
+                    broadcast(STATE_FAILED, "Yayım üçün RTMP ünvanı, TikTok adı və musiqi faylı tələb olunur.")
                     stopSelf(startId)
                     return START_NOT_STICKY
                 }
                 startAsForeground()
-                startPublisher(resultCode, projectionData, rtmpUrl, tiktokUsername)
+                startPublisher(rtmpUrl, username, audio)
             }
         }
         return START_NOT_STICKY
     }
 
-    private fun readProjectionData(intent: Intent): Intent? {
-        return if (Build.VERSION.SDK_INT >= 33) {
-            intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
-        } else {
-            @Suppress("DEPRECATION")
-            intent.getParcelableExtra(EXTRA_RESULT_DATA)
+    private fun readAudioFormat(uri: Uri): Pair<Int, Boolean> {
+        val extractor = MediaExtractor()
+        try {
+            extractor.setDataSource(this, uri, null)
+            for (i in 0 until extractor.trackCount) {
+                val format = extractor.getTrackFormat(i)
+                if (format.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true) {
+                    val rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                    val channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                    return rate to (channels >= 2)
+                }
+            }
+            throw IllegalArgumentException("Audio faylında oxuna bilən səs treki yoxdur.")
+        } finally {
+            extractor.release()
         }
     }
 
-    private fun startPublisher(resultCode: Int, data: Intent, rtmpUrl: String, tiktokUsername: String) {
+    private fun startPublisher(rtmpUrl: String, username: String, audioUri: Uri) {
         try {
-            val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-            val mediaProjection = manager.getMediaProjection(resultCode, data)
-                ?: throw IllegalStateException("Ekran paylaşımı icazəsi əldə edilmədi.")
-            projection = mediaProjection
-            mediaProjection.registerCallback(object : MediaProjection.Callback() {
-                override fun onStop() {
-                    if (!isStopping) {
-                        failureMessage = "Android ekran paylaşımını dayandırdı."
-                        stopLiveStream()
-                    }
-                }
-            }, Handler(Looper.getMainLooper()))
-
-            val publisher = GenericStream(
-                applicationContext,
-                this,
-                NoVideoSource(),
-                NoAudioSource()
-            )
+            currentAudioUri = audioUri
+            val (sampleRate, stereo) = readAudioFormat(audioUri)
+            configuredSampleRate = sampleRate
+            configuredStereo = stereo
+            val publisher = GenericStream(applicationContext, this, NoVideoSource(), AudioFileSource(applicationContext, audioUri, true))
             stream = publisher
-            publisher.getGlInterface().setForceRender(true, STREAM_FPS)
-
-            val videoReady = publisher.prepareVideo(
-                STREAM_WIDTH,
-                STREAM_HEIGHT,
-                VIDEO_BITRATE,
-                STREAM_FPS,
-                2,
-                0
-            )
-            val audioReady = publisher.prepareAudio(
-                AUDIO_SAMPLE_RATE,
-                true,
-                AUDIO_BITRATE,
-                false,
-                false
-            )
-            check(videoReady) { "H.264 video encoder hazırlana bilmədi." }
-            check(audioReady) { "AAC audio encoder hazırlana bilmədi." }
-
-            // StreamBase is prepared first; real sources are attached afterwards,
-            // matching RootEncoder's ScreenSource + InternalAudioSource workflow.
-            publisher.changeVideoSource(ScreenSource(applicationContext, mediaProjection))
-            publisher.changeAudioSource(InternalAudioSource(mediaProjection))
-            broadcast(STATE_CONNECTING, "TikTok serverinə qoşulur…")
+            check(publisher.prepareVideo(STREAM_WIDTH, STREAM_HEIGHT, VIDEO_BITRATE, STREAM_FPS, 2, 0)) {
+                "NOVA video encoder hazırlana bilmədi."
+            }
+            check(publisher.prepareAudio(sampleRate, stereo, AUDIO_BITRATE, false, false)) {
+                "Musiqi faylının audio formatı encoder üçün hazırlana bilmədi."
+            }
+            val texture = publisher.getSurfaceTexture()
+            texture.setDefaultBufferSize(STREAM_WIDTH, STREAM_HEIGHT)
+            renderSurface = Surface(texture)
+            broadcast(STATE_CONNECTING, "NOVA ayrıca səhnəni və musiqi mənbəyini hazırlayır…")
             publisher.startStream(rtmpUrl)
-            startTikTokEvents(tiktokUsername)
+            startSceneRenderer()
+            startTikTokEvents(username)
         } catch (error: Throwable) {
-            failureMessage = error.message ?: "Canlı yayım başlatmaq mümkün olmadı."
+            failureMessage = error.message ?: "NOVA yayımını başlatmaq mümkün olmadı."
             stopLiveStream()
+        }
+    }
+
+    private fun startSceneRenderer() {
+        renderRunning = true
+        renderThread = Thread({
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD) }
+            val frameDuration = 1_000_000_000L / STREAM_FPS
+            var nextFrame = System.nanoTime()
+            while (renderRunning && !Thread.currentThread().isInterrupted) {
+                try {
+                    val canvas = renderSurface?.lockCanvas(null)
+                    if (canvas != null) {
+                        drawScene(canvas, paint)
+                        renderSurface?.unlockCanvasAndPost(canvas)
+                    }
+                } catch (_: Throwable) {
+                    if (!renderRunning) break
+                }
+                nextFrame += frameDuration
+                val wait = nextFrame - System.nanoTime()
+                if (wait > 0) {
+                    try { Thread.sleep(wait / 1_000_000L, (wait % 1_000_000L).toInt()) }
+                    catch (_: InterruptedException) { break }
+                } else if (wait < -frameDuration * 3) nextFrame = System.nanoTime()
+            }
+        }, "NOVA-Scene-Renderer").apply { isDaemon = true; start() }
+    }
+
+    private fun drawScene(c: Canvas, p: Paint) {
+        val w = c.width.toFloat()
+        val h = c.height.toFloat()
+        c.drawColor(Color.rgb(4, 17, 28))
+        p.shader = android.graphics.RadialGradient(w * .5f, h * .38f, h * .78f,
+            intArrayOf(Color.rgb(18, 75, 97), Color.rgb(8, 36, 54), Color.rgb(4, 17, 28)),
+            null, android.graphics.Shader.TileMode.CLAMP)
+        c.drawRect(0f, 0f, w, h, p)
+        p.shader = null
+        p.color = Color.rgb(169, 245, 255); p.textSize = 29f; p.letterSpacingCompat()
+        c.drawText("NOVA / OSCILLOSCOPE", 54f, 76f, p)
+        p.color = Color.rgb(255, 120, 144); p.textSize = 24f
+        c.drawRoundRect(RectF(w - 210f, 42f, w - 54f, 92f), 12f, 12f, p)
+        p.color = Color.WHITE; p.textSize = 22f
+        c.drawText("● LIVE", w - 185f, 75f, p)
+        p.color = Color.rgb(155, 200, 213); p.textSize = 23f
+        c.drawText("İZLƏYİCİ  $viewerCount     LIKE  $totalLikes", 54f, 132f, p)
+
+        val card = RectF(42f, 205f, w - 42f, h * .60f)
+        p.color = Color.argb(220, 7, 28, 43)
+        c.drawRoundRect(card, 38f, 38f, p)
+        p.style = Paint.Style.STROKE; p.strokeWidth = 3f; p.color = Color.rgb(76, 201, 220)
+        c.drawRoundRect(card, 38f, 38f, p); p.style = Paint.Style.FILL
+        p.color = Color.rgb(127, 232, 243); p.textSize = 25f
+        c.drawText("NOW PLAYING · LIVE AUDIO SIGNAL", card.left + 42f, card.top + 74f, p)
+        p.color = Color.WHITE; p.textSize = fitText(p, trackTitle, card.width() - 90f, 68f)
+        c.drawText(trackTitle, card.left + 42f, card.top + 190f, p)
+        p.color = Color.rgb(156, 200, 212); p.textSize = 30f
+        c.drawText(trackArtist, card.left + 42f, card.top + 245f, p)
+
+        val centerY = card.bottom - 105f
+        val barWidth = (card.width() - 120f) / 52f
+        for (i in 0 until 52) {
+            val wave = abs(sin(i * .57 + System.nanoTime() / 450_000_000.0) * kotlin.math.cos(i * .19))
+            val bh = if (playing) 18f + (wave * 82f).toFloat() else 8f
+            p.color = if (i % 3 == 0) Color.rgb(213, 255, 255) else Color.rgb(64, 229, 244)
+            c.drawRoundRect(card.left + 55f + i * barWidth, centerY - bh / 2f,
+                card.left + 55f + i * barWidth + barWidth * .48f, centerY + bh / 2f, 8f, 8f, p)
+        }
+
+        val lowerTop = h * .64f
+        val left = RectF(42f, lowerTop, w * .51f - 12f, h - 82f)
+        val right = RectF(w * .51f + 12f, lowerTop, w - 42f, h - 82f)
+        p.color = Color.argb(220, 7, 28, 43)
+        c.drawRoundRect(left, 28f, 28f, p); c.drawRoundRect(right, 28f, 28f, p)
+        p.color = Color.rgb(139, 219, 229); p.textSize = 24f
+        c.drawText("NÖVBƏTİ MAHNILAR", left.left + 28f, left.top + 48f, p)
+        c.drawText("CANLI İCMA · TOP 3", right.left + 28f, right.top + 48f, p)
+        p.color = Color.WHITE; p.textSize = 21f
+        c.drawText("NOVA MUSIC", 54f, h - 35f, p)
+        p.color = Color.rgb(111, 168, 183); p.textSize = 18f
+        c.drawText("FREQUENCY / LIVE SESSION", w - 360f, h - 35f, p)
+    }
+
+    private fun fitText(p: Paint, text: String, maxWidth: Float, preferred: Float): Float {
+        var size = preferred
+        p.textSize = size
+        while (size > 28f && p.measureText(text) > maxWidth) { size -= 2f; p.textSize = size }
+        return size
+    }
+
+    private fun Paint.letterSpacingCompat() { letterSpacing = 0f }
+
+    private fun setTrack(intent: Intent) {
+        val uri = intent.getStringExtra(EXTRA_AUDIO_URI)?.let(Uri::parse) ?: return
+        val publisher = stream ?: return
+        val title = intent.getStringExtra(EXTRA_TRACK_TITLE).orEmpty()
+        val artist = intent.getStringExtra(EXTRA_TRACK_ARTIST).orEmpty()
+        try {
+            val (rate, stereo) = readAudioFormat(uri)
+            require(rate == configuredSampleRate && stereo == configuredStereo) {
+                "Yeni musiqinin audio formatı cari yayım formatından fərqlidir. Yayımı yenidən başladın."
+            }
+            publisher.changeAudioSource(AudioFileSource(applicationContext, uri, true))
+            currentAudioUri = uri
+            trackTitle = title.ifBlank { "NOVA MUSIC" }
+            trackArtist = artist.ifBlank { "NOVA MUSIC" }
+            broadcast(STATE_CONNECTED, "Yayımda yeni musiqi: $trackTitle")
+        } catch (error: Throwable) {
+            broadcast(STATE_EVENTS_WARNING, error.message ?: "Musiqi mənbəyini dəyişmək mümkün olmadı.")
         }
     }
 
     private fun startAsForeground() {
         val stopIntent = Intent(this, LiveStreamService::class.java).setAction(ACTION_STOP)
-        val stopPendingIntent = PendingIntent.getService(
-            this,
-            7204,
-            stopIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val stopPendingIntent = PendingIntent.getService(this, 7204, stopIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val notification: Notification = Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.presence_video_online)
             .setContentTitle("NOVA · TikTok LIVE")
-            .setContentText("Canlı yayım aktivdir")
+            .setContentText("Ayrıca NOVA səhnəsi yayımlanır")
             .setOngoing(true)
-            .addAction(
-                Notification.Action.Builder(
-                    Icon.createWithResource(this, android.R.drawable.ic_media_pause),
-                    "Yayımı bitir",
-                    stopPendingIntent
-                ).build()
-            )
+            .addAction(Notification.Action.Builder(
+                android.graphics.drawable.Icon.createWithResource(this, android.R.drawable.ic_media_pause),
+                "Yayımı bitir", stopPendingIntent).build())
             .build()
+        ServiceCompat.startForeground(this, NOTIFICATION_ID, notification,
+            if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0)
+    }
 
-        ServiceCompat.startForeground(
-            this,
-            NOTIFICATION_ID,
-            notification,
-            if (Build.VERSION.SDK_INT >= 29) {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-            } else {
-                0
-            }
-        )
+    private fun stopSceneRenderer() {
+        renderRunning = false
+        renderThread?.interrupt()
+        runCatching { renderThread?.join(700) }
+        renderThread = null
+        runCatching { renderSurface?.release() }
+        renderSurface = null
     }
 
     private fun stopLiveStream() {
-        if (isStopping) return
-        isStopping = true
-        runCatching { liveClient?.disconnect() }
-        liveClient = null
+        runCatching { liveClient?.disconnect() }; liveClient = null
+        stopSceneRenderer()
         runCatching { stream?.stopStream() }
         runCatching { stream?.release() }
         stream = null
-        runCatching { projection?.stop() }
-        projection = null
+        currentAudioUri = null
         synchronized(requestLock) { pendingMusicRequests.clear() }
-        val roomToClose = activeRoomId
-        activeRoomId = ""
-        if (roomToClose.isNotBlank()) {
-            Thread({ runCatching { TikTokLiveApi(applicationContext).endStream(roomToClose) } }, "TikTokRoomCloser").start()
-        }
-        val failure = failureMessage
-        failureMessage = null
+        val room = activeRoomId; activeRoomId = ""
+        if (room.isNotBlank()) Thread({ runCatching { TikTokLiveApi(applicationContext).endStream(room) } }, "TikTokRoomCloser").start()
+        val failure = failureMessage; failureMessage = null
         if (failure == null) broadcast(STATE_STOPPED, "Canlı yayım dayandırıldı.")
         else broadcast(STATE_FAILED, failure)
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -206,247 +297,125 @@ class LiveStreamService : Service(), ConnectChecker {
     }
 
     override fun onDestroy() {
-        isStopping = true
-        runCatching { liveClient?.disconnect() }
-        liveClient = null
-        runCatching { stream?.stopStream() }
-        runCatching { stream?.release() }
-        stream = null
-        runCatching { projection?.stop() }
-        projection = null
-        val roomToClose = activeRoomId
-        activeRoomId = ""
-        if (roomToClose.isNotBlank()) {
-            Thread({ runCatching { TikTokLiveApi(applicationContext).endStream(roomToClose) } }, "TikTokRoomCloser").start()
-        }
+        runCatching { liveClient?.disconnect() }; liveClient = null
+        stopSceneRenderer()
+        runCatching { stream?.stopStream() }; runCatching { stream?.release() }; stream = null
+        val room = activeRoomId; activeRoomId = ""
+        if (room.isNotBlank()) Thread({ runCatching { TikTokLiveApi(applicationContext).endStream(room) } }, "TikTokRoomCloser").start()
         super.onDestroy()
     }
 
-    override fun onConnectionStarted(url: String) {
-        broadcast(STATE_CONNECTING, "RTMP bağlantısı qurulur…")
-    }
-
-    override fun onConnectionSuccess() {
-        broadcast(STATE_CONNECTED, "TikTok LIVE bağlantısı aktivdir.")
-    }
-
-    override fun onNewBitrate(bitrate: Long) {
-        broadcast(STATE_CONNECTED, "Canlı yayım · " + (bitrate / 1000) + " Kbit/s")
-    }
-
-    override fun onConnectionFailed(reason: String) {
-        failureMessage = "RTMP bağlantısı alınmadı: $reason"
-        stopLiveStream()
-    }
-
-    override fun onDisconnect() {
-        broadcast(STATE_STOPPED, "RTMP bağlantısı kəsildi.")
-    }
-
-    override fun onAuthError() {
-        failureMessage = "TikTok RTMP icazəni qəbul etmədi."
-        stopLiveStream()
-    }
-
-    override fun onAuthSuccess() {
-        broadcast(STATE_CONNECTED, "RTMP autentifikasiyası uğurludur.")
-    }
+    override fun onConnectionStarted(url: String) { broadcast(STATE_CONNECTING, "RTMP bağlantısı qurulur…") }
+    override fun onConnectionSuccess() { playing = true; broadcast(STATE_CONNECTED, "NOVA RTMP bağlantısı aktivdir.") }
+    override fun onNewBitrate(bitrate: Long) { broadcast(STATE_CONNECTED, "Canlı yayım · ${bitrate / 1000} Kbit/s") }
+    override fun onConnectionFailed(reason: String) { failureMessage = "RTMP bağlantısı alınmadı: $reason"; stopLiveStream() }
+    override fun onDisconnect() { playing = false; broadcast(STATE_STOPPED, "RTMP bağlantısı kəsildi.") }
+    override fun onAuthError() { failureMessage = "TikTok RTMP autentifikasiyanı qəbul etmədi."; stopLiveStream() }
+    override fun onAuthSuccess() { broadcast(STATE_CONNECTED, "RTMP autentifikasiyası uğurludur.") }
 
     private fun startTikTokEvents(username: String) {
         try {
-            val client = TikTokLive.newClient(username)
-                .configure { settings ->
-                    settings.setClientLanguage("en")
-                    settings.setPrintToConsole(false)
-                    settings.setRetryOnConnectionFailure(true)
-                    settings.setRetryConnectionTimeout(Duration.ofSeconds(3))
-                }
-                .onConnected { _, _ ->
-                    broadcast(STATE_EVENTS_CONNECTED, "TikTok LIVE hadisələri qoşuldu.")
-                }
+            val client = TikTokLive.newClient(username).configure { settings ->
+                settings.setClientLanguage("en")
+                settings.setPrintToConsole(false)
+                settings.setRetryOnConnectionFailure(true)
+                settings.setRetryConnectionTimeout(Duration.ofSeconds(3))
+            }.onConnected { _, _ -> broadcast(STATE_EVENTS_CONNECTED, "TikTok LIVE hadisələri qoşuldu.") }
                 .onRoomInfo { _, event ->
-                    val info = event.roomInfo
-                    viewerCount = info.viewersCount.coerceAtLeast(0)
-                    totalLikes = info.likesCount.coerceAtLeast(0)
+                    viewerCount = event.roomInfo.viewersCount.coerceAtLeast(0)
+                    totalLikes = event.roomInfo.likesCount.coerceAtLeast(0)
                     sendLiveStats()
-                }
-                .onJoin { _, event ->
+                }.onJoin { _, event ->
                     val user = event.user
-                    val name = user.profileName?.takeIf { it.isNotBlank() }
-                        ?: user.name?.takeIf { it.isNotBlank() } ?: "İzləyici"
-                    synchronized(recentJoiners) {
-                        recentJoiners.remove(name)
-                        recentJoiners.add(0, name)
-                        while (recentJoiners.size > 6) recentJoiners.removeAt(recentJoiners.lastIndex)
-                    }
+                    val name = user.profileName?.takeIf { it.isNotBlank() } ?: user.name?.takeIf { it.isNotBlank() } ?: "İzləyici"
+                    synchronized(recentJoiners) { recentJoiners.remove(name); recentJoiners.add(0, name); while (recentJoiners.size > 6) recentJoiners.removeAt(recentJoiners.lastIndex) }
                     if (event.totalUsers > 0) viewerCount = event.totalUsers
                     sendLiveStats()
-                }
-                .onComment { _, event ->
+                }.onComment { _, event ->
                     val body = event.text.trim()
-                    val isPlayCommand = body.regionMatches(0, "!play", 0, 5, ignoreCase = true) &&
-                        (body.length == 5 || body[5].isWhitespace())
-                    if (isPlayCommand) {
+                    if (body.regionMatches(0, "!play", 0, 5, true) && (body.length == 5 || body[5].isWhitespace())) {
                         val user = event.user
-                        val accountId = user.id ?: 0L
-                        val userName = user.name.orEmpty()
-                        val displayName = user.profileName?.takeIf { it.isNotBlank() } ?: userName
-                        handleMusicRequest(
-                            accountId = accountId,
-                            userName = userName,
-                            displayName = displayName,
-                            isFollower = user.isFollower(),
-                            query = body.drop(5).trim()
-                        )
+                        handleMusicRequest(user.id ?: 0L, user.name.orEmpty(),
+                            user.profileName?.takeIf { it.isNotBlank() } ?: user.name.orEmpty(),
+                            user.isFollower(), body.drop(5).trim())
                     }
-                }
-                .onLike { _, event ->
+                }.onLike { _, event ->
                     val user = event.user
-                    val name = user.profileName?.takeIf { it.isNotBlank() }
-                        ?: user.name?.takeIf { it.isNotBlank() } ?: "İzləyici"
+                    val name = user.profileName?.takeIf { it.isNotBlank() } ?: user.name?.takeIf { it.isNotBlank() } ?: "İzləyici"
                     likeLeaders.merge(name, event.likes.coerceAtLeast(0).toLong()) { old, added -> old + added }
                     if (event.totalLikes > 0) totalLikes = event.totalLikes
                     sendLiveStats()
-                }
-                .onError { _, event ->
-                    broadcast(
-                        STATE_EVENTS_WARNING,
-                        "TikTok izləyici statistikası: " +
-                            (event.exception.message ?: "bağlantı xətası")
-                    )
-                }
-                .build()
+                }.onError { _, event ->
+                    broadcast(STATE_EVENTS_WARNING, "TikTok statistikası: " + (event.exception.message ?: "bağlantı xətası"))
+                }.build()
             liveClient = client
             client.connectAsync()
         } catch (error: Throwable) {
-            broadcast(
-                STATE_EVENTS_WARNING,
-                "TikTok statistikası qoşulmadı: " + (error.message ?: error.javaClass.simpleName)
-            )
+            broadcast(STATE_EVENTS_WARNING, "TikTok statistikası qoşulmadı: " + (error.message ?: error.javaClass.simpleName))
         }
     }
 
-    private fun handleMusicRequest(
-        accountId: Long,
-        userName: String,
-        displayName: String,
-        isFollower: Boolean,
-        query: String
-    ) {
-        if (query.isBlank()) {
-            broadcast(STATE_REQUEST_REJECTED, "İstifadə: !play mahnı adı")
-            return
-        }
-        val identity = if (accountId > 0L) "id_$accountId" else {
-            "name_" + userName.lowercase().replace(Regex("[^a-z0-9_-]"), "_")
-        }
+    private fun handleMusicRequest(accountId: Long, userName: String, displayName: String, isFollower: Boolean, query: String) {
+        if (query.isBlank()) { broadcast(STATE_REQUEST_REJECTED, "İstifadə: !play mahnı adı"); return }
+        val identity = if (accountId > 0L) "id_$accountId" else "name_" + userName.lowercase().replace(Regex("[^a-z0-9_-]"), "_")
         if (identity == "name_") return
-
         val requestId: Long
         synchronized(requestLock) {
-            if (pendingMusicRequests.containsKey(identity)) {
-                broadcast(STATE_REQUEST_PENDING, "$displayName, əvvəlki musiqi sorğun hələ yoxlanılır.")
-                return
-            }
+            if (pendingMusicRequests.containsKey(identity)) { broadcast(STATE_REQUEST_PENDING, "$displayName, əvvəlki musiqi sorğun hələ yoxlanılır."); return }
             if (!isFollower && requestPreferences.getBoolean("used_$identity", false)) {
-                broadcast(
-                    STATE_REQUEST_LIMIT,
-                    "$displayName, pulsuz musiqi sorğunu artıq istifadə etmisən. Səhifəni izləyərək limitsiz sorğu göndərə bilərsən."
-                )
+                broadcast(STATE_REQUEST_LIMIT, "$displayName, pulsuz musiqi sorğunu artıq istifadə etmisən. Səhifəni izləyərək limitsiz sorğu göndərə bilərsən.")
                 return
             }
             requestId = musicRequestCounter.incrementAndGet()
             pendingMusicRequests[identity] = requestId
         }
-
-        sendBroadcast(
-            Intent(ACTION_MUSIC_REQUEST)
-                .setPackage(packageName)
-                .putExtra(EXTRA_REQUEST_ID, requestId)
-                .putExtra(EXTRA_REQUEST_USER_KEY, identity)
-                .putExtra(EXTRA_REQUEST_USER_NAME, displayName)
-                .putExtra(EXTRA_REQUEST_QUERY, query)
-                .putExtra(EXTRA_REQUEST_IS_FOLLOWER, isFollower)
-        )
+        sendBroadcast(Intent(ACTION_MUSIC_REQUEST).setPackage(packageName)
+            .putExtra(EXTRA_REQUEST_ID, requestId).putExtra(EXTRA_REQUEST_USER_KEY, identity)
+            .putExtra(EXTRA_REQUEST_USER_NAME, displayName).putExtra(EXTRA_REQUEST_QUERY, query)
+            .putExtra(EXTRA_REQUEST_IS_FOLLOWER, isFollower))
     }
 
     private fun completeMusicRequest(intent: Intent) {
-        val requestId = intent.getLongExtra(EXTRA_REQUEST_ID, -1L)
+        val id = intent.getLongExtra(EXTRA_REQUEST_ID, -1L)
         val identity = intent.getStringExtra(EXTRA_REQUEST_USER_KEY).orEmpty()
         val accepted = intent.getBooleanExtra(EXTRA_REQUEST_ACCEPTED, false)
-        val isFollower = intent.getBooleanExtra(EXTRA_REQUEST_IS_FOLLOWER, false)
-        val displayName = intent.getStringExtra(EXTRA_REQUEST_USER_NAME).orEmpty()
+        val follower = intent.getBooleanExtra(EXTRA_REQUEST_IS_FOLLOWER, false)
+        val name = intent.getStringExtra(EXTRA_REQUEST_USER_NAME).orEmpty()
         val query = intent.getStringExtra(EXTRA_REQUEST_QUERY).orEmpty()
-
-        if (requestId <= 0L || identity.isBlank()) return
+        if (id <= 0 || identity.isBlank()) return
         synchronized(requestLock) {
-            if (pendingMusicRequests[identity] != requestId) return
+            if (pendingMusicRequests[identity] != id) return
             pendingMusicRequests.remove(identity)
-            if (accepted && !isFollower) {
-                requestPreferences.edit().putBoolean("used_$identity", true).apply()
-            }
+            if (accepted && !follower) requestPreferences.edit().putBoolean("used_$identity", true).apply()
         }
-
-        if (accepted) {
-            broadcast(
-                STATE_REQUEST_ACCEPTED,
-                if (isFollower) "$displayName üçün sorğu növbəyə əlavə edildi: $query"
-                else "$displayName üçün 1 pulsuz sorğu qəbul edildi: $query"
-            )
-        } else {
-            broadcast(STATE_REQUEST_REJECTED, "$displayName: $query kataloqda tapılmadı. Sorğu limiti istifadə olunmadı.")
-        }
+        broadcast(if (accepted) STATE_REQUEST_ACCEPTED else STATE_REQUEST_REJECTED,
+            if (accepted) if (follower) "$name üçün sorğu növbəyə əlavə edildi: $query" else "$name üçün 1 pulsuz sorğu qəbul edildi: $query"
+            else "$name: $query kataloqda tapılmadı. Sorğu limiti istifadə olunmadı.")
     }
 
     private fun sendLiveStats() {
         val leaders = JSONArray()
-        likeLeaders.entries
-            .sortedByDescending { it.value }
-            .take(5)
-            .forEachIndexed { index, entry ->
-                leaders.put(
-                    JSONObject()
-                        .put("rank", index + 1)
-                        .put("name", entry.key)
-                        .put("likes", entry.value)
-                )
-            }
-
-        val joins = JSONArray()
-        synchronized(recentJoiners) {
-            recentJoiners.forEach { joins.put(it) }
+        likeLeaders.entries.sortedByDescending { it.value }.take(5).forEachIndexed { index, entry ->
+            leaders.put(JSONObject().put("rank", index + 1).put("name", entry.key).put("likes", entry.value))
         }
-
-        sendBroadcast(
-            Intent(ACTION_STATUS)
-                .setPackage(packageName)
-                .putExtra(EXTRA_STATE, STATE_LIVE_STATS)
-                .putExtra(EXTRA_VIEWERS_COUNT, viewerCount)
-                .putExtra(EXTRA_TOTAL_LIKES, totalLikes)
-                .putExtra(EXTRA_LIKE_LEADERS, leaders.toString())
-                .putExtra(EXTRA_RECENT_JOINERS, joins.toString())
-        )
+        val joins = JSONArray()
+        synchronized(recentJoiners) { recentJoiners.forEach { joins.put(it) } }
+        sendBroadcast(Intent(ACTION_STATUS).setPackage(packageName)
+            .putExtra(EXTRA_STATE, STATE_LIVE_STATS).putExtra(EXTRA_VIEWERS_COUNT, viewerCount)
+            .putExtra(EXTRA_TOTAL_LIKES, totalLikes).putExtra(EXTRA_LIKE_LEADERS, leaders.toString())
+            .putExtra(EXTRA_RECENT_JOINERS, joins.toString()))
     }
 
     private fun broadcast(state: String, message: String) {
-        sendBroadcast(
-            Intent(ACTION_STATUS)
-                .setPackage(packageName)
-                .putExtra(EXTRA_STATE, state)
-                .putExtra(EXTRA_MESSAGE, message)
-        )
+        sendBroadcast(Intent(ACTION_STATUS).setPackage(packageName)
+            .putExtra(EXTRA_STATE, state).putExtra(EXTRA_MESSAGE, message))
     }
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= 26) {
-            val manager = getSystemService(NotificationManager::class.java)
-            manager.createNotificationChannel(
-                NotificationChannel(
-                    CHANNEL_ID,
-                    "NOVA TikTok LIVE",
-                    NotificationManager.IMPORTANCE_LOW
-                ).apply { description = "Aktiv canlı yayım bildirişi" }
-            )
+            getSystemService(NotificationManager::class.java).createNotificationChannel(
+                NotificationChannel(CHANNEL_ID, "NOVA TikTok LIVE", NotificationManager.IMPORTANCE_LOW)
+                    .apply { description = "Ayrıca NOVA səhnəsinin canlı yayımı" })
         }
     }
 
@@ -456,15 +425,17 @@ class LiveStreamService : Service(), ConnectChecker {
         const val ACTION_STATUS = "com.nova.html2mp4.live.STATUS"
         const val ACTION_MUSIC_REQUEST = "com.nova.html2mp4.live.MUSIC_REQUEST"
         const val ACTION_COMPLETE_MUSIC_REQUEST = "com.nova.html2mp4.live.COMPLETE_MUSIC_REQUEST"
+        const val ACTION_SET_TRACK = "com.nova.html2mp4.live.SET_TRACK"
         const val EXTRA_RTMP_URL = "rtmp_url"
         const val EXTRA_TIKTOK_USERNAME = "tiktok_username"
         const val EXTRA_ROOM_ID = "room_id"
+        const val EXTRA_AUDIO_URI = "audio_uri"
+        const val EXTRA_TRACK_TITLE = "track_title"
+        const val EXTRA_TRACK_ARTIST = "track_artist"
         const val EXTRA_VIEWERS_COUNT = "viewers_count"
         const val EXTRA_TOTAL_LIKES = "total_likes"
         const val EXTRA_LIKE_LEADERS = "like_leaders"
         const val EXTRA_RECENT_JOINERS = "recent_joiners"
-        const val EXTRA_RESULT_CODE = "projection_result_code"
-        const val EXTRA_RESULT_DATA = "projection_result_data"
         const val EXTRA_STATE = "state"
         const val EXTRA_MESSAGE = "message"
         const val EXTRA_REQUEST_ID = "request_id"
@@ -490,38 +461,28 @@ class LiveStreamService : Service(), ConnectChecker {
         private const val STREAM_HEIGHT = 1920
         private const val STREAM_FPS = 30
         private const val VIDEO_BITRATE = 4_500_000
-        private const val AUDIO_SAMPLE_RATE = 44_100
         private const val AUDIO_BITRATE = 128_000
 
-        fun start(context: android.content.Context, intent: Intent) {
-            ContextCompat.startForegroundService(context, intent)
-        }
-
-        fun completeMusicRequest(
-            context: android.content.Context,
-            requestId: Long,
-            userKey: String,
-            userName: String,
-            query: String,
-            isFollower: Boolean,
-            accepted: Boolean
-        ) {
+        fun start(context: android.content.Context, intent: Intent) { ContextCompat.startForegroundService(context, intent) }
+        fun completeMusicRequest(context: android.content.Context, requestId: Long, userKey: String,
+            userName: String, query: String, isFollower: Boolean, accepted: Boolean) {
             val intent = Intent(context, LiveStreamService::class.java).apply {
                 action = ACTION_COMPLETE_MUSIC_REQUEST
-                putExtra(EXTRA_REQUEST_ID, requestId)
-                putExtra(EXTRA_REQUEST_USER_KEY, userKey)
-                putExtra(EXTRA_REQUEST_USER_NAME, userName)
-                putExtra(EXTRA_REQUEST_QUERY, query)
-                putExtra(EXTRA_REQUEST_IS_FOLLOWER, isFollower)
-                putExtra(EXTRA_REQUEST_ACCEPTED, accepted)
+                putExtra(EXTRA_REQUEST_ID, requestId); putExtra(EXTRA_REQUEST_USER_KEY, userKey)
+                putExtra(EXTRA_REQUEST_USER_NAME, userName); putExtra(EXTRA_REQUEST_QUERY, query)
+                putExtra(EXTRA_REQUEST_IS_FOLLOWER, isFollower); putExtra(EXTRA_REQUEST_ACCEPTED, accepted)
             }
             context.startService(intent)
         }
-
         fun stop(context: android.content.Context) {
-            context.startService(
-                Intent(context, LiveStreamService::class.java).setAction(ACTION_STOP)
-            )
+            context.startService(Intent(context, LiveStreamService::class.java).setAction(ACTION_STOP))
+        }
+        fun setTrack(context: android.content.Context, uri: Uri, title: String, artist: String) {
+            val intent = Intent(context, LiveStreamService::class.java).apply {
+                action = ACTION_SET_TRACK; putExtra(EXTRA_AUDIO_URI, uri.toString())
+                putExtra(EXTRA_TRACK_TITLE, title); putExtra(EXTRA_TRACK_ARTIST, artist)
+            }
+            context.startService(intent)
         }
     }
 }
