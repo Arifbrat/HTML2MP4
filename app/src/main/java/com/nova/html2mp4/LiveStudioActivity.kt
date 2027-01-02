@@ -58,6 +58,7 @@ class LiveStudioActivity : ComponentActivity() {
     private lateinit var loginStatus: TextView
     private lateinit var liveStatus: TextView
     private lateinit var titleInput: android.widget.EditText
+    private lateinit var tiktokUsernameInput: android.widget.EditText
     private lateinit var nowPlaying: TextView
     private lateinit var artistLabel: TextView
     private lateinit var nextLabel: TextView
@@ -90,9 +91,11 @@ class LiveStudioActivity : ComponentActivity() {
                     toast("Əvvəlcə TikTok yayım otağı yaradın.")
                     return@registerForActivityResult
                 }
+                val username = tiktokUsernameInput.text.toString().trim().removePrefix("@")
                 val serviceIntent = Intent(this, LiveStreamService::class.java).apply {
                     action = LiveStreamService.ACTION_START
                     putExtra(LiveStreamService.EXTRA_RTMP_URL, session.rtmpUrl)
+                    putExtra(LiveStreamService.EXTRA_TIKTOK_USERNAME, username)
                     putExtra(LiveStreamService.EXTRA_RESULT_CODE, result.resultCode)
                     putExtra(LiveStreamService.EXTRA_RESULT_DATA, data)
                 }
@@ -130,6 +133,13 @@ class LiveStudioActivity : ComponentActivity() {
             val message = intent.getStringExtra(LiveStreamService.EXTRA_MESSAGE).orEmpty()
             liveStatus.text = message
             when (state) {
+                LiveStreamService.STATE_LIVE_STATS -> renderLiveStats(intent)
+                LiveStreamService.STATE_EVENTS_CONNECTED -> {
+                    if (!liveStatus.text.toString().contains("aktiv")) liveStatus.text = message
+                }
+                LiveStreamService.STATE_EVENTS_WARNING -> {
+                    if (message.isNotBlank()) eventInfo.text = message + "\\n" + eventInfo.text
+                }
                 LiveStreamService.STATE_CONNECTED -> {
                     startLiveButton.text = "YAYIMI DAYANDIR"
                     liveStatus.setTextColor(Color.rgb(76, 224, 161))
@@ -309,6 +319,26 @@ class LiveStudioActivity : ComponentActivity() {
             background = rounded(Color.rgb(24, 31, 46), 12)
         }
         settingsCard.addView(titleInput, params(top = 8))
+        tiktokUsernameInput = android.widget.EditText(this).apply {
+            setText(preferences.getString("tiktok_host_username", "").orEmpty())
+            hint = "@istifadəçi_adı"
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.GRAY)
+            textSize = 14f
+            singleLine = true
+            setPadding(dp(13), dp(10), dp(13), dp(10))
+            background = rounded(Color.rgb(24, 31, 46), 12)
+        }
+        settingsCard.addView(label("CANLI HESABIN İSTİFADƏÇİ ADI", 10, Color.rgb(140, 153, 176), true), params(top = 12))
+        settingsCard.addView(tiktokUsernameInput, params(top = 7))
+        tiktokUsernameInput.setOnFocusChangeListener { _, hasFocus ->
+            if (!hasFocus) {
+                preferences.edit().putString(
+                    "tiktok_host_username",
+                    tiktokUsernameInput.text.toString().trim().removePrefix("@")
+                ).apply()
+            }
+        }
         createRoomButton = pillButton("TIKTOK YAYIM OTAĞI YARAT", Color.rgb(34, 84, 125)) {
             createTikTokRoom()
         }
@@ -340,12 +370,57 @@ class LiveStudioActivity : ComponentActivity() {
         setContentView(scroll)
     }
 
+    private fun renderLiveStats(intent: Intent) {
+        val viewers = intent.getIntExtra(LiveStreamService.EXTRA_VIEWERS_COUNT, 0)
+        val likes = intent.getIntExtra(LiveStreamService.EXTRA_TOTAL_LIKES, 0)
+        val leaders = runCatching {
+            JSONArray(intent.getStringExtra(LiveStreamService.EXTRA_LIKE_LEADERS).orEmpty())
+        }.getOrDefault(JSONArray())
+        val joiners = runCatching {
+            JSONArray(intent.getStringExtra(LiveStreamService.EXTRA_RECENT_JOINERS).orEmpty())
+        }.getOrDefault(JSONArray())
+
+        val text = StringBuilder()
+            .append("CANLI İZLƏYİCİ: ").append(viewers)
+            .append("     BƏYƏNMƏ: ").append(likes)
+            .append("\\n\\nBƏYƏNMƏ LİDERLƏRİ")
+        if (leaders.length() == 0) {
+            text.append("\\nHələ bəyənmə hadisəsi gəlməyib.")
+        } else {
+            for (i in 0 until leaders.length()) {
+                val item = leaders.optJSONObject(i) ?: continue
+                text.append("\\n")
+                    .append(item.optInt("rank")).append(". ")
+                    .append(item.optString("name"))
+                    .append("  ·  ")
+                    .append(item.optLong("likes")).append(" bəyənmə")
+            }
+        }
+        text.append("\\n\\nSON QOŞULANLAR")
+        if (joiners.length() == 0) {
+            text.append("\\nYeni qoşulma hadisəsi yoxdur.")
+        } else {
+            for (i in 0 until joiners.length()) {
+                if (i > 0) text.append("  ·  ")
+                text.append(joiners.optString(i))
+            }
+        }
+        eventInfo.text = text.toString()
+    }
+
     private fun createTikTokRoom() {
         val title = titleInput.text.toString().trim()
         if (title.isBlank()) {
             toast("Yayım başlığını yazın.")
             return
         }
+        val hostUsername = tiktokUsernameInput.text.toString().trim().removePrefix("@")
+        if (hostUsername.isBlank()) {
+            toast("Canlı TikTok istifadəçi adınızı daxil edin.")
+            tiktokUsernameInput.requestFocus()
+            return
+        }
+        preferences.edit().putString("tiktok_host_username", hostUsername).apply()
         if (!api.hasSavedSession()) {
             toast("Əvvəlcə TikTok hesabına daxil olun.")
             loginLauncher.launch(Intent(this, TikTokLoginActivity::class.java))
