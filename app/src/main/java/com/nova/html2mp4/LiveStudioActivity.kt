@@ -702,7 +702,10 @@ class LiveStudioActivity : ComponentActivity() {
         ContextCompat.registerReceiver(
             this,
             serviceReceiver,
-            IntentFilter(LiveStreamService.ACTION_STATUS),
+            IntentFilter().apply {
+                addAction(LiveStreamService.ACTION_STATUS)
+                addAction(LiveStreamService.ACTION_MUSIC_REQUEST)
+            },
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
         receiverRegistered = true
