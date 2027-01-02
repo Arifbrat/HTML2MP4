@@ -665,11 +665,11 @@ class LrcPerspectiveRenderer(private val context: Context) {
             var x = centerX + note.ox * layout.lyricZoneWidth +
                 (kotlin.math.sin(phase * (Math.PI * 2.0) + note.phase * 6.0) * unit * 0.55).toFloat()
             var y = centerY + motionHeight * 0.5f - phase.toFloat() * motionHeight
-            val size = unit * note.size * (0.9f + safeBass * 0.14f)
+            val size = unit * note.size * (0.9f + safeBass * 0.14f) * stageScale
             val rotation = kotlin.math.sin(elapsedSec * 1.8 + note.phase * 5.0) * 0.14 * (180.0 / Math.PI)
 
             x = width * 0.5f + (x - width * 0.5f) * stageScale
-            y = height * 0.5f + (y - height * 0.5f) * stageScale + stageOffsetYCss * layout.cssScale * stageScale
+            y = height * 0.5f + (y - height * 0.5f) * stageScale + stageOffsetYCss * layout.cssScale
             val spriteWidth = size * 1.55f
             val spriteHeight = size * 1.86f
             val drawCenterY = y - size * 0.25f
