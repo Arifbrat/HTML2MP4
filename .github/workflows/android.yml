@@ -1,4 +1,4 @@
-name: Validate and build HTML2MP4
+name: Build TikTok LIVE Companion
 # Feature branch also exercises the TikTok LIVE Kotlin module.
 # CI gates: validate structure, run lint and unit tests, then assemble the debug APK.
 
@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: html2mp4-build-${{ github.workflow }}-${{ github.ref }}
+  group: tiktok-live-companion-build-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -98,8 +98,8 @@ jobs:
             RELEASE_TAG="native-v1.1.${GITHUB_RUN_NUMBER}"
             RELEASE_NAME="HTML2MP4 Native Preview v1.1.${GITHUB_RUN_NUMBER}"
           elif [ "$GITHUB_REF" = "refs/heads/feature/live-play-requests-and-templates" ]; then
-            RELEASE_TAG="live-v1.1.${GITHUB_RUN_NUMBER}"
-            RELEASE_NAME="NOVA LIVE Test APK v1.1.${GITHUB_RUN_NUMBER}"
+            RELEASE_TAG="tiktok-live-v1.0.${GITHUB_RUN_NUMBER}"
+            RELEASE_NAME="TikTok LIVE Companion v1.0.${GITHUB_RUN_NUMBER}"
           else
             RELEASE_TAG="fix-v1.1.${GITHUB_RUN_NUMBER}"
             RELEASE_NAME="HTML2MP4 Test APK v1.1.${GITHUB_RUN_NUMBER}"
