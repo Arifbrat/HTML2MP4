@@ -1382,7 +1382,7 @@ class NativeEngineTest {
     @Test
     fun lrcMusicNoteRowIsStoredAsInstrumentalMarkerNotVisibleLyric() {
         val document = MediaParsers.parseLrcDocument(
-            "[00:01:44.300]son misra\\n[00:01:51.940]♪\\n[00:02:10.940]növbəti misra"
+            "[00:01:44.300]son misra\n[00:01:51.940]♪\n[00:02:10.940]növbəti misra"
                 .toByteArray(StandardCharsets.UTF_8)
         )
         assertEquals(listOf("son misra", "növbəti misra"), document.lyrics.map { it.text })
