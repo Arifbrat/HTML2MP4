@@ -1395,17 +1395,43 @@ class NativeEngineTest {
     }
 
     @Test
-    fun a11SelectsOnlyOneLongestEstimatedGapWhenNoBlankMarkersExist() {
+    fun a11DoesNotGuessVocalSilenceFromLyricLengthWithoutBlankMarkers() {
         val lines = listOf(
             LyricLine(0.0, "bir"),
             LyricLine(6.0, "iki"),
             LyricLine(16.0, "üç")
         )
-        val selected = findSingleA11Interlude(lines, emptyList())
+        assertNull(findSingleA11Interlude(lines, emptyList()))
+    }
+
+    @Test
+    fun a11StartsExactlyAtExplicitBlankMarkerAndEndsAtNextLyric() {
+        val lines = listOf(
+            LyricLine(0.0, "uzun oxunan söz"),
+            LyricLine(10.5, "növbəti söz")
+        )
+        val selected = findSingleA11Interlude(lines, listOf(6.4))
         assertNotNull(selected)
-        assertEquals(7.1, selected!!.startSec, 0.000001)
-        assertEquals(16.0, selected.endSec, 0.000001)
-        assertFalse(selected.hasBlankMarker)
+        assertEquals(6.4, selected!!.startSec, 0.000001)
+        assertEquals(10.5, selected.endSec, 0.000001)
+        assertEquals(4.1, selected.durationSec, 0.000001)
+    }
+
+    @Test
+    fun a11NoteEnvelopeFadesAtBothEdgesAndRemainsVisibleInTheMiddle() {
+        assertEquals(0.0, a11InterludeEnvelope(0.0, 4.0), 0.0)
+        assertEquals(1.0, a11InterludeEnvelope(1.0, 4.0), 0.000001)
+        assertEquals(1.0, a11InterludeEnvelope(2.0, 4.0), 0.000001)
+        assertEquals(0.0, a11InterludeEnvelope(4.0, 4.0), 0.0)
+        assertTrue(a11InterludeEnvelope(0.12, 4.0) > 0.0)
+        assertTrue(a11InterludeEnvelope(3.88, 4.0) > 0.0)
+    }
+
+    @Test
+    fun a11LyricCrossfadeProgressHasStableEndpoints() {
+        assertEquals(0.0, a11TransitionProgress(0.0), 0.0)
+        assertEquals(0.5, a11TransitionProgress(A11_TRANSITION_SECONDS * 0.5), 0.000001)
+        assertEquals(1.0, a11TransitionProgress(A11_TRANSITION_SECONDS), 0.0)
     }
 
     @Test
