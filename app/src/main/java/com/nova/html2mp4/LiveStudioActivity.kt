@@ -33,6 +33,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import java.util.concurrent.Executors
 import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * Standalone live studio with its own renderer and file-based audio source.
@@ -516,6 +517,17 @@ class LiveStudioActivity : ComponentActivity() {
         }
     }
 
+    private fun buildQueueJson(): String {
+        val result = JSONArray()
+        if (queue.size > 1) {
+            for (offset in 1..3) {
+                val track = queue[(currentIndex + offset) % queue.size]
+                result.put(JSONObject().put("title", track.title).put("artist", track.artist))
+            }
+        }
+        return result.toString()
+    }
+
     private fun startStandaloneStream() {
         val session = streamSession ?: return toast("Əvvəlcə TikTok yayım otağı yaradın.")
         val track = queue.getOrNull(currentIndex) ?: return toast("Yayım üçün əvvəlcə musiqi faylı əlavə edin.")
@@ -529,6 +541,8 @@ class LiveStudioActivity : ComponentActivity() {
             putExtra(LiveStreamService.EXTRA_AUDIO_URI, track.uri.toString())
             putExtra(LiveStreamService.EXTRA_TRACK_TITLE, track.title)
             putExtra(LiveStreamService.EXTRA_TRACK_ARTIST, track.artist)
+            putExtra(LiveStreamService.EXTRA_QUEUE_JSON, buildQueueJson())
+            putExtra(LiveStreamService.EXTRA_IS_PLAYING, mediaPlayer?.isPlaying == true)
         }
         LiveStreamService.start(this, serviceIntent)
         liveStatus.text = "NOVA ayrıca səhnəni və musiqini hazırlayır…"
@@ -596,7 +610,7 @@ class LiveStudioActivity : ComponentActivity() {
                 playbackButton.text = "PAUZA"
                 updateTrackLabels()
                 if (startLiveButton.text.toString().contains("DAYANDIR")) {
-                    LiveStreamService.setTrack(this, track.uri, track.title, track.artist)
+                    LiveStreamService.setTrack(this, track.uri, track.title, track.artist, buildQueueJson())
                     LiveStreamService.setPlaying(this, true)
                 }
             }
