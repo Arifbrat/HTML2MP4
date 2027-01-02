@@ -53,6 +53,7 @@ class LiveStreamService : Service(), ConnectChecker {
     @Volatile private var activeRoomId = ""
     @Volatile private var trackTitle = "NOVA MUSIC"
     @Volatile private var trackArtist = "Musiqi seçilməyib"
+    @Volatile private var queueTitles: List<String> = emptyList()
     @Volatile private var playing = false
     private val likeLeaders = ConcurrentHashMap<String, Long>()
     private val recentJoiners = Collections.synchronizedList(mutableListOf<String>())
@@ -84,6 +85,8 @@ class LiveStreamService : Service(), ConnectChecker {
                 val audio = intent.getStringExtra(EXTRA_AUDIO_URI)?.let(Uri::parse)
                 trackTitle = intent.getStringExtra(EXTRA_TRACK_TITLE).orEmpty().ifBlank { "NOVA MUSIC" }
                 trackArtist = intent.getStringExtra(EXTRA_TRACK_ARTIST).orEmpty().ifBlank { "NOVA MUSIC" }
+                queueTitles = parseQueueTitles(intent.getStringExtra(EXTRA_QUEUE_JSON).orEmpty())
+                playing = intent.getBooleanExtra(EXTRA_IS_PLAYING, true)
                 if (rtmpUrl.isBlank() || username.isBlank() || audio == null) {
                     broadcast(STATE_FAILED, "Yayım üçün RTMP ünvanı, TikTok adı və musiqi faylı tələb olunur.")
                     stopSelf(startId)
@@ -130,6 +133,7 @@ class LiveStreamService : Service(), ConnectChecker {
             }
             broadcast(STATE_CONNECTING, "NOVA ayrıca səhnəni və musiqi mənbəyini hazırlayır…")
             publisher.startStream(rtmpUrl)
+            setPlaying(playing)
             val gl = publisher.getGlInterface()
             val glDeadline = android.os.SystemClock.elapsedRealtime() + 4_000L
             while (!gl.isRunning && android.os.SystemClock.elapsedRealtime() < glDeadline) Thread.sleep(10L)
@@ -219,6 +223,19 @@ class LiveStreamService : Service(), ConnectChecker {
         p.color = Color.rgb(139, 219, 229); p.textSize = 24f
         c.drawText("NÖVBƏTİ MAHNILAR", left.left + 28f, left.top + 48f, p)
         c.drawText("CANLI İCMA · TOP 3", right.left + 28f, right.top + 48f, p)
+        p.color = Color.WHITE; p.textSize = 20f
+        queueTitles.take(3).forEachIndexed { index, title ->
+            c.drawText("${index + 1}. ${title.take(25)}", left.left + 30f, left.top + 98f + index * 42f, p)
+        }
+        val leaders = likeLeaders.entries.sortedByDescending { it.value }.take(3)
+        leaders.forEachIndexed { index, entry ->
+            c.drawText("${index + 1}. ${entry.key.take(18)}  ${entry.value}", right.left + 28f, right.top + 98f + index * 42f, p)
+        }
+        val latestJoiner = synchronized(recentJoiners) { recentJoiners.firstOrNull() }
+        if (latestJoiner != null) {
+            p.color = Color.rgb(127, 232, 243); p.textSize = 17f
+            c.drawText("Xoş gəldin, ${latestJoiner.take(22)}", right.left + 28f, right.bottom - 28f, p)
+        }
         p.color = Color.WHITE; p.textSize = 21f
         c.drawText("NOVA MUSIC", 54f, h - 35f, p)
         p.color = Color.rgb(111, 168, 183); p.textSize = 18f
@@ -237,6 +254,11 @@ class LiveStreamService : Service(), ConnectChecker {
         (stream?.audioSource as? AudioFileSource)?.let { source -> if (enabled) source.unMute() else source.mute() }
     }
 
+    private fun parseQueueTitles(raw: String): List<String> = runCatching {
+        val json = JSONArray(raw)
+        (0 until json.length()).mapNotNull { json.optJSONObject(it)?.optString("title")?.takeIf(String::isNotBlank) }
+    }.getOrDefault(emptyList())
+
     private fun setTrack(intent: Intent) {
         val uri = intent.getStringExtra(EXTRA_AUDIO_URI)?.let(Uri::parse) ?: return
         val publisher = stream ?: return
@@ -252,6 +274,7 @@ class LiveStreamService : Service(), ConnectChecker {
             if (!playing) (publisher.audioSource as? AudioFileSource)?.mute()
             trackTitle = title.ifBlank { "NOVA MUSIC" }
             trackArtist = artist.ifBlank { "NOVA MUSIC" }
+            queueTitles = parseQueueTitles(intent.getStringExtra(EXTRA_QUEUE_JSON).orEmpty())
             broadcast(STATE_CONNECTED, "Yayımda yeni musiqi: $trackTitle")
         } catch (error: Throwable) {
             broadcast(STATE_EVENTS_WARNING, error.message ?: "Musiqi mənbəyini dəyişmək mümkün olmadı.")
@@ -439,6 +462,7 @@ class LiveStreamService : Service(), ConnectChecker {
         const val EXTRA_TRACK_TITLE = "track_title"
         const val EXTRA_TRACK_ARTIST = "track_artist"
         const val EXTRA_IS_PLAYING = "is_playing"
+        const val EXTRA_QUEUE_JSON = "queue_json"
         const val EXTRA_VIEWERS_COUNT = "viewers_count"
         const val EXTRA_TOTAL_LIKES = "total_likes"
         const val EXTRA_LIKE_LEADERS = "like_leaders"
@@ -490,10 +514,10 @@ class LiveStreamService : Service(), ConnectChecker {
             }
             context.startService(intent)
         }
-        fun setTrack(context: android.content.Context, uri: Uri, title: String, artist: String) {
+        fun setTrack(context: android.content.Context, uri: Uri, title: String, artist: String, queueJson: String = "[]") {
             val intent = Intent(context, LiveStreamService::class.java).apply {
                 action = ACTION_SET_TRACK; putExtra(EXTRA_AUDIO_URI, uri.toString())
-                putExtra(EXTRA_TRACK_TITLE, title); putExtra(EXTRA_TRACK_ARTIST, artist)
+                putExtra(EXTRA_TRACK_TITLE, title); putExtra(EXTRA_TRACK_ARTIST, artist); putExtra(EXTRA_QUEUE_JSON, queueJson)
             }
             context.startService(intent)
         }
