@@ -684,6 +684,30 @@ class MainActivity : androidx.activity.ComponentActivity() {
         hero.addView(text("Liquid Glass Studio", 25, Color.WHITE, true), margin(0, 5, 0, 2))
         hero.addView(text("Musiqini seç, görünüşü qur və yüksək keyfiyyətli MP4 ixrac et.", 12, MUTED))
         content.addView(hero, margin(0, 0, 0, 14))
+        content.addView(pillButton("TikTok LIVE  ·  Yayım studiyası") {
+            val liveIntent = Intent(this, LiveStudioActivity::class.java)
+            audioUri?.let {
+                liveIntent.putExtra(LiveStudioActivity.EXTRA_AUDIO_URI, it.toString())
+                liveIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            coverUri?.let {
+                liveIntent.putExtra(LiveStudioActivity.EXTRA_COVER_URI, it.toString())
+                liveIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            liveIntent.putExtra(
+                LiveStudioActivity.EXTRA_TITLE,
+                titleEdit?.text?.toString()?.ifBlank {
+                    preferences.getString("title", "Midnight Echoes") ?: "Midnight Echoes"
+                } ?: (preferences.getString("title", "Midnight Echoes") ?: "Midnight Echoes")
+            )
+            liveIntent.putExtra(
+                LiveStudioActivity.EXTRA_ARTIST,
+                artistEdit?.text?.toString()?.ifBlank {
+                    preferences.getString("artist", "NOVA Music") ?: "NOVA Music"
+                } ?: (preferences.getString("artist", "NOVA Music") ?: "NOVA Music")
+            )
+            startActivity(liveIntent)
+        }, margin(0, 0, 0, 14))
         buildPreview(content)
         content.addView(sectionTitle("01  ·  Musiqi və media"))
 
