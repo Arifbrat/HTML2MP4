@@ -1392,6 +1392,15 @@ class NativeEngineTest {
     }
 
     @Test
+    fun onlyTheExactMusicNoteGlyphIsTreatedAsAnAnimationTrigger() {
+        val document = MediaParsers.parseLrcDocument(
+            "[00:04.00]♫".toByteArray(StandardCharsets.UTF_8)
+        )
+        assertEquals(listOf("♫"), document.lyrics.map { it.text })
+        assertTrue(document.musicNoteMarkers.isEmpty())
+    }
+
+    @Test
     fun a11OnlyDisplaysForExplicitMusicNoteAtItsLrcTimeAndEndsAtNextLyric() {
         val lines = listOf(
             LyricLine(104.30, "son misra"),
