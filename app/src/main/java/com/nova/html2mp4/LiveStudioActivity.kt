@@ -263,8 +263,10 @@ class LiveStudioActivity : ComponentActivity() {
                 }
                 override fun onStopTrackingTouch(seekBar: SeekBar?) {
                     val player = mediaPlayer
-                    if (player != null && player.duration > 0) {
-                        runCatching { player.seekTo(seekBar?.progress ?: 0) }
+                    val target = seekBar?.progress ?: 0
+                    if (player != null && player.duration > 0) runCatching { player.seekTo(target) }
+                    if (startLiveButton.text.toString().contains("DAYANDIR")) {
+                        LiveStreamService.seekTo(this@LiveStudioActivity, target.toLong())
                     }
                     isSeeking = false
                 }
