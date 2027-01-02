@@ -78,6 +78,7 @@ class LiveStreamService : Service(), ConnectChecker {
             ACTION_COMPLETE_MUSIC_REQUEST -> completeMusicRequest(intent)
             ACTION_SET_TRACK -> setTrack(intent)
             ACTION_SET_PLAYING -> setPlaying(intent.getBooleanExtra(EXTRA_IS_PLAYING, true))
+            ACTION_SEEK_TRACK -> seekTrack(intent.getLongExtra(EXTRA_POSITION_MS, 0L))
             ACTION_START -> {
                 val rtmpUrl = intent.getStringExtra(EXTRA_RTMP_URL).orEmpty()
                 val username = intent.getStringExtra(EXTRA_TIKTOK_USERNAME).orEmpty().trim().removePrefix("@")
@@ -247,6 +248,10 @@ class LiveStreamService : Service(), ConnectChecker {
         p.textSize = size
         while (size > 28f && p.measureText(text) > maxWidth) { size -= 2f; p.textSize = size }
         return size
+    }
+
+    private fun seekTrack(positionMs: Long) {
+        (stream?.audioSource as? AudioFileSource)?.moveTo(positionMs.coerceAtLeast(0L) / 1000.0)
     }
 
     private fun setPlaying(enabled: Boolean) {
@@ -455,6 +460,7 @@ class LiveStreamService : Service(), ConnectChecker {
         const val ACTION_COMPLETE_MUSIC_REQUEST = "com.nova.html2mp4.live.COMPLETE_MUSIC_REQUEST"
         const val ACTION_SET_TRACK = "com.nova.html2mp4.live.SET_TRACK"
         const val ACTION_SET_PLAYING = "com.nova.html2mp4.live.SET_PLAYING"
+        const val ACTION_SEEK_TRACK = "com.nova.html2mp4.live.SEEK_TRACK"
         const val EXTRA_RTMP_URL = "rtmp_url"
         const val EXTRA_TIKTOK_USERNAME = "tiktok_username"
         const val EXTRA_ROOM_ID = "room_id"
@@ -462,6 +468,7 @@ class LiveStreamService : Service(), ConnectChecker {
         const val EXTRA_TRACK_TITLE = "track_title"
         const val EXTRA_TRACK_ARTIST = "track_artist"
         const val EXTRA_IS_PLAYING = "is_playing"
+        const val EXTRA_POSITION_MS = "position_ms"
         const val EXTRA_QUEUE_JSON = "queue_json"
         const val EXTRA_VIEWERS_COUNT = "viewers_count"
         const val EXTRA_TOTAL_LIKES = "total_likes"
@@ -507,6 +514,12 @@ class LiveStreamService : Service(), ConnectChecker {
         }
         fun stop(context: android.content.Context) {
             context.startService(Intent(context, LiveStreamService::class.java).setAction(ACTION_STOP))
+        }
+        fun seekTo(context: android.content.Context, positionMs: Long) {
+            val intent = Intent(context, LiveStreamService::class.java).apply {
+                action = ACTION_SEEK_TRACK; putExtra(EXTRA_POSITION_MS, positionMs)
+            }
+            context.startService(intent)
         }
         fun setPlaying(context: android.content.Context, enabled: Boolean) {
             val intent = Intent(context, LiveStreamService::class.java).apply {
