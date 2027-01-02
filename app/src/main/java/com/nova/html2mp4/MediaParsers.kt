@@ -159,7 +159,7 @@ object MediaParsers {
     fun readLrc(resolver: ContentResolver, uri: Uri, selectedMediaRoot: File? = null): List<LyricLine> =
         readLrcDocument(resolver, uri, selectedMediaRoot).lyrics
 
-    fun readLrcDocument(
+    internal fun readLrcDocument(
         resolver: ContentResolver,
         uri: Uri,
         selectedMediaRoot: File? = null
@@ -182,7 +182,7 @@ object MediaParsers {
 
     fun parseLrc(bytes: ByteArray): List<LyricLine> = parseLrcDocument(bytes).lyrics
 
-    fun parseLrcDocument(bytes: ByteArray): LrcDocument {
+    internal fun parseLrcDocument(bytes: ByteArray): LrcDocument {
         require(bytes.size <= MAX_LRC_BYTES) { "LRC faylı 2 MB limitini keçir." }
         val text = decodeText(bytes)
         val offsetMs = offsetTag.find(text)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
