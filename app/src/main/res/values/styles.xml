@@ -3,7 +3,7 @@
         <item name="android:fontFamily">sans</item>
         <item name="android:colorAccent">#FE2C55</item>
         <item name="android:statusBarColor">#08090F</item>
-        <item name="android:navigationBarColor">#10131B</item>
-        <item name="android:windowBackground">#10131B</item>
+        <item name="android:navigationBarColor">#08090F</item>
+        <item name="android:windowBackground">#08090F</item>
     </style>
 </resources>
