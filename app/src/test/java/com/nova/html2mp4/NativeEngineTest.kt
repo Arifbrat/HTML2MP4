@@ -1370,12 +1370,12 @@ class NativeEngineTest {
     @Test
     fun lrcDocumentPreservesEmptyTimestampWithoutCreatingLyricRows() {
         val document = MediaParsers.parseLrcDocument(
-            "[00:00.00]Birinci cümlə\\n[00:06.40]\\n[00:10.50]İkinci cümlə".toByteArray(StandardCharsets.UTF_8)
+            "[00:00.00]Birinci cümlə\n[00:06.40]\n[00:10.50]İkinci cümlə".toByteArray(StandardCharsets.UTF_8)
         )
         assertEquals(listOf(0.0, 10.5), document.lyrics.map { it.timeSec })
         assertEquals(listOf(6.4), document.blankMarkers)
         assertEquals(document.lyrics, MediaParsers.parseLrc(
-            "[00:00.00]Birinci cümlə\\n[00:06.40]\\n[00:10.50]İkinci cümlə".toByteArray(StandardCharsets.UTF_8)
+            "[00:00.00]Birinci cümlə\n[00:06.40]\n[00:10.50]İkinci cümlə".toByteArray(StandardCharsets.UTF_8)
         ))
     }
 
