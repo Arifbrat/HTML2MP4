@@ -82,7 +82,7 @@ internal class TikTokLiveApi(context: Context) {
         if (matureContent) form["age_restricted"] = "4"
 
         val response = request(
-            url = "$baseUrl/webcast/room/create/",
+            url = baseUrl + "webcast/room/create/",
             method = "POST",
             cookies = cookies,
             query = params,
@@ -133,7 +133,7 @@ internal class TikTokLiveApi(context: Context) {
         )
         val body = runCatching {
             request(
-                url = "$baseUrl/webcast/room/finish_abnormal/",
+                url = baseUrl + "webcast/room/finish_abnormal/",
                 method = "POST",
                 cookies = cookies,
                 query = params,
