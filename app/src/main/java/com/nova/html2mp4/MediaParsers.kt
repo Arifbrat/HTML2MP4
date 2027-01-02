@@ -190,7 +190,8 @@ object MediaParsers {
         val text = decodeText(bytes)
         val offsetMs = offsetTag.find(text)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
         val result = ArrayList<LyricLine>()
-        val blankMarkers = ArrayList<Double>() // Preserve empty LRC timestamp rows; they never trigger animation.\n        val musicNoteMarkers = ArrayList<Double>()
+        val blankMarkers = ArrayList<Double>() // Preserve empty LRC timestamp rows; they never trigger animation.
+        val musicNoteMarkers = ArrayList<Double>()
         var lineCount = 0
         for (rawLine in text.lineSequence()) {
             lineCount++
