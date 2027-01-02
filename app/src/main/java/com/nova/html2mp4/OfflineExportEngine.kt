@@ -374,7 +374,7 @@ class OfflineExportEngine(
                 MediaParsers.readLrcDocument(context.contentResolver, it, File(context.filesDir, "selected-media"))
             } ?: LrcDocument()
             val lyrics = lrcDocument.lyrics
-            val lrcBlankMarkers = lrcDocument.blankMarkers
+            val lrcMusicNoteMarkers = lrcDocument.musicNoteMarkers
             cleanupStaleTemporaryFiles()
             val videoOutput = File.createTempFile("offline-video-", ".mp4", context.cacheDir)
                 .also { videoFile = it }
@@ -483,7 +483,7 @@ class OfflineExportEngine(
             val eq = audioResult.frameFeatures
             onProgress(15, 100, "H.264 encoder və OpenGL hazırlanır")
             val stats = encodeVideo(
-                videoOutput, config, timeline, exportCover, exportBackground, bgReader, lyrics, lrcBlankMarkers, eq
+                videoOutput, config, timeline, exportCover, exportBackground, bgReader, lyrics, lrcMusicNoteMarkers, eq
             )
             check(stats.encodedFrames == timeline.totalFrames && stats.ptsUs.size == timeline.totalFrames) {
                 "Encoder " + stats.encodedFrames + " kadr yazdı, gözlənilən " + timeline.totalFrames + "."
@@ -621,7 +621,7 @@ class OfflineExportEngine(
         background: Bitmap,
         bgReader: BgVideoFrameReader?,
         lyrics: List<LyricLine>,
-        lrcBlankMarkers: List<Double>,
+        lrcMusicNoteMarkers: List<Double>,
         eqFrames: List<EqFrame>
     ): VideoStats {
         val shader = LiquidGlassShader()
@@ -757,7 +757,7 @@ class OfflineExportEngine(
                     playing = !timeline.isSilentTail(time),
                     hasLrc = hasLrc,
                     lrcLines = lyrics,
-                    lrcBlankMarkers = lrcBlankMarkers,
+                    lrcMusicNoteMarkers = lrcMusicNoteMarkers,
                     clipStartSec = timeline.safeClipStartSec,
                     availableMusicSec = timeline.availableMusicSec,
                     lyricsVisible = timeline.lyricsAllowed(time),
