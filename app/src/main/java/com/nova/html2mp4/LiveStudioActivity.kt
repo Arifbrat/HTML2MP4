@@ -319,7 +319,7 @@ class LiveStudioActivity : ComponentActivity() {
             setTextColor(Color.WHITE)
             setHintTextColor(Color.GRAY)
             textSize = 14f
-            singleLine = true
+            setSingleLine(true)
             setPadding(dp(13), dp(10), dp(13), dp(10))
             background = rounded(Color.rgb(24, 31, 46), 12)
         }
@@ -330,7 +330,7 @@ class LiveStudioActivity : ComponentActivity() {
             setTextColor(Color.WHITE)
             setHintTextColor(Color.GRAY)
             textSize = 14f
-            singleLine = true
+            setSingleLine(true)
             setPadding(dp(13), dp(10), dp(13), dp(10))
             background = rounded(Color.rgb(24, 31, 46), 12)
         }
