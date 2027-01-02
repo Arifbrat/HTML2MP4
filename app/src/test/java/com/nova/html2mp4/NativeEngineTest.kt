@@ -58,6 +58,38 @@ class NativeEngineTest {
     }
 
     @Test
+    fun lrcAnimationStartsOnTheLrcCueAndKeepsReferenceHtmlDurations() {
+        val lines = listOf(
+            LyricLine(104.30, "birinci misra"),
+            LyricLine(111.94, "ikinci misra")
+        )
+        assertEquals(-1, lrcActiveLineIndexAt(lines, 104.299))
+        assertEquals(0, lrcActiveLineIndexAt(lines, 104.30))
+        assertEquals(0.0, lrcElapsedSinceTimestamp(104.30, lines[0].timeSec), 0.000001)
+        assertEquals(0.001, lrcElapsedSinceTimestamp(104.301, lines[0].timeSec), 0.000001)
+        assertEquals(1, lrcActiveLineIndexAt(lines, 111.94))
+
+        assertEquals(0.21, LrcAnimationStyle.LINE_EXIT_DURATION_SEC, 0.000001)
+        assertEquals(0.62, LrcAnimationStyle.LINE_ENTER_DURATION_SEC, 0.000001)
+        assertEquals(0.58, LrcAnimationStyle.WORD_REVEAL_DURATION_SEC, 0.000001)
+    }
+
+    @Test
+    fun lrcFlipAndWordDepthProgressUseReferenceHtmlBezierCurves() {
+        assertEquals(0.0, lrcLineExitProgressAt(0.0), 0.000001)
+        assertEquals(1.0, lrcLineExitProgressAt(0.21), 0.000001)
+        assertEquals(0.0, lrcLineEnterProgressAt(0.0), 0.000001)
+        assertEquals(1.0, lrcLineEnterProgressAt(0.62), 0.000001)
+
+        assertEquals(24, lrcWordStaggerMillis(1.2, 21))
+        assertEquals(85, lrcWordStaggerMillis(3.6, 1))
+        assertEquals(0.0, lrcWordRevealProgressAt(0.0, 0, 24), 0.000001)
+        assertEquals(0.0, lrcWordRevealProgressAt(0.024, 1, 24), 0.000001)
+        assertEquals(1.0, lrcWordRevealProgressAt(0.58, 0, 24), 0.000001)
+        assertEquals(1.0, lrcWordRevealProgressAt(0.604, 1, 24), 0.000001)
+    }
+
+    @Test
     fun lrcLineSwitchesAtItsExactTimestampWithoutIntroOrTransitionDelay() {
         val lines = listOf(
             LyricLine(104.30, "son misra"),

@@ -56,6 +56,51 @@ internal fun lrcActiveLineIndexAt(lines: List<LyricLine>, currentTimeSec: Double
     return lines.indexOfLast { it.timeSec.isFinite() && it.timeSec <= currentTimeSec }
 }
 
+/**
+ * T07 / W18 timings copied from Referans.html:
+ * tx-exit-flipx, tx-07 and wx-18. LRC timestamps start these animations;
+ * they do not replace or alter their visual durations.
+ */
+internal object LrcAnimationStyle {
+    const val LINE_EXIT_DURATION_SEC = 0.21
+    const val LINE_ENTER_DURATION_SEC = 0.62
+    const val WORD_REVEAL_DURATION_SEC = 0.58
+    const val WORD_STAGGER_FACTOR_MS = 420.0
+    const val MIN_WORD_STAGGER_MS = 24
+    const val MAX_WORD_STAGGER_MS = 85
+}
+
+internal fun lrcElapsedSinceTimestamp(currentTimeSec: Double, timestampSec: Double): Double {
+    if (!currentTimeSec.isFinite() || !timestampSec.isFinite()) return 0.0
+    return (currentTimeSec - timestampSec).coerceAtLeast(0.0)
+}
+
+internal fun lrcLineExitProgressAt(elapsedSec: Double): Double = ExactTimeline.cubicBezier(
+    (elapsedSec / LrcAnimationStyle.LINE_EXIT_DURATION_SEC).coerceIn(0.0, 1.0),
+    0.42, 0.0, 1.0, 1.0
+)
+
+internal fun lrcLineEnterProgressAt(elapsedSec: Double): Double = ExactTimeline.cubicBezier(
+    (elapsedSec / LrcAnimationStyle.LINE_ENTER_DURATION_SEC).coerceIn(0.0, 1.0),
+    0.16, 1.0, 0.3, 1.0
+)
+
+internal fun lrcWordStaggerMillis(lineDurationSec: Double, wordCount: Int): Int =
+    ((max(lineDurationSec, 1.2) * LrcAnimationStyle.WORD_STAGGER_FACTOR_MS) /
+        max(wordCount, 1)).toInt().coerceIn(
+        LrcAnimationStyle.MIN_WORD_STAGGER_MS,
+        LrcAnimationStyle.MAX_WORD_STAGGER_MS
+    )
+
+internal fun lrcWordRevealProgressAt(elapsedSec: Double, wordIndex: Int, stepMs: Int): Double {
+    if (!elapsedSec.isFinite()) return 0.0
+    val delaySec = (wordIndex.coerceAtLeast(0) * stepMs.coerceAtLeast(0)) / 1000.0
+    return ExactTimeline.cubicBezier(
+        ((elapsedSec - delaySec) / LrcAnimationStyle.WORD_REVEAL_DURATION_SEC).coerceIn(0.0, 1.0),
+        0.16, 1.0, 0.3, 1.0
+    )
+}
+
 internal fun lrcTransitionStartAt(
     activeLineTimeSec: Double,
     clipStartSec: Double,
@@ -343,18 +388,83 @@ class LrcPerspectiveRenderer(private val context: Context) {
         val active = lrcActiveLineIndexAt(lines, lyricTime)
         if (active < 0) return
 
-        // LRC files provide line timestamps, not word timestamps. Show every word
-        // in the active row on that exact timestamp instead of inventing delays.
+        val scale = layout.cssScale
+        val activeLine = lines[active]
+        val nextLine = lines.getOrNull(active + 1)
+        val lineDuration = nextLine?.let { max(1.0, it.timeSec - activeLine.timeSec) } ?: 3.6
+        // The current lyric animation clock begins on this exact LRC timestamp.
+        val currentElapsed = lrcElapsedSinceTimestamp(lyricTime, activeLine.timeSec)
+        val isInitialAtClipStart = activeLine.timeSec <= clipStartSec
+        val previousLine = lines.getOrNull(active - 1)
+        val markerSeparatesLines = previousLine != null && musicNoteMarkers.any {
+            it > previousLine.timeSec && it < activeLine.timeSec
+        }
+        val shouldExitPrevious = previousLine != null &&
+            previousLine.timeSec < activeLine.timeSec &&
+            !isInitialAtClipStart &&
+            !markerSeparatesLines
+
+        // HTML tx-exit-flipx: old row exits for 0.21 s from the new LRC cue.
+        if (shouldExitPrevious && currentElapsed < LrcAnimationStyle.LINE_EXIT_DURATION_SEC) {
+            val exitP = lrcLineExitProgressAt(currentElapsed)
+            drawLine(
+                text = previousLine!!.text,
+                width = width,
+                height = height,
+                layout = layout,
+                scale = scale,
+                accent = accent,
+                glRotateX = (-72.0 * exitP).toFloat(),
+                glTranslateY = (16.0 * scale * exitP).toFloat(),
+                alpha = ((1.0 - exitP) * cardAlpha).toFloat(),
+                wordDuration = 1.2,
+                elapsed = 5.0,
+                instant = true,
+                stageScale = stageScale,
+                stageOffsetYCss = stageOffsetYCss
+            )
+            return
+        }
+
+        // T07 entry follows the exit; a first row already active at clip start stays
+        // immediately visible, matching Referans.html's instant initial sync.
+        val enterDelay = if (shouldExitPrevious) LrcAnimationStyle.LINE_EXIT_DURATION_SEC else 0.0
+        val enterElapsed = (currentElapsed - enterDelay).coerceAtLeast(0.0)
+        if (isInitialAtClipStart) {
+            drawLine(
+                text = activeLine.text,
+                width = width,
+                height = height,
+                layout = layout,
+                scale = scale,
+                accent = accent,
+                glRotateX = 0f,
+                glTranslateY = 0f,
+                alpha = cardAlpha,
+                wordDuration = lineDuration,
+                elapsed = 5.0,
+                instant = true,
+                stageScale = stageScale,
+                stageOffsetYCss = stageOffsetYCss
+            )
+            return
+        }
+
+        val enterP = lrcLineEnterProgressAt(enterElapsed)
         drawLine(
-            text = lines[active].text,
+            text = activeLine.text,
             width = width,
             height = height,
             layout = layout,
-            scale = layout.cssScale,
+            scale = scale,
             accent = accent,
-            glRotateX = 0f,
-            glTranslateY = 0f,
-            alpha = cardAlpha,
+            // GL's Y axis is opposite to CSS screen coordinates.
+            glRotateX = (80.0 * (1.0 - enterP)).toFloat(),
+            glTranslateY = (-22.0 * scale * (1.0 - enterP)).toFloat(),
+            alpha = (enterP * cardAlpha).toFloat(),
+            wordDuration = lineDuration,
+            elapsed = enterElapsed,
+            instant = false,
             stageScale = stageScale,
             stageOffsetYCss = stageOffsetYCss
         )
@@ -370,6 +480,9 @@ class LrcPerspectiveRenderer(private val context: Context) {
         glRotateX: Float,
         glTranslateY: Float,
         alpha: Float,
+        wordDuration: Double,
+        elapsed: Double,
+        instant: Boolean,
         stageScale: Float,
         stageOffsetYCss: Float
     ) {
@@ -391,8 +504,15 @@ class LrcPerspectiveRenderer(private val context: Context) {
             fontPx,
             min(layout.lyricZoneWidth, chLimit * paint.measureText("0")) - 2f * 0.12f * fontPx
         )
-        val words = sourceWords.flatMap { word ->
-            breakLongLrcWord(word, wrapMaxW) { paint.measureText(it) }
+        // Keep fragments of an overlong source word on the same animation delay,
+        // as the reference HTML animates each original whitespace-separated word.
+        val words = ArrayList<String>()
+        val animationWordIndices = ArrayList<Int>()
+        sourceWords.forEachIndexed { sourceIndex, word ->
+            breakLongLrcWord(word, wrapMaxW) { paint.measureText(it) }.forEach { fragment ->
+                words += fragment
+                animationWordIndices += sourceIndex
+            }
         }
 
         val textures = words.map { word -> wordTexture(word, fontPx, scale, padPx, accent) }
@@ -428,6 +548,7 @@ class LrcPerspectiveRenderer(private val context: Context) {
             layout.lyricZoneLeft + leftPadPx + blockWidth * 0.5f
         }
         val blockCenterY = layout.lyricCenterY
+        val stepMs = lrcWordStaggerMillis(wordDuration, sourceWords.size)
 
         val outerCameraZ = 920f * scale
         val camera = createLrcPerspectiveCamera(width, height, blockCenterX, blockCenterY, outerCameraZ, scale)
@@ -461,7 +582,9 @@ class LrcPerspectiveRenderer(private val context: Context) {
             val rowCenterY = firstRowCenterY + rowIndex * lineHeight
             row.forEach { wordIndex ->
                 val tex = textures[wordIndex]
-                val wordProgress = 1.0
+                val wordProgress = if (instant) 1.0 else {
+                    lrcWordRevealProgressAt(elapsed, animationWordIndices[wordIndex], stepMs)
+                }
                 val wordScale = (0.54 + 0.46 * wordProgress).toFloat()
                 val z = (-260.0 * scale * INNER_PERSPECTIVE_DEPTH_RATIO * (1.0 - wordProgress)).toFloat()
                 val wordAlpha = alpha * wordProgress.toFloat()
@@ -936,12 +1059,26 @@ class LrcPerspectiveRenderer(private val context: Context) {
             clipStartSec: Double,
             lines: List<LyricLine>,
             formatMode: VideoFormatMode,
+            musicNoteMarkers: List<Double> = emptyList()
         ): Int {
             if (lines.isEmpty()) return 1
             val lyricTime = clipStartSec + sequenceTimeSec
             val active = lrcActiveLineIndexAt(lines, lyricTime)
             if (active < 0) return 1
-            val sourceWords = lines[active].text.trim().split(WHITESPACE).filter { it.isNotEmpty() }
+            val activeLine = lines[active]
+            val previousLine = lines.getOrNull(active - 1)
+            val markerSeparatesLines = previousLine != null && musicNoteMarkers.any {
+                it > previousLine.timeSec && it < activeLine.timeSec
+            }
+            val isInitialAtClipStart = activeLine.timeSec <= clipStartSec
+            val inExitPhase = previousLine != null &&
+                previousLine.timeSec < activeLine.timeSec &&
+                !isInitialAtClipStart &&
+                !markerSeparatesLines &&
+                lrcElapsedSinceTimestamp(lyricTime, activeLine.timeSec) <
+                    LrcAnimationStyle.LINE_EXIT_DURATION_SEC
+            val selectedLine = if (inExitPhase) previousLine!! else activeLine
+            val sourceWords = selectedLine.text.trim().split(WHITESPACE).filter { it.isNotEmpty() }
             if (sourceWords.isEmpty()) return 1
 
             val baseLayout = PlayerLayout.computeLrc(width, height, formatMode, 1)

@@ -727,7 +727,8 @@ class OfflineExportEngine(
                         time,
                         timeline.safeClipStartSec,
                         lyrics,
-                        config.formatMode
+                        config.formatMode,
+                        lrcMusicNoteMarkers
                     )
                 } else 1
                 val transform = overlays.stageTransformAt(time, config, timeline, hasLrc = hasLrc, width = config.outputWidth, height = config.outputHeight)
