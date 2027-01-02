@@ -456,7 +456,7 @@ class LiquidGlassShader {
             GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
         }
 
-        if (hasLrc && lrcLines.isNotEmpty()) {
+        if (hasLrc && (lrcLines.isNotEmpty() || lrcMusicNoteMarkers.isNotEmpty())) {
             lrcRenderer?.drawFrame(
                 width = width,
                 height = height,
@@ -902,7 +902,7 @@ class LiquidGlassShader {
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
         uniform1("uStageOnlyPass", 0f)
 
-        if (hasLrc && lrcLines.isNotEmpty()) {
+        if (hasLrc && (lrcLines.isNotEmpty() || lrcMusicNoteMarkers.isNotEmpty())) {
             lrcRenderer?.drawFrame(
                 width = width,
                 height = height,
