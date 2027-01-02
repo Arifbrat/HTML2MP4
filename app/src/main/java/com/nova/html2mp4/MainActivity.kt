@@ -729,7 +729,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
 
         val lrcField = text(
             if (lyrics.isEmpty()) "LRC söz faylı (ixtiyari) — seçilməyib"
-            else "✓ " + lyrics.size + " sətir oxundu — sözlü görünüş (#16) aktivdir",
+            else "✓ " + lyrics.size + " sətir, " + lrcMusicNoteMarkers.size + " not marker oxundu — sözlü görünüş (#16) aktivdir",
             12, MUTED
         )
         lrcStatus = lrcField
@@ -1290,7 +1290,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 val t = timeSec
                 val isPlayingNow = playing
                 val showLiveIdle = !isPlayingNow && t == 0.0
-                val hasLrc = activeLyrics.isNotEmpty()
+                val hasLrc = activeLyrics.isNotEmpty() || activeMusicNoteMarkers.isNotEmpty()
                 val w = surfaceWidth
                 val h = surfaceHeight
                 val cfg = savedConfig.forRenderTarget(w, h)
@@ -1802,8 +1802,8 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 lyrics = prepared.lyrics
                 lrcMusicNoteMarkers = prepared.musicNoteMarkers
                 lrcStatus?.setText(
-                    if (lyrics.isEmpty()) "LRC oxunmadı və ya boşdur."
-                    else "✓ " + lyrics.size + " sətir oxundu — sözlü görünüş (#16) aktivdir"
+                    if (lyrics.isEmpty() && lrcMusicNoteMarkers.isEmpty()) "LRC oxunmadı və ya boşdur."
+                    else "✓ " + lyrics.size + " sətir, " + restoredLrcDocument.musicNoteMarkers.size + " not marker oxundu — sözlü görünüş (#16) aktivdir"
                 )
                 updatePreviewConfig()
             }
@@ -2466,7 +2466,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 lrcMusicNoteMarkers = restoredLrcDocument.musicNoteMarkers
                 lrcStatus?.text = when {
                     safeLrc == null -> "LRC faylı seçilməyib."
-                    lyrics.isEmpty() -> "LRC oxunmadı və ya boşdur."
+                    lyrics.isEmpty() && restoredLrcDocument.musicNoteMarkers.isEmpty() -> "LRC oxunmadı və ya boşdur."
                     else -> "✓ " + lyrics.size + " sətir oxundu — sözlü görünüş (#16) aktivdir"
                 }
                 previewTickConfig = buildConfig(false)
