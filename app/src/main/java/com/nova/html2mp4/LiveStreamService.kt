@@ -8,6 +8,7 @@ import android.app.Service
 import android.graphics.drawable.Icon
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.drawable.Icon
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
@@ -22,6 +23,13 @@ import com.pedro.encoder.input.sources.audio.NoAudioSource
 import com.pedro.encoder.input.sources.video.NoVideoSource
 import com.pedro.encoder.input.sources.video.ScreenSource
 import com.pedro.library.generic.GenericStream
+import io.github.jwdeveloper.tiktok.api.live.LiveClient
+import io.github.jwdeveloper.tiktok.client.TikTokLive
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.Duration
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Owns the screen/audio capture and RTMP connection independently from the UI.
@@ -32,6 +40,11 @@ class LiveStreamService : Service(), ConnectChecker {
     private var stream: GenericStream? = null
     private var projection: MediaProjection? = null
     private var isStopping = false
+    @Volatile private var liveClient: LiveClient? = null
+    @Volatile private var viewerCount = 0
+    @Volatile private var totalLikes = 0
+    private val likeLeaders = ConcurrentHashMap<String, Long>()
+    private val recentJoiners = Collections.synchronizedList(mutableListOf<String>())
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -47,13 +60,14 @@ class LiveStreamService : Service(), ConnectChecker {
                 val rtmpUrl = intent.getStringExtra(EXTRA_RTMP_URL).orEmpty()
                 val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
                 val projectionData = readProjectionData(intent)
-                if (rtmpUrl.isBlank() || projectionData == null) {
+                val tiktokUsername = intent.getStringExtra(EXTRA_TIKTOK_USERNAME).orEmpty().trim().removePrefix("@")
+                if (rtmpUrl.isBlank() || projectionData == null || tiktokUsername.isBlank()) {
                     broadcast(STATE_FAILED, "Yayım parametrləri natamamdır.")
                     stopSelf(startId)
                     return START_NOT_STICKY
                 }
                 startAsForeground()
-                startPublisher(resultCode, projectionData, rtmpUrl)
+                startPublisher(resultCode, projectionData, rtmpUrl, tiktokUsername)
             }
         }
         return START_NOT_STICKY
@@ -68,7 +82,7 @@ class LiveStreamService : Service(), ConnectChecker {
         }
     }
 
-    private fun startPublisher(resultCode: Int, data: Intent, rtmpUrl: String) {
+    private fun startPublisher(resultCode: Int, data: Intent, rtmpUrl: String, tiktokUsername: String) {
         try {
             val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             val mediaProjection = manager.getMediaProjection(resultCode, data)
@@ -116,6 +130,7 @@ class LiveStreamService : Service(), ConnectChecker {
             publisher.changeAudioSource(InternalAudioSource(mediaProjection))
             broadcast(STATE_CONNECTING, "TikTok serverinə qoşulur…")
             publisher.startStream(rtmpUrl)
+            startTikTokEvents(tiktokUsername)
         } catch (error: Throwable) {
             broadcast(STATE_FAILED, error.message ?: "Canlı yayım başlatmaq mümkün olmadı.")
             stopLiveStream()
@@ -159,6 +174,10 @@ class LiveStreamService : Service(), ConnectChecker {
     private fun stopLiveStream() {
         if (isStopping) return
         isStopping = true
+        runCatching { liveClient?.disconnect() }
+        liveClient = null
+        runCatching { liveClient?.disconnect() }
+        liveClient = null
         runCatching { stream?.stopStream() }
         runCatching { stream?.release() }
         stream = null
@@ -209,6 +228,92 @@ class LiveStreamService : Service(), ConnectChecker {
         broadcast(STATE_CONNECTED, "RTMP autentifikasiyası uğurludur.")
     }
 
+    private fun startTikTokEvents(username: String) {
+        try {
+            val client = TikTokLive.newClient(username)
+                .configure { settings ->
+                    settings.setClientLanguage("en")
+                    settings.setPrintToConsole(false)
+                    settings.setRetryOnConnectionFailure(true)
+                    settings.setRetryConnectionTimeout(Duration.ofSeconds(3))
+                }
+                .onConnected { _, _ ->
+                    broadcast(STATE_EVENTS_CONNECTED, "TikTok LIVE hadisələri qoşuldu.")
+                }
+                .onRoomInfo { _, event ->
+                    val info = event.roomInfo
+                    viewerCount = info.viewersCount.coerceAtLeast(0)
+                    totalLikes = info.likesCount.coerceAtLeast(0)
+                    sendLiveStats()
+                }
+                .onJoin { _, event ->
+                    val user = event.user
+                    val name = user.profileName?.takeIf { it.isNotBlank() }
+                        ?: user.name?.takeIf { it.isNotBlank() } ?: "İzləyici"
+                    synchronized(recentJoiners) {
+                        recentJoiners.remove(name)
+                        recentJoiners.add(0, name)
+                        while (recentJoiners.size > 6) recentJoiners.removeAt(recentJoiners.lastIndex)
+                    }
+                    if (event.totalUsers > 0) viewerCount = event.totalUsers
+                    sendLiveStats()
+                }
+                .onLike { _, event ->
+                    val user = event.user
+                    val name = user.profileName?.takeIf { it.isNotBlank() }
+                        ?: user.name?.takeIf { it.isNotBlank() } ?: "İzləyici"
+                    likeLeaders.merge(name, event.likes.coerceAtLeast(0).toLong()) { old, added -> old + added }
+                    if (event.totalLikes > 0) totalLikes = event.totalLikes
+                    sendLiveStats()
+                }
+                .onError { _, event ->
+                    broadcast(
+                        STATE_EVENTS_WARNING,
+                        "TikTok izləyici statistikası: " +
+                            (event.exception.message ?: "bağlantı xətası")
+                    )
+                }
+                .build()
+            liveClient = client
+            client.connectAsync()
+        } catch (error: Throwable) {
+            broadcast(
+                STATE_EVENTS_WARNING,
+                "TikTok statistikası qoşulmadı: " + (error.message ?: error.javaClass.simpleName)
+            )
+        }
+    }
+
+    private fun sendLiveStats() {
+        val leaders = JSONArray()
+        likeLeaders.entries
+            .sortedByDescending { it.value }
+            .take(5)
+            .forEachIndexed { index, entry ->
+                leaders.put(
+                    JSONObject()
+                        .put("rank", index + 1)
+                        .put("name", entry.key)
+                        .put("likes", entry.value)
+                )
+            }
+
+        val joins = JSONArray()
+        synchronized(recentJoiners) {
+            recentJoiners.forEach { joins.put(it) }
+        }
+
+        sendBroadcast(
+            Intent(ACTION_STATUS)
+                .setPackage(packageName)
+                .putExtra(EXTRA_STATE, STATE_LIVE_STATS)
+                .putExtra(EXTRA_VIEWERS_COUNT, viewerCount)
+                .putExtra(EXTRA_TOTAL_LIKES, totalLikes)
+                .putExtra(EXTRA_LIKE_LEADERS, leaders.toString())
+                .putExtra(EXTRA_RECENT_JOINERS, joins.toString())
+        )
+    }
+
     private fun broadcast(state: String, message: String) {
         sendBroadcast(
             Intent(ACTION_STATUS)
@@ -236,6 +341,11 @@ class LiveStreamService : Service(), ConnectChecker {
         const val ACTION_STOP = "com.nova.html2mp4.live.STOP"
         const val ACTION_STATUS = "com.nova.html2mp4.live.STATUS"
         const val EXTRA_RTMP_URL = "rtmp_url"
+        const val EXTRA_TIKTOK_USERNAME = "tiktok_username"
+        const val EXTRA_VIEWERS_COUNT = "viewers_count"
+        const val EXTRA_TOTAL_LIKES = "total_likes"
+        const val EXTRA_LIKE_LEADERS = "like_leaders"
+        const val EXTRA_RECENT_JOINERS = "recent_joiners"
         const val EXTRA_RESULT_CODE = "projection_result_code"
         const val EXTRA_RESULT_DATA = "projection_result_data"
         const val EXTRA_STATE = "state"
@@ -244,6 +354,9 @@ class LiveStreamService : Service(), ConnectChecker {
         const val STATE_CONNECTED = "connected"
         const val STATE_FAILED = "failed"
         const val STATE_STOPPED = "stopped"
+        const val STATE_LIVE_STATS = "live_stats"
+        const val STATE_EVENTS_CONNECTED = "events_connected"
+        const val STATE_EVENTS_WARNING = "events_warning"
         private const val CHANNEL_ID = "nova_live_stream"
         private const val NOTIFICATION_ID = 7204
         private const val STREAM_WIDTH = 1080
