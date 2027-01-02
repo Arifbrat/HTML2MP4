@@ -1,17 +1,15 @@
-# HTML2MP4 — Native Offline Export Engine
+# TikTok LIVE Companion
 
-HTML2MP4 is an Android application that creates music-player videos locally on the device. The rendering and encoding pipeline is native Kotlin, Android Canvas, OpenGL ES 3.0, MediaCodec and MediaMuxer. The app does not need a network connection to render or export a video.
+TikTok LIVE Companion is an independent Android companion app for preparing and managing a TikTok LIVE music stream. It is not an official TikTok product and is not affiliated with TikTok or ByteDance.
 
-## Features
+## TikTok LIVE features
 
-- Import an audio track, optional LRC lyrics, cover art, and image or video background.
-- Configure title, artist, clip start and duration, volume, theme, aspect ratio, resolution, intro and outro.
-- Preview the composition with the native OpenGL renderer.
-- Render a constant-frame-rate 60 FPS H.264 video and AAC-LC audio.
-- Keep the audio/video timeline aligned and preserve a silent video tail when the selected clip is longer than the audio.
-- Save completed MP4 files to **Movies/HTML2MP4**.
-- Cancel an export from the app and its foreground notification.
-- Run structural validation, Android Lint and the debug APK build in GitHub Actions.
+- Sign in to a TikTok account inside the app and keep the session encrypted on the device.
+- Prepare a TikTok LIVE room and publish a standalone generated scene over the room's RTMP stream.
+- Play user-selected local audio files as the stream's audio source; the phone microphone and screen capture are not used.
+- Manage the live music queue, playback, seeking and next/previous tracks.
+- Accept `!play` requests from TikTok LIVE chat against tracks already added to the local queue.
+- Show available LIVE events and stream status in the companion interface.
 
 ## Build
 
@@ -24,23 +22,14 @@ gradle --no-daemon testDebugUnitTest
 gradle --no-daemon assembleDebug
 ```
 
-The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
+The Android application ID is `com.nova.tiktoklivecompanion`. The internal Kotlin source namespace remains `com.nova.html2mp4` to avoid an unnecessary source-package migration.
 
-## Release signing
+## Important notes
 
-The release build uses a persistent keystore when `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` are configured. Without these values, the release variant is not configured with a signing key; the CI workflow therefore publishes a debug-signed test APK on the native branch. Keep one keystore across updates intended to install over an existing release.
-
-## Project layout
-
-- `app/src/main/java/com/nova/html2mp4/`: Activity, renderers, timeline, media parsers, audio/video encoders and export service.
-- `app/src/main/assets/shaders/`: OpenGL ES shader sources.
-- `app/src/main/assets/fonts/`: bundled Inter font files and license.
-- `scripts/validate_html.py`: structural and required-marker validation.
-- `.github/workflows/`: CI validation, build and release publication.
-
-## Rendering fidelity
-
-The native renderer is being calibrated against the supplied HTML reference. The original `Referans.html` is present at the repository root and is read-only for native-engine work. Matching Chromium screenshots are not committed by default, so pixel-identical output cannot be independently verified until both renderers are captured with identical dimensions, DPR, assets and frozen timestamps. Even with those references, Android GPU, codec, font-rasterizer and color-pipeline differences may remain. A true pixel-diff acceptance run requires the original HTML and screenshots plus exported frames generated with matching dimensions, timestamps, assets and runtime conditions.
+- TikTok LIVE room creation and RTMP publishing depend on account eligibility and TikTok-side availability.
+- `!play` requests can select only tracks the user has imported into the app; this build does not download music from YouTube or Spotify.
+- Use only audio that you have permission to stream.
+- A successful CI build does not replace testing on a physical Android device.
 
 ## Releases
 
