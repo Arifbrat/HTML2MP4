@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.graphics.drawable.Icon
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.projection.MediaProjection
@@ -136,7 +137,7 @@ class LiveStreamService : Service(), ConnectChecker {
             .setOngoing(true)
             .addAction(
                 Notification.Action.Builder(
-                    null,
+                    Icon.createWithResource(this, android.R.drawable.ic_media_pause),
                     "Yayımı bitir",
                     stopPendingIntent
                 ).build()
@@ -251,6 +252,10 @@ class LiveStreamService : Service(), ConnectChecker {
         private const val VIDEO_BITRATE = 4_500_000
         private const val AUDIO_SAMPLE_RATE = 44_100
         private const val AUDIO_BITRATE = 128_000
+
+        fun start(context: android.content.Context, intent: Intent) {
+            ContextCompat.startForegroundService(context, intent)
+        }
 
         fun stop(context: android.content.Context) {
             context.startService(
