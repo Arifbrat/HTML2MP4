@@ -324,17 +324,83 @@ class LrcPerspectiveRenderer(private val context: Context) {
         val layout = PlayerLayout.computeLrc(width, height, formatMode, lyricRowCount)
         val a11Gap = selectedA11Interlude(lines, blankMarkers)
         if (a11Gap != null && lyricTime >= a11Gap.startSec && lyricTime < a11Gap.endSec) {
+            val elapsedInGap = lyricTime - a11Gap.startSec
+            val remainingInGap = a11Gap.endSec - lyricTime
+            val noteEnvelope = a11InterludeEnvelope(elapsedInGap, a11Gap.durationSec)
+            val fadeOutPrevious = a11TransitionProgress(elapsedInGap)
+            val nextLineIndex = lines.indexOfFirst {
+                it.timeSec == a11Gap.nextTimeSec && it.text == a11Gap.nextText
+            }
+            val nextLineDuration = if (nextLineIndex >= 0) {
+                lines.getOrNull(nextLineIndex + 1)?.let {
+                    (it.timeSec - a11Gap.endSec).coerceAtLeast(1.0)
+                } ?: 3.6
+            } else {
+                3.6
+            }
+
+            // The explicitly empty LRC row marks the previous lyric's end.
+            // Fade it away while the note field fades in instead of hard-cutting it.
+            if (elapsedInGap < A11_TRANSITION_SECONDS) {
+                drawLine(
+                    text = a11Gap.previousText,
+                    width = width,
+                    height = height,
+                    layout = layout,
+                    scale = layout.cssScale,
+                    accent = accent,
+                    glRotateX = 0f,
+                    glTranslateY = 0f,
+                    alpha = ((1.0 - fadeOutPrevious) * cardAlpha).toFloat(),
+                    wordDuration = 1.2,
+                    elapsed = 5.0,
+                    instant = true,
+                    stageScale = stageScale,
+                    stageOffsetYCss = stageOffsetYCss
+                )
+            }
+
             drawA11Notes(
                 width = width,
                 height = height,
-                elapsedSec = lyricTime - a11Gap.startSec,
+                elapsedSec = elapsedInGap,
                 layout = layout,
                 accent = accent,
                 bassEnergy = bassEnergy,
                 stageScale = stageScale,
                 stageOffsetYCss = stageOffsetYCss,
-                cardAlpha = cardAlpha
+                cardAlpha = (cardAlpha * noteEnvelope).toFloat()
             )
+
+            // Start the next lyric just before its LRC timestamp. The same elapsed
+            // value is continued by the normal lyric path after the gap, avoiding a
+            // second entrance animation or a 0.21s reappearance of the old line.
+            val nextEntryElapsed = A11_TRANSITION_SECONDS - remainingInGap.coerceAtMost(A11_TRANSITION_SECONDS)
+            if (
+                nextLineIndex >= 0 && lyricTime >= a11Gap.endSec - A11_TRANSITION_SECONDS &&
+                !instantMode && !freezeTransitions
+            ) {
+                val enterProgress = ExactTimeline.cubicBezier(
+                    (nextEntryElapsed / ENTER_DUR_SEC).coerceIn(0.0, 1.0),
+                    0.16, 1.0, 0.3, 1.0
+                )
+                drawLine(
+                    text = a11Gap.nextText,
+                    width = width,
+                    height = height,
+                    layout = layout,
+                    scale = layout.cssScale,
+                    accent = accent,
+                    glRotateX = (80.0 * (1.0 - enterProgress)).toFloat(),
+                    glTranslateY = (-22.0 * layout.cssScale * (1.0 - enterProgress)).toFloat(),
+                    alpha = (enterProgress * cardAlpha).toFloat(),
+                    wordDuration = nextLineDuration,
+                    elapsed = nextEntryElapsed,
+                    instant = false,
+                    stageScale = stageScale,
+                    stageOffsetYCss = stageOffsetYCss
+                )
+            }
             return
         }
         val active = lines.indexOfLast { it.timeSec <= lyricTime }
@@ -343,14 +409,24 @@ class LrcPerspectiveRenderer(private val context: Context) {
         val activeLine = lines[active]
         val nextLine = lines.getOrNull(active + 1)
         val lineDuration = nextLine?.let { max(1.0, it.timeSec - activeLine.timeSec) } ?: 3.6
-        val transitionStart = lrcTransitionStartAt(
+        val isA11ReturnLine = a11Gap != null &&
+            activeLine.timeSec == a11Gap.endSec && activeLine.text == a11Gap.nextText
+        val regularTransitionStart = lrcTransitionStartAt(
             activeLine.timeSec, clipStartSec, introDurationSec
         )
+        val transitionStart = if (isA11ReturnLine) {
+            maxOf(regularTransitionStart, a11Gap!!.endSec - A11_TRANSITION_SECONDS)
+        } else {
+            regularTransitionStart
+        }
         val currentElapsed = (lyricTime - transitionStart).coerceAtLeast(0.0)
         val isInitialAtStart = activeLine.timeSec <= clipStartSec
         val previousIndex = lrcPreviousLineIndex(lines, active, lyricTime, clipStartSec, introDurationSec)
         val previousLine = previousIndex?.let(lines::getOrNull)
-        val previous = if (!instantMode && previousLine != null && shouldUsePreviousLrcLine(
+        // The old lyric has already exited into A11. Never resurrect it after the
+        // note animation; the incoming line continues the pre-end transition instead.
+        val previous = if (!instantMode && !isA11ReturnLine && previousLine != null &&
+            shouldUsePreviousLrcLine(
                 active, previousLine.timeSec, activeLine.timeSec, lyricTime, clipStartSec,
                 introDurationSec, EXIT_DUR_SEC
             )
@@ -686,7 +762,9 @@ class LrcPerspectiveRenderer(private val context: Context) {
             Matrix.setIdentityM(model, 0)
             Matrix.translateM(model, 0, x, drawCenterY, 0f)
             Matrix.rotateM(model, 0, rotation.toFloat(), 0f, 0f, 1f)
-            Matrix.scaleM(model, 0, spriteWidth * 0.5f, spriteHeight * 0.5f, 1f)
+            // A11 note bitmaps are authored in Android's top-down Canvas space.
+            // Flip only these sprites on Y so their stems point upward in GL output.
+            Matrix.scaleM(model, 0, spriteWidth * 0.5f, -spriteHeight * 0.5f, 1f)
             Matrix.multiplyMM(mvp, 0, viewProjection, 0, model, 0)
 
             val tintMix = when (index % 3) {
