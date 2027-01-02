@@ -727,9 +727,7 @@ class OfflineExportEngine(
                         time,
                         timeline.safeClipStartSec,
                         lyrics,
-                        config.formatMode,
-                        timeline.isIntroFrame(time),
-                        timeline.introActiveDur
+                        config.formatMode
                     )
                 } else 1
                 val transform = overlays.stageTransformAt(time, config, timeline, hasLrc = hasLrc, width = config.outputWidth, height = config.outputHeight)
@@ -767,7 +765,6 @@ class OfflineExportEngine(
                     cardBlur = transform.blurPx,
                     playingSmooth = timeline.playingSmoothAt(time),
                     lyricRowCount = lyricRowCount,
-                    instantLrc = false,
                     backgroundTextureId = bgTextureId,
                     backgroundTextureWidth = bgReader?.textureWidth ?: 0,
                     backgroundTextureHeight = bgReader?.textureHeight ?: 0
