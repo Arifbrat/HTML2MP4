@@ -155,6 +155,8 @@ object MediaParsers {
     private val metaTag = Regex("""^\[[a-z]{1,8}:[^\]]*]$""", RegexOption.IGNORE_CASE)
     private val offsetTag = Regex("""\[offset:\s*([+-]?\d+)\s*]""", RegexOption.IGNORE_CASE)
     private val multiSpace = Regex("""\s{2,}""")
+    // Standalone music-note glyphs mark instrumental sections, not sung lyrics.
+    private val instrumentalMarker = Regex("""^[♪♫♬♩♭♮♯𝄞🎵🎶🎼]+$""")
 
     fun readLrc(resolver: ContentResolver, uri: Uri, selectedMediaRoot: File? = null): List<LyricLine> =
         readLrcDocument(resolver, uri, selectedMediaRoot).lyrics
@@ -210,7 +212,9 @@ object MediaParsers {
                 inlineTimestamp.replace(timestamp.replace(rawLine, ""), ""),
                 " "
             ).trim()
-            if (lyric.isNotEmpty()) {
+            // Rows such as [01:51.940]♪ are vocal-free markers, not lyric text.
+            val isInstrumentalMarker = lyric.isNotEmpty() && instrumentalMarker.matches(lyric)
+            if (lyric.isNotEmpty() && !isInstrumentalMarker) {
                 require(result.size <= MAX_LRC_ENTRIES - stamps.size) {
                     "LRC faylında lyric entry sayı $MAX_LRC_ENTRIES limitini keçir."
                 }
