@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Static validation for the native HTML2MP4 offline-renderer project."""
+"""Static validation for the native offline renderer and isolated TikTok LIVE module."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -13,6 +13,24 @@ JAVA = MAIN / "java" / "com" / "nova" / "html2mp4"
 ASSETS = MAIN / "assets"
 MANIFEST = MAIN / "AndroidManifest.xml"
 REFERENCE_SHA256 = "c4b5319cd07307046e9c839bb8679a48e5e18e10ce9564a1412a04b1702b911c"
+
+LIVE_FEATURE_FILES = {
+    "TikTokLoginActivity.kt",
+    "TikTokLiveApi.kt",
+    "TikTokSessionStore.kt",
+    "LiveStudioActivity.kt",
+    "LiveStreamService.kt",
+}
+LIVE_FILE_ALLOWED_APIS = {
+    "TikTokLoginActivity.kt": {"WebView"},
+    "LiveStudioActivity.kt": {"MediaProjection", "RECORD_AUDIO"},
+    "LiveStreamService.kt": {
+        "MediaProjection",
+        "AudioPlaybackCapture",
+        "RECORD_AUDIO",
+        "FOREGROUND_SERVICE_MEDIA_PROJECTION",
+    },
+}
 
 REQUIRED_FILES = (
     "MainActivity.kt",
@@ -184,12 +202,15 @@ def main() -> int:
         if not required_asset.is_file() or required_asset.stat().st_size < 100:
             fail("Tələb olunan resource yoxdur və ya boşdur: " + str(required_asset.relative_to(ROOT)))
 
-    source_files = list(JAVA.glob("*.kt")) + [MANIFEST]
+    source_files = list(JAVA.glob("*.kt"))
     for path in source_files:
         source = path.read_text(encoding="utf-8")
-        found = [token for token in FORBIDDEN if token in source]
+        allowed = LIVE_FILE_ALLOWED_APIS.get(path.name, set())
+        found = [token for token in FORBIDDEN if token in source and token not in allowed]
         if found:
             fail(path.relative_to(ROOT).as_posix() + " daxilində qadağan edilmiş köhnə API: " + ", ".join(found))
+        if path.name in LIVE_FEATURE_FILES and not source.strip():
+            fail(path.relative_to(ROOT).as_posix() + " live modulunda boş mənbə faylıdır.")
         if re.search(r"\b(TODO|FIXME|NotImplementedError)\b", source):
             fail(path.relative_to(ROOT).as_posix() + " daxilində tamamlanmamış TODO/FIXME stub var.")
 
@@ -200,8 +221,18 @@ def main() -> int:
         fail("API 29–34 DataSync foreground service fallback icazəsi yoxdur.")
     if 'android:name=".ExportService"' not in manifest:
         fail("ExportService manifest-də qeyd edilməyib.")
-    if "android.permission.INTERNET" in manifest:
-        fail("Tam offline tətbiqdə INTERNET icazəsi saxlanılıb.")
+    if "android.permission.INTERNET" not in manifest:
+        fail("TikTok LIVE modulu üçün INTERNET icazəsi yoxdur.")
+    if "android.permission.RECORD_AUDIO" not in manifest:
+        fail("TikTok daxili audio capture üçün RECORD_AUDIO icazəsi yoxdur.")
+    if "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" not in manifest:
+        fail("TikTok LIVE üçün mediaProjection foreground service icazəsi yoxdur.")
+    if 'android:allowAudioPlaybackCapture="true"' not in manifest:
+        fail("TikTok LIVE audio playback capture manifest-də aktiv deyil.")
+    if 'android:name=".LiveStreamService"' not in manifest:
+        fail("LiveStreamService manifest-də qeyd edilməyib.")
+    if 'android:name=".TikTokLoginActivity"' not in manifest:
+        fail("TikTokLoginActivity manifest-də qeyd edilməyib.")
     if 'android:allowBackup="false"' not in manifest:
         fail("<application> android:allowBackup=false olmalıdır.")
     service_tag = re.search(
@@ -365,7 +396,7 @@ def main() -> int:
     if "drawControlBlurMasks(width, height, cssScale, classic, 1f, 0f)" not in fallback_source:
         fail("Fallback intro control blur masks must remain in unscaled stage coordinates (1f, 0f).")
 
-    print("Native project structural validation passed.")
+    print("Native offline renderer and isolated TikTok LIVE structural validation passed.")
     print("Validated " + str(len(REQUIRED_FILES)) + " Kotlin files, shader, Inter font, and manifest.")
     print("Referans.html SHA-256 verified: " + reference_sha256)
     print("lintDebug and assembleDebug remain mandatory CI gates.")
