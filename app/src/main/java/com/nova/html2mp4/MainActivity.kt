@@ -2467,7 +2467,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 lrcStatus?.text = when {
                     safeLrc == null -> "LRC faylı seçilməyib."
                     lyrics.isEmpty() && restoredLrcDocument.musicNoteMarkers.isEmpty() -> "LRC oxunmadı və ya boşdur."
-                    else -> "✓ " + lyrics.size + " sətir oxundu — sözlü görünüş (#16) aktivdir"
+                    else -> "✓ " + lyrics.size + " sətir, " + restoredLrcDocument.musicNoteMarkers.size + " not marker oxundu — sözlü görünüş (#16) aktivdir"
                 }
                 previewTickConfig = buildConfig(false)
                 previewClipStartCacheSec = previewTickConfig?.clipStartSec ?: 0.0
