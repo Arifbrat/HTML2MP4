@@ -1367,4 +1367,54 @@ class NativeEngineTest {
         assertEquals(3f, PlayerLayout.cssScale(1080, 1920), 0.0001f)
         assertEquals(3f, PlayerLayout.cssScale(1920, 1080), 0.0001f)
     }
+    @Test
+    fun lrcDocumentPreservesEmptyTimestampWithoutCreatingLyricRows() {
+        val document = MediaParsers.parseLrcDocument(
+            "[00:00.00]Birinci cümlə\\n[00:06.40]\\n[00:10.50]İkinci cümlə".toByteArray(StandardCharsets.UTF_8)
+        )
+        assertEquals(listOf(0.0, 10.5), document.lyrics.map { it.timeSec })
+        assertEquals(listOf(6.4), document.blankMarkers)
+        assertEquals(document.lyrics, MediaParsers.parseLrc(
+            "[00:00.00]Birinci cümlə\\n[00:06.40]\\n[00:10.50]İkinci cümlə".toByteArray(StandardCharsets.UTF_8)
+        ))
+    }
+
+    @Test
+    fun a11PrefersExplicitlyMarkedVocalGapOverLongerUnmarkedGap() {
+        val lines = listOf(
+            LyricLine(0.0, "bir"),
+            LyricLine(20.0, "iki"),
+            LyricLine(30.0, "üç"),
+            LyricLine(35.5, "dörd")
+        )
+        val selected = findSingleA11Interlude(lines, listOf(33.0))
+        assertNotNull(selected)
+        assertEquals(33.0, selected!!.startSec, 0.000001)
+        assertEquals(35.5, selected.endSec, 0.000001)
+        assertTrue(selected.hasBlankMarker)
+    }
+
+    @Test
+    fun a11SelectsOnlyOneLongestEstimatedGapWhenNoBlankMarkersExist() {
+        val lines = listOf(
+            LyricLine(0.0, "bir"),
+            LyricLine(6.0, "iki"),
+            LyricLine(16.0, "üç")
+        )
+        val selected = findSingleA11Interlude(lines, emptyList())
+        assertNotNull(selected)
+        assertEquals(7.1, selected!!.startSec, 0.000001)
+        assertEquals(16.0, selected.endSec, 0.000001)
+        assertFalse(selected.hasBlankMarker)
+    }
+
+    @Test
+    fun a11DoesNotShowForShortCalculatedIntervals() {
+        val selected = findSingleA11Interlude(
+            listOf(LyricLine(0.0, "bir"), LyricLine(2.5, "iki")),
+            emptyList()
+        )
+        assertNull(selected)
+    }
+
 }
