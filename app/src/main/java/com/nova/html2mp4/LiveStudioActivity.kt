@@ -131,6 +131,10 @@ class LiveStudioActivity : ComponentActivity() {
 
     private val serviceReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == LiveStreamService.ACTION_MUSIC_REQUEST) {
+                handleMusicRequest(intent)
+                return
+            }
             if (intent?.action != LiveStreamService.ACTION_STATUS) return
             val state = intent.getStringExtra(LiveStreamService.EXTRA_STATE).orEmpty()
             val message = intent.getStringExtra(LiveStreamService.EXTRA_MESSAGE).orEmpty()
@@ -139,6 +143,16 @@ class LiveStudioActivity : ComponentActivity() {
             }
             when (state) {
                 LiveStreamService.STATE_LIVE_STATS -> renderLiveStats(intent)
+                LiveStreamService.STATE_REQUEST_ACCEPTED,
+                LiveStreamService.STATE_REQUEST_REJECTED,
+                LiveStreamService.STATE_REQUEST_LIMIT,
+                LiveStreamService.STATE_REQUEST_PENDING -> {
+                    liveStatus.text = message
+                    liveStatus.setTextColor(
+                        if (state == LiveStreamService.STATE_REQUEST_ACCEPTED) Color.rgb(76, 224, 161)
+                        else Color.rgb(255, 201, 92)
+                    )
+                }
                 LiveStreamService.STATE_EVENTS_CONNECTED -> {
                     if (!liveStatus.text.toString().contains("aktiv")) liveStatus.text = message
                 }
@@ -305,6 +319,8 @@ class LiveStudioActivity : ComponentActivity() {
 
         val queueCard = card()
         queueCard.addView(label("NÖVBƏTİ MUSİQİ", 10, Color.rgb(140, 153, 176), true))
+        queueCard.addView(label("LIVE şərhində: !play mahnı adı  ·  1 pulsuz sorğu, izləyicilərə limitsiz", 11, Color.rgb(177, 187, 204)), params(top = 6))
+        queueCard.addView(label("Sorğular əvvəlcədən əlavə etdiyin, yayım hüququ olan audio fayllarda axtarılır.", 11, Color.rgb(140, 153, 176)), params(top = 4))
         nextLabel = label("Növbədə musiqi yoxdur", 14, Color.WHITE, true)
         queueCard.addView(nextLabel, params(top = 8))
         queueCard.addView(pillButton("PLAYLISTƏ MUSİQİ ƏLAVƏ ET  +", Color.rgb(34, 44, 64)) {
@@ -373,6 +389,74 @@ class LiveStudioActivity : ComponentActivity() {
         root.addView(eventsCard)
 
         setContentView(scroll)
+    }
+
+    /**
+     * !play currently searches the owner's imported, rights-cleared playlist.
+     * It never extracts audio from YouTube or another restricted streaming site.
+     */
+    private fun handleMusicRequest(intent: Intent) {
+        val requestId = intent.getLongExtra(LiveStreamService.EXTRA_REQUEST_ID, -1L)
+        val userKey = intent.getStringExtra(LiveStreamService.EXTRA_REQUEST_USER_KEY).orEmpty()
+        val userName = intent.getStringExtra(LiveStreamService.EXTRA_REQUEST_USER_NAME).orEmpty()
+        val query = intent.getStringExtra(LiveStreamService.EXTRA_REQUEST_QUERY).orEmpty()
+        val isFollower = intent.getBooleanExtra(LiveStreamService.EXTRA_REQUEST_IS_FOLLOWER, false)
+
+        if (queue.isEmpty()) {
+            liveStatus.text = "Musiqi kataloqu boşdur. Əvvəlcə yayım hüququ olan audio faylları əlavə et."
+            finishMusicRequest(requestId, userKey, userName, query, isFollower, false)
+            return
+        }
+
+        val exactIndex = queue.indexOfFirst { it.title.equals(query, ignoreCase = true) }
+        val matchIndex = if (exactIndex >= 0) exactIndex else {
+            queue.indexOfFirst {
+                it.title.contains(query, ignoreCase = true) ||
+                    (query.length >= 4 && query.contains(it.title, ignoreCase = true))
+            }
+        }
+        if (matchIndex < 0) {
+            liveStatus.text = "Sorğu tapılmadı: $query. Mövcud audio kataloquna uyğun ad yazılmalıdır."
+            finishMusicRequest(requestId, userKey, userName, query, isFollower, false)
+            return
+        }
+
+        val matched = queue[matchIndex]
+        val trackToQueue = if (matchIndex == currentIndex) matched.copy() else queue.removeAt(matchIndex)
+        val insertionIndex = (currentIndex + 1).coerceIn(0, queue.size)
+        queue.add(insertionIndex, trackToQueue)
+        if (mediaPlayer == null) {
+            currentIndex = insertionIndex
+            playCurrentTrack()
+        } else if (matchIndex < currentIndex && matchIndex != currentIndex) {
+            currentIndex--
+        }
+        updateTrackLabels()
+        liveStatus.text = if (isFollower) {
+            "$userName · izləyici sorğusu növbəyə əlavə edildi: ${matched.title}"
+        } else {
+            "$userName · pulsuz sorğu növbəyə əlavə edildi: ${matched.title}"
+        }
+        finishMusicRequest(requestId, userKey, userName, query, isFollower, true)
+    }
+
+    private fun finishMusicRequest(
+        requestId: Long,
+        userKey: String,
+        userName: String,
+        query: String,
+        isFollower: Boolean,
+        accepted: Boolean
+    ) {
+        LiveStreamService.completeMusicRequest(
+            this,
+            requestId,
+            userKey,
+            userName,
+            query,
+            isFollower,
+            accepted
+        )
     }
 
     private fun renderLiveStats(intent: Intent) {
