@@ -20,11 +20,11 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.nova.html2mp4"
+        applicationId = "com.nova.tiktoklivecompanion"
         minSdk = 29
         targetSdk = 35
         versionCode = ciRunNumber
-        versionName = "1.1.$ciRunNumber"
+        versionName = "1.0.$ciRunNumber"
     }
 
     signingConfigs {
