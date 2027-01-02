@@ -29,6 +29,7 @@ import org.json.JSONObject
 import java.time.Duration
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Owns the screen/audio capture and RTMP connection independently from the UI.
@@ -46,6 +47,12 @@ class LiveStreamService : Service(), ConnectChecker {
     @Volatile private var activeRoomId = ""
     private val likeLeaders = ConcurrentHashMap<String, Long>()
     private val recentJoiners = Collections.synchronizedList(mutableListOf<String>())
+    private val requestPreferences by lazy {
+        getSharedPreferences("tiktok_music_request_limits", MODE_PRIVATE)
+    }
+    private val requestLock = Any()
+    private val pendingMusicRequests = ConcurrentHashMap<String, Long>()
+    private val musicRequestCounter = AtomicLong(0L)
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -57,6 +64,7 @@ class LiveStreamService : Service(), ConnectChecker {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> stopLiveStream()
+            ACTION_COMPLETE_MUSIC_REQUEST -> completeMusicRequest(intent)
             ACTION_START -> {
                 val rtmpUrl = intent.getStringExtra(EXTRA_RTMP_URL).orEmpty()
                 val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
@@ -183,6 +191,7 @@ class LiveStreamService : Service(), ConnectChecker {
         stream = null
         runCatching { projection?.stop() }
         projection = null
+        synchronized(requestLock) { pendingMusicRequests.clear() }
         val roomToClose = activeRoomId
         activeRoomId = ""
         if (roomToClose.isNotBlank()) {
@@ -273,6 +282,24 @@ class LiveStreamService : Service(), ConnectChecker {
                     if (event.totalUsers > 0) viewerCount = event.totalUsers
                     sendLiveStats()
                 }
+                .onComment { _, event ->
+                    val body = event.text.trim()
+                    val isPlayCommand = body.regionMatches(0, "!play", 0, 5, ignoreCase = true) &&
+                        (body.length == 5 || body[5].isWhitespace())
+                    if (isPlayCommand) {
+                        val user = event.user
+                        val accountId = user.id ?: 0L
+                        val userName = user.name.orEmpty()
+                        val displayName = user.profileName?.takeIf { it.isNotBlank() } ?: userName
+                        handleMusicRequest(
+                            accountId = accountId,
+                            userName = userName,
+                            displayName = displayName,
+                            isFollower = user.isFollower(),
+                            query = body.drop(5).trim()
+                        )
+                    }
+                }
                 .onLike { _, event ->
                     val user = event.user
                     val name = user.profileName?.takeIf { it.isNotBlank() }
@@ -296,6 +323,78 @@ class LiveStreamService : Service(), ConnectChecker {
                 STATE_EVENTS_WARNING,
                 "TikTok statistikası qoşulmadı: " + (error.message ?: error.javaClass.simpleName)
             )
+        }
+    }
+
+    private fun handleMusicRequest(
+        accountId: Long,
+        userName: String,
+        displayName: String,
+        isFollower: Boolean,
+        query: String
+    ) {
+        if (query.isBlank()) {
+            broadcast(STATE_REQUEST_REJECTED, "İstifadə: !play mahnı adı")
+            return
+        }
+        val identity = if (accountId > 0L) "id_$accountId" else {
+            "name_" + userName.lowercase().replace(Regex("[^a-z0-9_-]"), "_")
+        }
+        if (identity == "name_") return
+
+        val requestId: Long
+        synchronized(requestLock) {
+            if (pendingMusicRequests.containsKey(identity)) {
+                broadcast(STATE_REQUEST_PENDING, "$displayName, əvvəlki musiqi sorğun hələ yoxlanılır.")
+                return
+            }
+            if (!isFollower && requestPreferences.getBoolean("used_$identity", false)) {
+                broadcast(
+                    STATE_REQUEST_LIMIT,
+                    "$displayName, pulsuz musiqi sorğunu artıq istifadə etmisən. Səhifəni izləyərək limitsiz sorğu göndərə bilərsən."
+                )
+                return
+            }
+            requestId = musicRequestCounter.incrementAndGet()
+            pendingMusicRequests[identity] = requestId
+        }
+
+        sendBroadcast(
+            Intent(ACTION_MUSIC_REQUEST)
+                .setPackage(packageName)
+                .putExtra(EXTRA_REQUEST_ID, requestId)
+                .putExtra(EXTRA_REQUEST_USER_KEY, identity)
+                .putExtra(EXTRA_REQUEST_USER_NAME, displayName)
+                .putExtra(EXTRA_REQUEST_QUERY, query)
+                .putExtra(EXTRA_REQUEST_IS_FOLLOWER, isFollower)
+        )
+    }
+
+    private fun completeMusicRequest(intent: Intent) {
+        val requestId = intent.getLongExtra(EXTRA_REQUEST_ID, -1L)
+        val identity = intent.getStringExtra(EXTRA_REQUEST_USER_KEY).orEmpty()
+        val accepted = intent.getBooleanExtra(EXTRA_REQUEST_ACCEPTED, false)
+        val isFollower = intent.getBooleanExtra(EXTRA_REQUEST_IS_FOLLOWER, false)
+        val displayName = intent.getStringExtra(EXTRA_REQUEST_USER_NAME).orEmpty()
+        val query = intent.getStringExtra(EXTRA_REQUEST_QUERY).orEmpty()
+
+        if (requestId <= 0L || identity.isBlank()) return
+        synchronized(requestLock) {
+            if (pendingMusicRequests[identity] != requestId) return
+            pendingMusicRequests.remove(identity)
+            if (accepted && !isFollower) {
+                requestPreferences.edit().putBoolean("used_$identity", true).apply()
+            }
+        }
+
+        if (accepted) {
+            broadcast(
+                STATE_REQUEST_ACCEPTED,
+                if (isFollower) "$displayName üçün sorğu növbəyə əlavə edildi: $query"
+                else "$displayName üçün 1 pulsuz sorğu qəbul edildi: $query"
+            )
+        } else {
+            broadcast(STATE_REQUEST_REJECTED, "$displayName: $query kataloqda tapılmadı. Sorğu limiti istifadə olunmadı.")
         }
     }
 
@@ -355,6 +454,8 @@ class LiveStreamService : Service(), ConnectChecker {
         const val ACTION_START = "com.nova.html2mp4.live.START"
         const val ACTION_STOP = "com.nova.html2mp4.live.STOP"
         const val ACTION_STATUS = "com.nova.html2mp4.live.STATUS"
+        const val ACTION_MUSIC_REQUEST = "com.nova.html2mp4.live.MUSIC_REQUEST"
+        const val ACTION_COMPLETE_MUSIC_REQUEST = "com.nova.html2mp4.live.COMPLETE_MUSIC_REQUEST"
         const val EXTRA_RTMP_URL = "rtmp_url"
         const val EXTRA_TIKTOK_USERNAME = "tiktok_username"
         const val EXTRA_ROOM_ID = "room_id"
@@ -366,6 +467,12 @@ class LiveStreamService : Service(), ConnectChecker {
         const val EXTRA_RESULT_DATA = "projection_result_data"
         const val EXTRA_STATE = "state"
         const val EXTRA_MESSAGE = "message"
+        const val EXTRA_REQUEST_ID = "request_id"
+        const val EXTRA_REQUEST_USER_KEY = "request_user_key"
+        const val EXTRA_REQUEST_USER_NAME = "request_user_name"
+        const val EXTRA_REQUEST_QUERY = "request_query"
+        const val EXTRA_REQUEST_IS_FOLLOWER = "request_is_follower"
+        const val EXTRA_REQUEST_ACCEPTED = "request_accepted"
         const val STATE_CONNECTING = "connecting"
         const val STATE_CONNECTED = "connected"
         const val STATE_FAILED = "failed"
@@ -373,6 +480,10 @@ class LiveStreamService : Service(), ConnectChecker {
         const val STATE_LIVE_STATS = "live_stats"
         const val STATE_EVENTS_CONNECTED = "events_connected"
         const val STATE_EVENTS_WARNING = "events_warning"
+        const val STATE_REQUEST_ACCEPTED = "request_accepted"
+        const val STATE_REQUEST_REJECTED = "request_rejected"
+        const val STATE_REQUEST_LIMIT = "request_limit"
+        const val STATE_REQUEST_PENDING = "request_pending"
         private const val CHANNEL_ID = "nova_live_stream"
         private const val NOTIFICATION_ID = 7204
         private const val STREAM_WIDTH = 1080
@@ -384,6 +495,27 @@ class LiveStreamService : Service(), ConnectChecker {
 
         fun start(context: android.content.Context, intent: Intent) {
             ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun completeMusicRequest(
+            context: android.content.Context,
+            requestId: Long,
+            userKey: String,
+            userName: String,
+            query: String,
+            isFollower: Boolean,
+            accepted: Boolean
+        ) {
+            val intent = Intent(context, LiveStreamService::class.java).apply {
+                action = ACTION_COMPLETE_MUSIC_REQUEST
+                putExtra(EXTRA_REQUEST_ID, requestId)
+                putExtra(EXTRA_REQUEST_USER_KEY, userKey)
+                putExtra(EXTRA_REQUEST_USER_NAME, userName)
+                putExtra(EXTRA_REQUEST_QUERY, query)
+                putExtra(EXTRA_REQUEST_IS_FOLLOWER, isFollower)
+                putExtra(EXTRA_REQUEST_ACCEPTED, accepted)
+            }
+            context.startService(intent)
         }
 
         fun stop(context: android.content.Context) {
