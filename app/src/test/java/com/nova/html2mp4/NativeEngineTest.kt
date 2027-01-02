@@ -1428,6 +1428,13 @@ class NativeEngineTest {
     }
 
     @Test
+    fun a11NextLyricTimingStartsExactlyAtItsOwnLrcTimestamp() {
+        assertEquals(0.0, a11SynchronizedLyricElapsed(9.9, 10.0), 0.0)
+        assertEquals(0.0, a11SynchronizedLyricElapsed(10.0, 10.0), 0.0)
+        assertEquals(0.18, a11SynchronizedLyricElapsed(10.18, 10.0), 0.000001)
+    }
+
+    @Test
     fun a11LyricCrossfadeProgressHasStableEndpoints() {
         assertEquals(0.0, a11TransitionProgress(0.0), 0.0)
         assertEquals(0.5, a11TransitionProgress(A11_TRANSITION_SECONDS * 0.5), 0.000001)
