@@ -26,7 +26,7 @@ internal class TikTokLiveApi(context: Context) {
 
     fun generateStreamKey(
         title: String,
-        hashtagId: String = "6",
+        hashtagId: String = "42",
         gameTagId: String = "0",
         enableReplay: Boolean = false,
         closeRoomWhenStreamEnds: Boolean = true,
@@ -220,8 +220,9 @@ internal class TikTokLiveApi(context: Context) {
             useCaches = false
             setRequestProperty(
                 "User-Agent",
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
-                    "Chrome/108.0.5359.215 Safari/537.36 TikTokLIVEStudio/$liveStudioVersion"
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) " +
+                    "TikTokLIVEStudio/$liveStudioVersion Chrome/108.0.5359.215 " +
+                    "Electron/22.3.18-tt.8.release.main.44 TTElectron/22.3.18-tt.8.release.main.44 Safari/537.36"
             )
             setRequestProperty("Accept", "application/json, text/plain, */*")
             setRequestProperty("Origin", "https://studio.tiktok.com")
