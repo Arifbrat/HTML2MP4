@@ -1,11 +1,9 @@
 package com.nova.html2mp4
 
-import kotlin.math.max
-
 /**
- * One deliberately selected vocal interval for the A11 "Uçan Şüşə Notlar" visual.
- * LRC timestamps describe line starts, so the previous line's end is estimated from
- * its text length before the interval is allowed to begin.
+ * One explicitly marked vocal-free LRC interval for the A11 "Uçan Şüşə Notlar" visual.
+ * LRC line-start estimates are not reliable enough to infer when a singer stops a word,
+ * so A11 is enabled only by an actual empty timestamp row.
  */
 internal data class A11Interlude(
     val startSec: Double,
@@ -19,22 +17,44 @@ internal data class A11Interlude(
 )
 
 internal const val A11_MIN_GAP_SECONDS = 1.8
+internal const val A11_TRANSITION_SECONDS = 0.24
 
-internal fun estimateA11LyricDuration(text: String, availableSeconds: Double): Double {
-    val clean = text.trim()
-    val words = if (clean.isEmpty()) 0 else clean.split(Regex("\\s+")).size
-    val chars = clean.count { !it.isWhitespace() }
-    val estimate = (0.38 + words * 0.31 + chars * 0.026).coerceIn(1.1, 5.8)
-    return minOf(estimate, max(0.0, availableSeconds * 0.82))
+/**
+ * Smooth 0..1 transition progress. Invalid values are treated as zero.
+ */
+internal fun a11TransitionProgress(
+    elapsedSec: Double,
+    durationSec: Double = A11_TRANSITION_SECONDS
+): Double {
+    if (!elapsedSec.isFinite() || !durationSec.isFinite() || durationSec <= 0.0) return 0.0
+    val p = (elapsedSec / durationSec).coerceIn(0.0, 1.0)
+    return p * p * (3.0 - 2.0 * p)
 }
 
 /**
- * Mirrors the A11 HTML selector:
- * - pairs only adjacent non-empty lyric lines;
- * - starts after the estimated end of the previous sung line;
- * - prefers a valid pair containing an explicit blank LRC timestamp;
- * - selects exactly one longest interval (earlier interval wins ties).
- * This calculation is shared by preview and offline MP4 export; it does not alter T07 line timing.
+ * Fades the note field in and out at the two edges of its explicit blank interval.
+ */
+internal fun a11InterludeEnvelope(
+    elapsedSec: Double,
+    durationSec: Double,
+    transitionSec: Double = A11_TRANSITION_SECONDS
+): Double {
+    if (
+        !elapsedSec.isFinite() || !durationSec.isFinite() ||
+        !transitionSec.isFinite() || durationSec <= 0.0 || transitionSec <= 0.0
+    ) return 0.0
+    if (elapsedSec <= 0.0 || elapsedSec >= durationSec) return 0.0
+    val fadeDuration = minOf(transitionSec, durationSec * 0.5)
+    if (fadeDuration <= 0.0) return 1.0
+    val fadeIn = a11TransitionProgress(elapsedSec, fadeDuration)
+    val fadeOut = a11TransitionProgress(durationSec - elapsedSec, fadeDuration)
+    return minOf(fadeIn, fadeOut).coerceIn(0.0, 1.0)
+}
+
+/**
+ * Selects exactly one longest interval bounded by an explicit empty LRC timestamp.
+ * Without an empty timestamp, no gap is inferred from lyric character/word counts:
+ * long vowels, rap timing and syncopation make those estimates unsafe for hiding text.
  */
 internal fun findSingleA11Interlude(
     lines: List<LyricLine>,
@@ -46,38 +66,34 @@ internal fun findSingleA11Interlude(
         .filter { it.text.isNotBlank() && it.timeSec.isFinite() && it.timeSec >= 0.0 }
         .sortedBy { it.timeSec }
         .toList()
-    if (spokenLines.size < 2) return null
+    if (spokenLines.size < 2 || blankMarkers.isEmpty()) return null
 
     val markers = blankMarkers.filter { it.isFinite() && it >= 0.0 }.sorted()
+    if (markers.isEmpty()) return null
+
     val candidates = ArrayList<A11Interlude>()
     for (index in 0 until spokenLines.lastIndex) {
         val previous = spokenLines[index]
         val next = spokenLines[index + 1]
-        val available = next.timeSec - previous.timeSec
-        if (!available.isFinite() || available <= 0.0) continue
+        if (next.timeSec <= previous.timeSec) continue
 
-        val marker = markers.firstOrNull { it > previous.timeSec && it < next.timeSec }
-        val estimatedEnd = previous.timeSec + estimateA11LyricDuration(previous.text, available)
-        val start = max(estimatedEnd, marker ?: estimatedEnd)
-        val duration = next.timeSec - start
+        val marker = markers.firstOrNull { it > previous.timeSec && it < next.timeSec } ?: continue
+        val duration = next.timeSec - marker
         if (duration >= minGapSeconds) {
             candidates += A11Interlude(
-                startSec = start,
+                startSec = marker,
                 endSec = next.timeSec,
                 durationSec = duration,
                 previousText = previous.text,
                 nextText = next.text,
                 previousTimeSec = previous.timeSec,
                 nextTimeSec = next.timeSec,
-                hasBlankMarker = marker != null
+                hasBlankMarker = true
             )
         }
     }
 
-    if (candidates.isEmpty()) return null
-    val explicitlyMarked = candidates.filter { it.hasBlankMarker }
-    val pool = if (explicitlyMarked.isNotEmpty()) explicitlyMarked else candidates
-    return pool.sortedWith(
+    return candidates.sortedWith(
         compareByDescending<A11Interlude> { it.durationSec }.thenBy { it.startSec }
     ).firstOrNull()
 }
