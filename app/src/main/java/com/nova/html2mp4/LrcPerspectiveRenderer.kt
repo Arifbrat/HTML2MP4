@@ -672,7 +672,7 @@ class LrcPerspectiveRenderer(private val context: Context) {
             if (alpha <= 0.001f) return@forEachIndexed
 
             var x = centerX + note.ox * width +
-                kotlin.math.sin(phase * (Math.PI * 2.0) + note.phase * 6.0) * unit * 0.65
+                (kotlin.math.sin(phase * (Math.PI * 2.0) + note.phase * 6.0) * unit * 0.65).toFloat()
             var y = centerY + height * 0.34f - phase.toFloat() * height * 0.68f
             val size = unit * note.size * (0.9f + safeBass * 0.14f)
             val rotation = kotlin.math.sin(elapsedSec * 1.8 + note.phase * 5.0) * 0.14 * (180.0 / Math.PI)
