@@ -35,7 +35,7 @@ import kotlin.math.abs
 import kotlin.math.sin
 
 /**
- * Standalone NOVA scene publisher.
+ * Standalone TikTok LIVE scene publisher.
  *
  * Video is drawn into RootEncoder's own SurfaceTexture. Audio is decoded from
  * the selected audio file and sent directly to AAC; Android screen capture,
@@ -51,7 +51,7 @@ class LiveStreamService : Service(), ConnectChecker {
     @Volatile private var viewerCount = 0
     @Volatile private var totalLikes = 0
     @Volatile private var activeRoomId = ""
-    @Volatile private var trackTitle = "NOVA MUSIC"
+    @Volatile private var trackTitle = "TIKTOK LIVE"
     @Volatile private var trackArtist = "Musiqi seçilməyib"
     @Volatile private var queueTitles: List<String> = emptyList()
     @Volatile private var playing = false
@@ -84,8 +84,8 @@ class LiveStreamService : Service(), ConnectChecker {
                 val username = intent.getStringExtra(EXTRA_TIKTOK_USERNAME).orEmpty().trim().removePrefix("@")
                 activeRoomId = intent.getStringExtra(EXTRA_ROOM_ID).orEmpty()
                 val audio = intent.getStringExtra(EXTRA_AUDIO_URI)?.let(Uri::parse)
-                trackTitle = intent.getStringExtra(EXTRA_TRACK_TITLE).orEmpty().ifBlank { "NOVA MUSIC" }
-                trackArtist = intent.getStringExtra(EXTRA_TRACK_ARTIST).orEmpty().ifBlank { "NOVA MUSIC" }
+                trackTitle = intent.getStringExtra(EXTRA_TRACK_TITLE).orEmpty().ifBlank { "TIKTOK LIVE" }
+                trackArtist = intent.getStringExtra(EXTRA_TRACK_ARTIST).orEmpty().ifBlank { "TIKTOK LIVE" }
                 queueTitles = parseQueueTitles(intent.getStringExtra(EXTRA_QUEUE_JSON).orEmpty())
                 playing = intent.getBooleanExtra(EXTRA_IS_PLAYING, true)
                 if (rtmpUrl.isBlank() || username.isBlank() || audio == null) {
@@ -127,25 +127,25 @@ class LiveStreamService : Service(), ConnectChecker {
             val publisher = GenericStream(applicationContext, this, NoVideoSource(), AudioFileSource(applicationContext, audioUri, true))
             stream = publisher
             check(publisher.prepareVideo(STREAM_WIDTH, STREAM_HEIGHT, VIDEO_BITRATE, STREAM_FPS, 2, 0)) {
-                "NOVA video encoder hazırlana bilmədi."
+                "TikTok LIVE video encoder hazırlana bilmədi."
             }
             check(publisher.prepareAudio(sampleRate, stereo, AUDIO_BITRATE, false, false)) {
                 "Musiqi faylının audio formatı encoder üçün hazırlana bilmədi."
             }
-            broadcast(STATE_CONNECTING, "NOVA ayrıca səhnəni və musiqi mənbəyini hazırlayır…")
+            broadcast(STATE_CONNECTING, "TikTok LIVE səhnəsi və musiqi mənbəyi hazırlanır…")
             publisher.startStream(rtmpUrl)
             setPlaying(playing)
             val gl = publisher.getGlInterface()
             val glDeadline = android.os.SystemClock.elapsedRealtime() + 4_000L
             while (!gl.isRunning && android.os.SystemClock.elapsedRealtime() < glDeadline) Thread.sleep(10L)
-            check(gl.isRunning) { "NOVA render səthi vaxtında hazırlanmadı." }
+            check(gl.isRunning) { "TikTok LIVE render səthi vaxtında hazırlanmadı." }
             val texture = publisher.getSurfaceTexture()
             texture.setDefaultBufferSize(STREAM_WIDTH, STREAM_HEIGHT)
             renderSurface = Surface(texture)
             startSceneRenderer()
             startTikTokEvents(username)
         } catch (error: Throwable) {
-            failureMessage = error.message ?: "NOVA yayımını başlatmaq mümkün olmadı."
+            failureMessage = error.message ?: "TikTok LIVE yayımını başlatmaq mümkün olmadı."
             stopLiveStream()
         }
     }
@@ -186,7 +186,7 @@ class LiveStreamService : Service(), ConnectChecker {
         c.drawRect(0f, 0f, w, h, p)
         p.shader = null
         p.color = Color.rgb(169, 245, 255); p.textSize = 29f
-        c.drawText("NOVA / OSCILLOSCOPE", 54f, 76f, p)
+        c.drawText("TIKTOK LIVE", 54f, 76f, p)
         p.color = Color.rgb(255, 120, 144); p.textSize = 24f
         c.drawRoundRect(RectF(w - 210f, 42f, w - 54f, 92f), 12f, 12f, p)
         p.color = Color.WHITE; p.textSize = 22f
@@ -238,7 +238,7 @@ class LiveStreamService : Service(), ConnectChecker {
             c.drawText("Xoş gəldin, ${latestJoiner.take(22)}", right.left + 28f, right.bottom - 28f, p)
         }
         p.color = Color.WHITE; p.textSize = 21f
-        c.drawText("NOVA MUSIC", 54f, h - 35f, p)
+        c.drawText("TIKTOK LIVE", 54f, h - 35f, p)
         p.color = Color.rgb(111, 168, 183); p.textSize = 18f
         c.drawText("FREQUENCY / LIVE SESSION", w - 360f, h - 35f, p)
     }
@@ -277,8 +277,8 @@ class LiveStreamService : Service(), ConnectChecker {
             publisher.changeAudioSource(AudioFileSource(applicationContext, uri, true))
             currentAudioUri = uri
             if (!playing) (publisher.audioSource as? AudioFileSource)?.mute()
-            trackTitle = title.ifBlank { "NOVA MUSIC" }
-            trackArtist = artist.ifBlank { "NOVA MUSIC" }
+            trackTitle = title.ifBlank { "TIKTOK LIVE" }
+            trackArtist = artist.ifBlank { "TIKTOK LIVE" }
             queueTitles = parseQueueTitles(intent.getStringExtra(EXTRA_QUEUE_JSON).orEmpty())
             broadcast(STATE_CONNECTED, "Yayımda yeni musiqi: $trackTitle")
         } catch (error: Throwable) {
@@ -292,8 +292,8 @@ class LiveStreamService : Service(), ConnectChecker {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val notification: Notification = Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.presence_video_online)
-            .setContentTitle("NOVA · TikTok LIVE")
-            .setContentText("Ayrıca NOVA səhnəsi yayımlanır")
+            .setContentTitle("TikTok LIVE Companion")
+            .setContentText("TikTok LIVE səhnəsi yayımlanır")
             .setOngoing(true)
             .addAction(Notification.Action.Builder(
                 android.graphics.drawable.Icon.createWithResource(this, android.R.drawable.ic_media_pause),
@@ -339,7 +339,7 @@ class LiveStreamService : Service(), ConnectChecker {
     }
 
     override fun onConnectionStarted(url: String) { broadcast(STATE_CONNECTING, "RTMP bağlantısı qurulur…") }
-    override fun onConnectionSuccess() { broadcast(STATE_CONNECTED, "NOVA RTMP bağlantısı aktivdir.") }
+    override fun onConnectionSuccess() { broadcast(STATE_CONNECTED, "TikTok LIVE RTMP bağlantısı aktivdir.") }
     override fun onNewBitrate(bitrate: Long) { broadcast(STATE_CONNECTED, "Canlı yayım · ${bitrate / 1000} Kbit/s") }
     override fun onConnectionFailed(reason: String) { failureMessage = "RTMP bağlantısı alınmadı: $reason"; stopLiveStream() }
     override fun onDisconnect() { playing = false; broadcast(STATE_STOPPED, "RTMP bağlantısı kəsildi.") }
@@ -447,8 +447,8 @@ class LiveStreamService : Service(), ConnectChecker {
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= 26) {
             getSystemService(NotificationManager::class.java).createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "NOVA TikTok LIVE", NotificationManager.IMPORTANCE_LOW)
-                    .apply { description = "Ayrıca NOVA səhnəsinin canlı yayımı" })
+                NotificationChannel(CHANNEL_ID, "TikTok LIVE Companion", NotificationManager.IMPORTANCE_LOW)
+                    .apply { description = "TikTok LIVE yayım bildirişləri" })
         }
     }
 
