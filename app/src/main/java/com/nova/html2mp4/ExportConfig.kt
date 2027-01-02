@@ -5,9 +5,23 @@ import android.net.Uri
 import java.io.File
 import kotlin.math.roundToLong
 
-enum class ThemeMode(val label: String) { ARCTIC("Arktik Mavi"), ADAPTIVE("Albom Rəngi") }
+enum class ThemeMode { ARCTIC, ADAPTIVE }
 enum class VideoFormatMode { PORTRAIT_916, LANDSCAPE_169 }
 enum class ExportResolution { HD_720, FHD_1080 }
+
+/**
+ * Resolve rendering geometry from the actual target surface. A stale saved/UI format
+ * must never turn a landscape framebuffer into a portrait composition (or vice versa).
+ */
+internal fun ExportConfig.forRenderTarget(width: Int, height: Int): ExportConfig {
+    require(width > 0 && height > 0) { "Render target dimensions must be positive." }
+    val targetMode = when {
+        width > height -> VideoFormatMode.LANDSCAPE_169
+        height > width -> VideoFormatMode.PORTRAIT_916
+        else -> formatMode
+    }
+    return if (targetMode == formatMode) this else copy(formatMode = targetMode)
+}
 
 internal fun trimAndValidateText(value: String, maxLength: Int, label: String): String {
     val trimmed = value.replace(Regex("[\\u0000-\\u001F\\u007F]"), " ").trim()
@@ -30,6 +44,17 @@ internal fun isCanonicalFileWithinRoot(candidate: File, root: File): Boolean = r
         canonicalCandidate.startsWith(canonicalRoot) &&
         canonicalCandidate.toFile().isFile
 }.getOrDefault(false)
+
+internal data class SanitizedClipTiming(
+    val clipStartSec: Double,
+    val clipDurationSec: Double
+)
+
+internal fun sanitizeClipTiming(clipStartSec: Double, clipDurationSec: Double): SanitizedClipTiming =
+    SanitizedClipTiming(
+        clipStartSec = clipStartSec.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0,
+        clipDurationSec = clipDurationSec.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
+    )
 
 data class ExportConfig(
     val audioUri: Uri? = null,
@@ -64,13 +89,21 @@ data class ExportConfig(
             ExportResolution.FHD_1080 -> if (formatMode == VideoFormatMode.PORTRAIT_916) 1920 else 1080
         }
 
-    fun validated(): ExportConfig {
+    fun validated(filesDir: File? = null): ExportConfig {
         val cleanTitle = trimAndValidateText(title, 100, "Musiqi adı")
         val cleanArtist = trimAndValidateText(artist, 80, "Sənətçi adı")
         val cleanHandle = trimAndValidateText(outroHandle, 30, "Səhifə adı")
         val cleanButton = trimAndValidateText(outroBtn, 16, "Düymə mətni")
         val cleanDoneButton = trimAndValidateText(outroDoneBtn, 18, "Düymə mətni")
         val cleanCta = trimAndValidateText(outroCta, 80, "Alt yazı")
+        listOfNotNull(audioUri, coverUri, bgUri, lrcUri).forEach { uri ->
+            require(isAllowedMediaUriScheme(uri.scheme)) {
+                "Yalnız content:// və tətbiqin selected-media file:// URI-ləri qəbul edilir."
+            }
+            if (filesDir != null && uri.scheme == "file") {
+                resolveSelectedMediaFile(uri, File(filesDir, "selected-media"))
+            }
+        }
         require(audioUri != null) { "Tam ixrac üçün musiqi faylı seçilməlidir." }
         require(isValidExportClipStartSec(clipStartSec)) {
             "Başlanğıc vaxtı 0–36000 saniyə aralığında olmalıdır."
@@ -138,11 +171,7 @@ data class ExportConfig(
                     "Yalnız content:// və tətbiqin selected-media file:// URI-ləri qəbul edilir."
                 }
                 if (uri.scheme == "file") {
-                    val selectedRoot = File(filesDir, "selected-media")
-                    val selectedFile = File(uri.path ?: throw IllegalArgumentException("Media faylının yolu boşdur."))
-                    require(isCanonicalFileWithinRoot(selectedFile, selectedRoot)) {
-                        "file:// media URI-si yalnız tətbiqin selected-media qovluğundakı mövcud fayla aid ola bilər."
-                    }
+                    resolveSelectedMediaFile(uri, File(filesDir, "selected-media"))
                 }
                 return uri
             }

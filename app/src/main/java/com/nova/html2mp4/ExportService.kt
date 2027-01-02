@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
@@ -26,11 +27,15 @@ class ExportService : Service() {
         val cancellingStatusSent = AtomicBoolean(false)
         val executor: ExecutorService = Executors.newSingleThreadExecutor()
         @Volatile var future: Future<*>? = null
-        @Volatile var started = false
-        @Volatile var completionSent = false
         @Volatile var stoppedByTimeout = false
+        @Volatile var publicationCommitted = false
+        @Volatile var publishedUri: Uri? = null
         @Volatile var exportStartedElapsed = 0L
         @Volatile var lastProgressAt = 0L
+        @Volatile var workerStarted = false
+        @Volatile var workerExited = false
+        @Volatile var publicationInProgress = false
+        @Volatile var lastReport: ExportReport? = null
     }
 
     @Volatile private var activeRun: ExportRun? = null
@@ -45,14 +50,15 @@ class ExportService : Service() {
                     val run = activeRun
                     if (run != null) {
                         run.serviceStartId = startId
-                        run.cancelled.set(true)
-                        if (!run.terminalStatusSent.get() &&
+                        if (!run.publicationCommitted && !run.publicationInProgress) run.cancelled.set(true)
+                        if (!run.publicationCommitted && !run.publicationInProgress && !run.terminalStatusSent.get() &&
                             run.cancellingStatusSent.compareAndSet(false, true)
                         ) {
                             sendStatus(STATE_CANCELLING, 0, 0, "Ləğv edilir…", null)
                         }
                     } else {
                         Log.i("HTML2MP4", "ACTION_CANCEL ignored: no export is active")
+                        stopSelf(startId)
                     }
                 }
             }
@@ -77,7 +83,13 @@ class ExportService : Service() {
                     Log.w("HTML2MP4", "ACTION_START ignored: an export is already running")
                 }
             }
-            else -> stopSelf(startId)
+            else -> synchronized(exportLock) {
+                if (activeRun == null && !isExporting) {
+                    stopSelf(startId)
+                } else {
+                    Log.w("HTML2MP4", "Unknown service action ignored while an export remains active.")
+                }
+            }
         }
         return START_NOT_STICKY
     }
@@ -98,7 +110,7 @@ class ExportService : Service() {
         }
 
         val config = runCatching {
-            ExportConfig.fromIntent(intent, filesDir).validated()
+            ExportConfig.fromIntent(intent, filesDir).validated(filesDir)
         }.getOrElse {
             sendTerminalStatus(run, STATE_FAILED, 0, 0, it.message ?: "Parametrlər düzgün deyil.", null)
             updateNotification(it.message ?: "İxrac parametrləri düzgün deyil", null, finished = true)
@@ -108,7 +120,13 @@ class ExportService : Service() {
 
         try {
             run.future = run.executor.submit {
-                run.started = true
+                val mayStart = synchronized(exportLock) {
+                    if (run.workerExited) false else {
+                        run.workerStarted = true
+                        true
+                    }
+                }
+                if (!mayStart) return@submit
                 try {
                     if (run.cancelled.get()) throw CancellationException("İxrac ləğv edildi.")
                     val report = OfflineExportEngine(
@@ -124,24 +142,50 @@ class ExportService : Service() {
                             } else -1L
                             val now = SystemClock.elapsedRealtime()
                             if (now - run.lastProgressAt >= 500L) {
-                                synchronized(exportLock) {
-                                    if (activeRun?.runId == run.runId && !run.terminalStatusSent.get()) {
-                                        sendStatus(STATE_PROGRESS, completed, total, detail, null, elapsed, eta)
-                                        updateNotification(detail, percent)
-                                    }
+                                val shouldNotify = synchronized(exportLock) {
+                                    val accepted = activeRun?.runId == run.runId && !run.terminalStatusSent.get()
+                                    if (accepted) sendStatus(STATE_PROGRESS, completed, total, detail, null, elapsed, eta)
                                     run.lastProgressAt = now
+                                    accepted && !run.stoppedByTimeout
+                                }
+                                if (shouldNotify) updateNotification(detail, percent)
+                            }
+                        }
+                    ,
+                        publishGuard = { uri, makeVisible ->
+                            val mayPublish = synchronized(exportLock) {
+                                val accepted = activeRun?.runId == run.runId &&
+                                    !run.cancelled.get() && !run.terminalStatusSent.get() &&
+                                    !run.publicationCommitted && !run.publicationInProgress
+                                if (accepted) run.publicationInProgress = true
+                                accepted
+                            }
+                            if (!mayPublish) false else {
+                                try {
+                                    val published = makeVisible() == 1
+                                    synchronized(exportLock) {
+                                        run.publicationInProgress = false
+                                        if (published) {
+                                            run.publicationCommitted = true
+                                            run.publishedUri = uri
+                                        }
+                                    }
+                                    published
+                                } catch (error: Throwable) {
+                                    synchronized(exportLock) { run.publicationInProgress = false }
+                                    throw error
                                 }
                             }
                         }
                     ).export(config)
+                    run.lastReport = report
 
                     if (sendTerminalStatus(
                             run, STATE_DONE, report.frames, report.targetFrames,
                             report.toDisplayText(), report.uri.toString()
                         )
                     ) {
-                        run.completionSent = true
-                        updateNotification("İxrac tamamlandı", null, finished = true)
+                            updateNotification("İxrac tamamlandı", null, finished = true)
                     }
                 } catch (_: CancellationException) {
                     if (sendTerminalStatus(
@@ -160,6 +204,7 @@ class ExportService : Service() {
                         updateNotification("İxrac xətası", null, finished = true)
                     }
                 } finally {
+                    run.workerExited = true
                     finishRun(run)
                 }
             }
@@ -190,19 +235,21 @@ class ExportService : Service() {
     }
 
     private fun finishRun(run: ExportRun) {
-        run.executor.shutdown()
-        synchronized(exportLock) {
-            // An old worker must never tear down a newer run's foreground notification.
+        val shouldStop = synchronized(exportLock) {
+            if (!run.workerStarted) run.workerExited = true
+            if (!run.workerExited) return
             if (activeRun?.runId == run.runId) {
                 activeRun = null
                 isExporting = false
-                if (!run.stoppedByTimeout) {
-                    stopForeground(
-                        if (run.completionSent) STOP_FOREGROUND_DETACH else STOP_FOREGROUND_REMOVE
-                    )
-                    stopSelf(run.serviceStartId)
-                }
+                true
+            } else false
+        }
+        run.executor.shutdown()
+        if (shouldStop) {
+            if (!run.stoppedByTimeout) {
+                stopForeground(if (run.terminalStatusSent.get()) STOP_FOREGROUND_DETACH else STOP_FOREGROUND_REMOVE)
             }
+            stopSelf(run.serviceStartId)
         }
     }
 
@@ -244,7 +291,8 @@ class ExportService : Service() {
             .setContentText(text)
             .setContentIntent(
                 PendingIntent.getActivity(
-                    this, 2, Intent(this, MainActivity::class.java),
+                    this, 2,
+                    Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
             )
@@ -270,7 +318,11 @@ class ExportService : Service() {
 
     private fun updateNotification(text: String, progress: Int?, finished: Boolean = false) {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        manager.notify(NOTIFICATION_ID, buildNotification(text, progress, finished))
+        runCatching {
+            manager.notify(NOTIFICATION_ID, buildNotification(text, progress, finished))
+        }.onFailure {
+            Log.w("HTML2MP4", "Export notification could not be updated.", it)
+        }
     }
 
     private fun sendStatus(
@@ -311,35 +363,78 @@ class ExportService : Service() {
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
-        val timedOutRun = synchronized(exportLock) {
-            activeRun?.also { run ->
+        var timedOutRun: ExportRun? = null
+        var notificationText = "İxrac vaxt limiti ilə dayandırıldı"
+        var notificationProgress: Int? = null
+        synchronized(exportLock) {
+            val run = activeRun
+            if (run != null) {
+                timedOutRun = run
                 run.stoppedByTimeout = true
-                run.cancelled.set(true)
-                run.future?.cancel(true)
-                sendTerminalStatus(
-                    run, STATE_FAILED, 0, 0,
-                    "Android ixrac üçün vaxt limitini tətbiq etdi; natamam fayllar təmizlənəcək.",
-                    null
-                )
+                when {
+                    run.publicationCommitted -> {
+                        val report = run.lastReport
+                        if (report != null) {
+                            sendTerminalStatus(
+                                run, STATE_DONE, report.frames, report.targetFrames,
+                                report.toDisplayText(), report.uri.toString()
+                            )
+                            notificationText = "İxrac tamamlandı"
+                            notificationProgress = 100
+                        } else {
+                            // The MediaStore row is committed; let the worker finish constructing
+                            // its real report rather than replacing it with a generic timeout result.
+                            notificationText = "İxrac tamamlandı — hesabat hazırlanır"
+                            notificationProgress = 100
+                        }
+                    }
+                    run.publicationInProgress -> {
+                        notificationText = "Nəticə yayımlanması tamamlanır"
+                    }
+                    else -> {
+                        run.cancelled.set(true)
+                        run.future?.cancel(true)
+                        if (!run.workerStarted) run.workerExited = true
+                        sendTerminalStatus(
+                            run, STATE_FAILED, 0, 0,
+                            "Android ixrac üçün vaxt limitini tətbiq etdi; natamam fayllar təmizlənəcək.",
+                            null
+                        )
+                    }
+                }
             }
         }
-        updateNotification("İxrac vaxt limiti ilə dayandırıldı", null, finished = true)
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        timedOutRun?.takeIf { it.workerExited }?.let(::finishRun)
+        updateNotification(notificationText, notificationProgress, finished = true)
+        stopForeground(STOP_FOREGROUND_DETACH)
         stopSelf(timedOutRun?.serviceStartId ?: startId)
     }
 
     override fun onDestroy() {
         val run = synchronized(exportLock) {
-            activeRun?.also {
-                it.cancelled.set(true)
-                if (it.started) it.future?.cancel(true)
-                // shutdown() preserves a queued task so it can observe cancellation
-                // and execute its finally block instead of leaving isExporting stuck.
-                it.executor.shutdown()
+            activeRun?.also { run ->
+                run.stoppedByTimeout = true
+                if (!run.publicationCommitted && !run.publicationInProgress) {
+                    run.cancelled.set(true)
+                    run.future?.cancel(true)
+                    sendTerminalStatus(
+                        run, STATE_CANCELLED, 0, 0,
+                        "İxrac xidməti dayandırıldı; yarımçıq nəticə saxlanılmadı.",
+                        null
+                    )
+                }
+                if (!run.workerStarted) run.workerExited = true
+                // A committed/in-flight publication must not be interrupted by service teardown.
+                if (run.publicationCommitted || run.publicationInProgress) {
+                    run.executor.shutdown()
+                } else {
+                    run.executor.shutdownNow()
+                }
             }
         }
+        run?.takeIf { it.workerExited }?.let(::finishRun)
         if (run != null) {
-            Log.i("HTML2MP4", "Export service destroyed; active worker was signalled to cancel.")
+            Log.i("HTML2MP4", "Export service destroyed; worker cancellation requested; active state retained until cleanup exits.")
         }
         super.onDestroy()
     }

@@ -23,6 +23,7 @@ import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.charset.Charset
 import java.nio.charset.StandardCharsets
+import java.lang.ref.WeakReference
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -35,6 +36,24 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
+internal fun defaultCoverVignetteGeometry(edge: Int): FloatArray {
+    val size = edge.coerceAtLeast(1).toFloat()
+    return floatArrayOf(size * 0.50f, size * 0.44f, size * 0.14f, size * 0.50f, size * 0.50f, size * 0.76f)
+}
+
+internal fun defaultCoverVignetteStopPositions(): FloatArray = floatArrayOf(0f, 1f)
+
+internal fun applyDefaultCoverFilmGrain(pixels: IntArray, nextRandom: () -> Double) {
+    for (index in pixels.indices) {
+        val pixel = pixels[index]
+        val noise = ((nextRandom() - 0.5) * 10.0).roundToInt()
+        val red = (((pixel shr 16) and 0xFF) + noise).coerceIn(0, 255)
+        val green = (((pixel shr 8) and 0xFF) + noise).coerceIn(0, 255)
+        val blue = ((pixel and 0xFF) + noise).coerceIn(0, 255)
+        pixels[index] = (pixel and -0x1000000) or (red shl 16) or (green shl 8) or blue
+    }
+}
+
 fun openMediaInputStream(
     resolver: ContentResolver,
     uri: Uri,
@@ -44,11 +63,7 @@ fun openMediaInputStream(
         "file" -> {
             val root = selectedMediaRoot
                 ?: throw IllegalArgumentException("file:// media URI üçün selected-media kökü tələb olunur.")
-            val file = File(uri.path ?: throw IllegalArgumentException("Media faylının yolu boşdur."))
-            require(isCanonicalFileWithinRoot(file, root)) {
-                "file:// media URI-si yalnız tətbiqin selected-media qovluğundakı mövcud fayla aid ola bilər."
-            }
-            FileInputStream(file)
+            FileInputStream(resolveSelectedMediaFile(uri, root))
         }
         "content" -> resolver.openInputStream(uri)
         else -> throw IllegalArgumentException("Dəstəklənməyən media URI sxemi: ${uri.scheme}")
@@ -56,9 +71,38 @@ fun openMediaInputStream(
 }
 
 internal fun isVideoMagicBytes(header: ByteArray): Boolean {
-    val mp4 = header.size >= 8 &&
+    val ftypBoxSize = if (header.size >= 4) {
+        ((header[0].toLong() and 0xFF) shl 24) or ((header[1].toLong() and 0xFF) shl 16) or
+            ((header[2].toLong() and 0xFF) shl 8) or (header[3].toLong() and 0xFF)
+    } else 0L
+    val hasFtyp = header.size >= 16 && ftypBoxSize >= 16L &&
         header[4] == 'f'.code.toByte() && header[5] == 't'.code.toByte() &&
         header[6] == 'y'.code.toByte() && header[7] == 'p'.code.toByte()
+    val ftypEnd = min(ftypBoxSize, header.size.toLong()).toInt()
+    val imageBrands = setOf(
+        "avif", "avis", "heic", "heix", "hevc", "hevx", "mif1", "msf1", "heif"
+    )
+    val videoBrands = setOf(
+        "isom", "iso2", "iso3", "iso4", "iso5", "iso6", "mp41", "mp42",
+        "avc1", "M4V ", "qt  ", "3gp4", "3gp5", "3gp6", "3g2a", "3g2b",
+        "dash", "MSNV", "M4VP", "F4V ", "mp71", "cmfc", "cmfs"
+    )
+    val mp4 = if (hasFtyp) {
+        fun brandAt(offset: Int): String =
+            String(header, offset, 4, StandardCharsets.US_ASCII)
+        val majorBrand = brandAt(8)
+        val brands = buildList {
+            add(majorBrand)
+            var offset = 16
+            while (offset + 4 <= ftypEnd) {
+                add(brandAt(offset))
+                offset += 4
+            }
+        }
+        val containsImageBrand = brands.any { it in imageBrands }
+        val containsVideoBrand = brands.any { it in videoBrands }
+        !containsImageBrand && containsVideoBrand
+    } else false
     val ebml = header.size >= 4 &&
         (header[0].toInt() and 0xFF) == 0x1A &&
         (header[1].toInt() and 0xFF) == 0x45 &&
@@ -73,6 +117,11 @@ internal fun isVideoMagicBytes(header: ByteArray): Boolean {
 }
 
 data class LyricLine(val timeSec: Double, val text: String)
+internal data class LrcDocument(
+    val lyrics: List<LyricLine> = emptyList(),
+    val blankMarkers: List<Double> = emptyList(),
+    val musicNoteMarkers: List<Double> = emptyList()
+)
 data class Id3Metadata(val title: String? = null, val artist: String? = null, val cover: Bitmap? = null)
 data class AccentPalette(
     val ar: IntArray,
@@ -91,15 +140,33 @@ data class AccentPalette(
 }
 
 object MediaParsers {
-    private const val MAX_LRC_BYTES = 2 * 1024 * 1024
+    private var accentBitmapRef = WeakReference<Bitmap>(null)
+    private var accentPaletteCache: AccentPalette? = null
+    private var accentCacheComputed = false
+
+    internal const val MAX_LRC_BYTES = 2 * 1024 * 1024
+    internal const val MAX_COVER_BYTES = 25L * 1024L * 1024L
+    private const val MAX_LRC_LINES = 50_000
+    private const val MAX_LRC_ENTRIES = 20_000
+    private const val MAX_LRC_LINE_CHARS = 4_096
+    private const val MAX_LRC_TIMESTAMPS_PER_LINE = 100
     private const val MAX_ID3_BYTES = 5 * 1024 * 1024
     private val timestamp = Regex("""\[(\d{1,3}):(\d{2})(?:([.:,])(\d{1,3}))?]""")
     private val inlineTimestamp = Regex("""<\d{1,3}:\d{2}(?:[.:,]\d{1,3})?>""")
     private val metaTag = Regex("""^\[[a-z]{1,8}:[^\]]*]$""", RegexOption.IGNORE_CASE)
     private val offsetTag = Regex("""\[offset:\s*([+-]?\d+)\s*]""", RegexOption.IGNORE_CASE)
     private val multiSpace = Regex("""\s{2,}""")
+    // Only the exact ♪ row is an explicit request to show the native note animation.
+    private const val INSTRUMENTAL_MARKER = "♪"
 
-    fun readLrc(resolver: ContentResolver, uri: Uri, selectedMediaRoot: File? = null): List<LyricLine> {
+    fun readLrc(resolver: ContentResolver, uri: Uri, selectedMediaRoot: File? = null): List<LyricLine> =
+        readLrcDocument(resolver, uri, selectedMediaRoot).lyrics
+
+    internal fun readLrcDocument(
+        resolver: ContentResolver,
+        uri: Uri,
+        selectedMediaRoot: File? = null
+    ): LrcDocument {
         val bytes = openMediaInputStream(resolver, uri, selectedMediaRoot)?.use { input ->
             val out = ByteArrayOutputStream()
             val buffer = ByteArray(8192)
@@ -113,24 +180,53 @@ object MediaParsers {
             }
             out.toByteArray()
         } ?: throw IllegalArgumentException("LRC faylı oxunmadı.")
-        return parseLrc(bytes)
+        return parseLrcDocument(bytes)
     }
 
-    fun parseLrc(bytes: ByteArray): List<LyricLine> {
+    fun parseLrc(bytes: ByteArray): List<LyricLine> = parseLrcDocument(bytes).lyrics
+
+    internal fun parseLrcDocument(bytes: ByteArray): LrcDocument {
         require(bytes.size <= MAX_LRC_BYTES) { "LRC faylı 2 MB limitini keçir." }
         val text = decodeText(bytes)
         val offsetMs = offsetTag.find(text)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
         val result = ArrayList<LyricLine>()
+        val blankMarkers = ArrayList<Double>() // Preserve empty LRC timestamp rows; they never trigger animation.
+        val musicNoteMarkers = ArrayList<Double>()
+        var lineCount = 0
         for (rawLine in text.lineSequence()) {
+            lineCount++
+            require(lineCount <= MAX_LRC_LINES) {
+                "LRC faylında sətir sayı $MAX_LRC_LINES limitini keçir."
+            }
+            require(rawLine.length <= MAX_LRC_LINE_CHARS) {
+                "LRC faylında bir sətrin uzunluğu $MAX_LRC_LINE_CHARS simvol limitini keçir."
+            }
             val trimmed = rawLine.trim()
             if (trimmed.isEmpty() || metaTag.matches(trimmed)) continue
-            val stamps = timestamp.findAll(rawLine).toList()
+            val stamps = timestamp.findAll(rawLine)
+                .take(MAX_LRC_TIMESTAMPS_PER_LINE + 1)
+                .toList()
+            require(stamps.size <= MAX_LRC_TIMESTAMPS_PER_LINE) {
+                "LRC faylında bir sətir üçün timestamp sayı $MAX_LRC_TIMESTAMPS_PER_LINE limitini keçir."
+            }
             if (stamps.isEmpty()) continue
             val lyric = multiSpace.replace(
                 inlineTimestamp.replace(timestamp.replace(rawLine, ""), ""),
                 " "
             ).trim()
-            if (lyric.isEmpty()) continue
+            // Rows such as [01:51.940]♪ are vocal-free markers, not lyric text.
+            val isInstrumentalMarker = lyric == INSTRUMENTAL_MARKER
+            when {
+                lyric.isEmpty() -> require(blankMarkers.size <= MAX_LRC_ENTRIES - stamps.size) {
+                    "LRC faylında boş timestamp sayı $MAX_LRC_ENTRIES limitini keçir."
+                }
+                isInstrumentalMarker -> require(musicNoteMarkers.size <= MAX_LRC_ENTRIES - stamps.size) {
+                    "LRC faylında musiqi marker sayı $MAX_LRC_ENTRIES limitini keçir."
+                }
+                else -> require(result.size <= MAX_LRC_ENTRIES - stamps.size) {
+                    "LRC faylında lyric entry sayı $MAX_LRC_ENTRIES limitini keçir."
+                }
+            }
             for (match in stamps) {
                 val minutes = match.groupValues[1].toLongOrNull() ?: continue
                 val seconds = match.groupValues[2].toLongOrNull() ?: continue
@@ -139,10 +235,18 @@ object MediaParsers {
                     (fracStr.toLongOrNull() ?: 0L) / 10.0.pow(fracStr.length)
                 }
                 val time = max(0.0, (minutes * 60.0) + seconds + fractionSec + offsetMs / 1000.0)
-                result += LyricLine(time, lyric)
+                when {
+                    lyric.isEmpty() -> blankMarkers += time
+                    isInstrumentalMarker -> musicNoteMarkers += time
+                    else -> result += LyricLine(time, lyric)
+                }
             }
         }
-        return result.sortedBy { it.timeSec }
+        return LrcDocument(
+            lyrics = result.sortedBy { it.timeSec },
+            blankMarkers = blankMarkers.sorted(),
+            musicNoteMarkers = musicNoteMarkers.sorted()
+        )
     }
 
     private fun decodeText(bytes: ByteArray): String {
@@ -317,15 +421,23 @@ object MediaParsers {
             ((data[offset + 2].toInt() and 0xFF) shl 8) or
             (data[offset + 3].toInt() and 0xFF)
 
+    @Synchronized
     fun extractAccent(bitmap: Bitmap): AccentPalette? {
+        if (accentCacheComputed && accentBitmapRef.get() === bitmap) {
+            return accentPaletteCache
+        }
         val sample = Bitmap.createScaledBitmap(bitmap, 48, 48, true)
-        return try {
+        val palette = try {
             val pixels = IntArray(48 * 48)
             sample.getPixels(pixels, 0, 48, 0, 0, 48, 48)
             extractAccentFromPixels(pixels)
         } finally {
             if (sample !== bitmap && !sample.isRecycled) sample.recycle()
         }
+        accentBitmapRef = WeakReference(bitmap)
+        accentPaletteCache = palette
+        accentCacheComputed = true
+        return palette
     }
 
     internal fun extractAccentFromPixels(pixels: IntArray): AccentPalette? {
@@ -595,24 +707,28 @@ object MediaParsers {
         }
         canvas.restore()
 
-        // Exact HTML two-circle vignette
-        bitmap.getPixels(pixels, 0, edge, 0, 0, edge, edge)
+        // HTML two-circle vignette: inner focus at 50% x / 44% y, outer radius 76%.
+        val vignettePixels = IntArray(edge * edge)
+        bitmap.getPixels(vignettePixels, 0, edge, 0, 0, edge, edge)
+        val vignette = defaultCoverVignetteGeometry(edge)
+        val vignetteStops = defaultCoverVignetteStopPositions()
         blendTwoCircleRadial(
-            pixels, edge,
-            edge * 0.50, edge * 0.44, edge * 0.14,
-            edge * 0.50, edge * 0.50, edge * 0.76,
+            vignettePixels, edge,
+            vignette[0].toDouble(), vignette[1].toDouble(), vignette[2].toDouble(),
+            vignette[3].toDouble(), vignette[4].toDouble(), vignette[5].toDouble(),
             arrayOf(
-                stop(0.0f, 0, 0, 0, 0.0f),
-                stop(1.0f, 2, 5, 12, 0.72f)
+                stop(vignetteStops[0], 2, 5, 12, 0f),
+                stop(vignetteStops[1], 2, 5, 12, 184f / 255f)
             )
         )
-        bitmap.setPixels(pixels, 0, edge, 0, 0, edge, edge)
+        bitmap.setPixels(vignettePixels, 0, edge, 0, 0, edge, edge)
 
         paint.color = Color.argb(235, 245, 250, 255)
         paint.textAlign = Paint.Align.LEFT
         paint.textSize = 44f * k
         paint.typeface = lightTypeface
-        paint.setShadowLayer(cssBlurToSkiaRadius(18f, k), 0f, 0f, Color.argb(115, 0, 0, 0))
+        val titleShadowRadius = cssBlurToSkiaRadius(18f, k)
+        paint.setShadowLayer(titleShadowRadius, 0f, 0f, Color.argb(115, 0, 0, 0))
         drawSpacedText(canvas, paint, "MIDNIGHT", edge * .815f, 19f * k, edge * .5f)
         paint.color = Color.argb(214, 232, 240, 248)
         paint.textSize = 24f * k
@@ -620,18 +736,11 @@ object MediaParsers {
         drawSpacedText(canvas, paint, "ECHOES", edge * .870f, 14f * k, edge * .5f)
         paint.clearShadowLayer()
 
-        bitmap.getPixels(pixels, 0, edge, 0, 0, edge, edge)
-        for (i in pixels.indices) {
-            val pixel = pixels[i]
-            val noise = ((random() - .5) * 10.0).roundToInt()
-            pixels[i] = Color.argb(
-                Color.alpha(pixel),
-                (Color.red(pixel) + noise).coerceIn(0, 255),
-                (Color.green(pixel) + noise).coerceIn(0, 255),
-                (Color.blue(pixel) + noise).coerceIn(0, 255)
-            )
-        }
-        bitmap.setPixels(pixels, 0, edge, 0, 0, edge, edge)
+        val finalPixels = IntArray(edge * edge)
+        bitmap.getPixels(finalPixels, 0, edge, 0, 0, edge, edge)
+        applyDefaultCoverFilmGrain(finalPixels) { random() }
+        bitmap.setPixels(finalPixels, 0, edge, 0, 0, edge, edge)
+
         return bitmap
     }
 

@@ -5,7 +5,7 @@ import java.io.File
 import java.nio.charset.Charset
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
-import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.pow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
@@ -15,6 +15,23 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NativeEngineTest {
+    @Test
+    fun renderTargetDimensionsOverrideStaleFormatWithoutChangingSquareTargets() {
+        val stalePortrait = ExportConfig(formatMode = VideoFormatMode.PORTRAIT_916)
+        val landscape = stalePortrait.forRenderTarget(1280, 720)
+        assertEquals(VideoFormatMode.LANDSCAPE_169, landscape.formatMode)
+        assertEquals(1280, landscape.outputWidth)
+        assertEquals(720, landscape.outputHeight)
+
+        val staleLandscape = ExportConfig(formatMode = VideoFormatMode.LANDSCAPE_169)
+        val portrait = staleLandscape.forRenderTarget(720, 1280)
+        assertEquals(VideoFormatMode.PORTRAIT_916, portrait.formatMode)
+        assertEquals(720, portrait.outputWidth)
+        assertEquals(1280, portrait.outputHeight)
+
+        assertEquals(VideoFormatMode.PORTRAIT_916, stalePortrait.forRenderTarget(720, 720).formatMode)
+    }
+
     @Test
     fun centisecondFormattingRoundsWithoutFloatingPointTruncation() {
         assertEquals("0:00.29", TimeFormat.formatCentiseconds(0.29))
@@ -34,14 +51,55 @@ class NativeEngineTest {
         assertTrue(TimeFormat.parse("1:2:3:4").isNaN())
         assertTrue(TimeFormat.parse("1:60:00").isNaN())
         assertTrue(TimeFormat.parse("0:00:60").isNaN())
+        assertTrue(TimeFormat.parse("-0:10").isNaN())
+        assertTrue(TimeFormat.parse("1:61:03").isNaN())
+        assertTrue(TimeFormat.parse("1:60.00").isNaN())
+        assertTrue(TimeFormat.parse("-1:00").isNaN())
     }
 
     @Test
-    fun lrcLinesInsideIntroWaitUntilTheConfiguredIntroEnds() {
-        assertEquals(2.15, lrcTransitionStartAt(1.25, 0.0, 2.15), 0.000001)
-        assertEquals(0.85, lrcTransitionStartAt(0.40, 0.0, 0.85), 0.000001)
-        assertEquals(2.15, lrcTransitionStartAt(2.15, 0.0, 2.15), 0.000001)
-        assertEquals(3.40, lrcTransitionStartAt(3.40, 0.0, 2.15), 0.000001)
+    fun lrcAnimationStartsOnTheLrcCueAndKeepsReferenceHtmlDurations() {
+        val lines = listOf(
+            LyricLine(104.30, "birinci misra"),
+            LyricLine(111.94, "ikinci misra")
+        )
+        assertEquals(-1, lrcActiveLineIndexAt(lines, 104.299))
+        assertEquals(0, lrcActiveLineIndexAt(lines, 104.30))
+        assertEquals(0.0, lrcElapsedSinceTimestamp(104.30, lines[0].timeSec), 0.000001)
+        assertEquals(0.001, lrcElapsedSinceTimestamp(104.301, lines[0].timeSec), 0.000001)
+        assertEquals(1, lrcActiveLineIndexAt(lines, 111.94))
+
+        assertEquals(0.21, LrcAnimationStyle.LINE_EXIT_DURATION_SEC, 0.000001)
+        assertEquals(0.62, LrcAnimationStyle.LINE_ENTER_DURATION_SEC, 0.000001)
+        assertEquals(0.58, LrcAnimationStyle.WORD_REVEAL_DURATION_SEC, 0.000001)
+    }
+
+    @Test
+    fun lrcFlipAndWordDepthProgressUseReferenceHtmlBezierCurves() {
+        assertEquals(0.0, lrcLineExitProgressAt(0.0), 0.000001)
+        assertEquals(1.0, lrcLineExitProgressAt(0.21), 0.000001)
+        assertEquals(0.0, lrcLineEnterProgressAt(0.0), 0.000001)
+        assertEquals(1.0, lrcLineEnterProgressAt(0.62), 0.000001)
+
+        assertEquals(24, lrcWordStaggerMillis(1.2, 21))
+        assertEquals(85, lrcWordStaggerMillis(3.6, 1))
+        assertEquals(0.0, lrcWordRevealProgressAt(0.0, 0, 24), 0.000001)
+        assertEquals(0.0, lrcWordRevealProgressAt(0.024, 1, 24), 0.000001)
+        assertEquals(1.0, lrcWordRevealProgressAt(0.58, 0, 24), 0.000001)
+        assertEquals(1.0, lrcWordRevealProgressAt(0.604, 1, 24), 0.000001)
+    }
+
+    @Test
+    fun lrcLineSwitchesAtItsExactTimestampWithoutIntroOrTransitionDelay() {
+        val lines = listOf(
+            LyricLine(104.30, "son misra"),
+            LyricLine(111.94, "növbəti misra")
+        )
+        assertEquals(-1, lrcActiveLineIndexAt(lines, 104.299))
+        assertEquals(0, lrcActiveLineIndexAt(lines, 104.30))
+        assertEquals(0, lrcActiveLineIndexAt(lines, 111.939))
+        assertEquals(1, lrcActiveLineIndexAt(lines, 111.94))
+        assertEquals(1, lrcActiveLineIndexAt(lines, 112.0))
     }
 
     @Test
@@ -67,35 +125,8 @@ class NativeEngineTest {
         assertEquals(34f, LrcTextShadowStyle.DEPTH_BLUR_CSS_PX, 0.0001f)
         assertEquals(0.48f, LrcTextShadowStyle.DEPTH_ALPHA, 0.0001f)
         assertEquals(6f, LrcTextShadowStyle.DEPTH_OFFSET_Y_CSS_PX, 0.0001f)
-        assertFalse(lrcBlurUsesGaussianFbo(0.049f))
-        assertTrue(lrcBlurUsesGaussianFbo(0.05f))
         assertEquals(171, lrcGlyphTexturePaddingPx(3f))
         assertTrue(lrcGlyphTexturePaddingPx(3f) <= 180)
-    }
-
-    @Test
-    fun lrcBlurUsesSharpFastPathBelowThresholdAndGaussianFboAtThreshold() {
-        assertFalse(lrcBlurUsesGaussianFbo(0f))
-        assertFalse(lrcBlurUsesGaussianFbo(0.049f))
-        assertTrue(lrcBlurUsesGaussianFbo(0.05f))
-        assertTrue(lrcBlurUsesGaussianFbo(10f))
-    }
-
-    @Test
-    fun interFontsCacheReusesRoundedOpticalSizeEntry() {
-        val cache = ConcurrentHashMap<Int, Any>()
-        var created = 0
-        val first = cachedInterFontSet(cache, InterFonts.cacheKey(22.31f)) {
-            created++
-            Any()
-        }
-        val second = cachedInterFontSet(cache, InterFonts.cacheKey(22.34f)) {
-            created++
-            Any()
-        }
-        assertSame(first, second)
-        assertEquals(1, created)
-        assertEquals(1, cache.size)
     }
 
     @Test
@@ -134,6 +165,71 @@ class NativeEngineTest {
         assertEquals(1.10, parsed[0].timeSec, 0.000001)
         assertEquals("Salam dünya", parsed[0].text)
         assertEquals(2.20, parsed[1].timeSec, 0.000001)
+    }
+
+    @Test
+    fun lrcParserRejectsOverlongLyricLinesBeforeRendererAllocation() {
+        val text = "[00:01.00]" + "x".repeat(4_096)
+        val error = try {
+            MediaParsers.parseLrc(text.toByteArray(StandardCharsets.UTF_8))
+            null
+        } catch (caught: IllegalArgumentException) {
+            caught
+        }
+        assertNotNull(error)
+        assertTrue(error?.message.orEmpty().contains("sətrin uzunluğu"))
+    }
+
+    @Test
+    fun lrcParserBoundsTimestampFanOutFromOneLine() {
+        val text = buildString {
+            repeat(101) { append("[00:01.00]") }
+            append("Repeated lyric")
+        }
+        val error = try {
+            MediaParsers.parseLrc(text.toByteArray(StandardCharsets.UTF_8))
+            null
+        } catch (caught: IllegalArgumentException) {
+            caught
+        }
+        assertNotNull(error)
+        assertTrue(error?.message.orEmpty().contains("timestamp sayı"))
+    }
+
+    @Test
+    fun lrcParserBoundsTotalLyricEntries() {
+        val text = buildString {
+            repeat(20_001) { index ->
+                append("[00:")
+                append((index % 60).toString().padStart(2, '0'))
+                append(".00]Line")
+                append(index)
+                append('\n')
+            }
+        }
+        val error = try {
+            MediaParsers.parseLrc(text.toByteArray(StandardCharsets.UTF_8))
+            null
+        } catch (caught: IllegalArgumentException) {
+            caught
+        }
+        assertNotNull(error)
+        assertTrue(error?.message.orEmpty().contains("lyric entry sayı"))
+    }
+
+    @Test
+    fun lrcParserBoundsPhysicalLineCount() {
+        val text = buildString {
+            repeat(50_001) { append("[ar:x]\n") }
+        }
+        val error = try {
+            MediaParsers.parseLrc(text.toByteArray(StandardCharsets.UTF_8))
+            null
+        } catch (caught: IllegalArgumentException) {
+            caught
+        }
+        assertNotNull(error)
+        assertTrue(error?.message.orEmpty().contains("sətir sayı"))
     }
 
     @Test
@@ -298,13 +394,6 @@ class NativeEngineTest {
     }
 
     @Test
-    fun overlayBlurUsesHalfResolutionOnlyAtTwelvePixelsAndAbove() {
-        assertEquals(1, overlayBlurDownsampleFactor(11.99f))
-        assertEquals(2, overlayBlurDownsampleFactor(12f))
-        assertEquals(2, overlayBlurDownsampleFactor(48f))
-    }
-
-    @Test
     fun backgroundVideoFrameSlotsFollowTheSixtyFpsExportClock() {
         assertEquals(0L, backgroundVideoFrameSlotUs(0.0, 12.0))
         assertEquals(16_666L, backgroundVideoFrameSlotUs(1.0 / 60.0, 12.0))
@@ -361,6 +450,24 @@ class NativeEngineTest {
     }
 
     @Test
+    fun audioClipStartSeekIsSkippedWhenTimelineStartsAtZero() {
+        assertFalse(shouldSeekAudioClipStart(0L))
+        assertTrue(shouldSeekAudioClipStart(1L))
+        assertTrue(shouldSeekAudioClipStart(500_000L))
+    }
+
+    @Test
+    fun muxSampleAllocationRejectsNegativeAndOversizedSamples() {
+        assertTrue(isMuxSampleSizeSafe(8L * 1024L * 1024L))
+        assertTrue(isMuxSampleSizeSafe(MAX_MUX_SAMPLE_BYTES))
+        assertFalse(isMuxSampleSizeSafe(MAX_MUX_SAMPLE_BYTES + 1L))
+        assertFalse(isMuxSampleSizeSafe(-1L))
+        assertTrue(isMuxSampleEndOfTrack(-1L))
+        assertTrue(isMuxSampleEndOfTrack(-4L))
+        assertFalse(isMuxSampleEndOfTrack(0L))
+    }
+
+    @Test
     fun lrcPreviousLineIsNotSelectedAtClipStart() {
         assertTrue(!shouldUsePreviousLrcLine(1, 0.0, 0.0, 0.05, 0.0, 2.15, 0.21))
         assertTrue(shouldUsePreviousLrcLine(1, 3.8, 4.0, 4.05, 0.0, 2.15, 0.21))
@@ -400,6 +507,32 @@ class NativeEngineTest {
         assertTrue(mapped.zipWithNext().all { (a, b) -> b >= a })
         assertTrue(mapped.all { it in 0.0..1.0 })
         assertEquals(0.0, mapped.first(), 1e-9)
+    }
+
+    @Test
+    fun hlgOotfUsesBt2100LuminanceAndSystemGammaLikeGlesShader() {
+        val neutral = 0.25
+        val neutralNits = HdrToneMapping.hlgOotfRgbNits(neutral, neutral, neutral, 6)
+        val expectedNeutral = HdrToneMapping.hlgOotfLuminanceNits(neutral)
+        assertEquals(expectedNeutral, neutralNits[0], 1e-8)
+        assertEquals(expectedNeutral, neutralNits[1], 1e-8)
+        assertEquals(expectedNeutral, neutralNits[2], 1e-8)
+
+        val red = 0.72
+        val green = 0.31
+        val blue = 0.12
+        val rec2020Luma = red * HdrToneMapping.REC2020_LUMA_R +
+            green * HdrToneMapping.REC2020_LUMA_G + blue * HdrToneMapping.REC2020_LUMA_B
+        val expectedGain = rec2020Luma.pow(0.2) * 1_000.0
+        val rec2020 = HdrToneMapping.hlgOotfRgbNits(red, green, blue, 6)
+        assertEquals(red * expectedGain, rec2020[0], 1e-8)
+        assertEquals(green * expectedGain, rec2020[1], 1e-8)
+        assertEquals(blue * expectedGain, rec2020[2], 1e-8)
+
+        val rec709Luma = red * HdrToneMapping.REC709_LUMA_R +
+            green * HdrToneMapping.REC709_LUMA_G + blue * HdrToneMapping.REC709_LUMA_B
+        val rec709 = HdrToneMapping.hlgOotfRgbNits(red, green, blue, 1)
+        assertEquals(red * rec709Luma.pow(0.2) * 1_000.0, rec709[0], 1e-8)
     }
 
     @Test
@@ -449,13 +582,10 @@ class NativeEngineTest {
     }
 
     @Test
-    fun hoursFormattingAndMalformedTimeStringsAreHandled() {
-        assertEquals("1:00:00.00", TimeFormat.formatCentiseconds(3600.0))
-        assertEquals("2:03:04.56", TimeFormat.formatCentiseconds(7384.56))
-        assertTrue(TimeFormat.parse("1:2:3:4").isNaN())
-        assertTrue(TimeFormat.parse("1:61:03").isNaN())
-        assertTrue(TimeFormat.parse("1:60.00").isNaN())
-        assertTrue(TimeFormat.parse("-1:00").isNaN())
+    fun previewClipStartLimitMatchesTheValidatedExportLimit() {
+        assertEquals(36_000.0, MAX_PREVIEW_CLIP_START_SEC, 0.0)
+        assertTrue(isValidExportClipStartSec(MAX_PREVIEW_CLIP_START_SEC))
+        assertFalse(isValidExportClipStartSec(MAX_PREVIEW_CLIP_START_SEC + 0.01))
     }
 
     @Test
@@ -485,6 +615,91 @@ class NativeEngineTest {
     }
 
     @Test
+    fun defaultCoverUsesHtmlVignetteFocusAndAddsRgbFilmGrain() {
+        val geometry = defaultCoverVignetteGeometry(100)
+        assertEquals(50f, geometry[0], 0.0f)
+        assertEquals(44f, geometry[1], 0.0f)
+        assertEquals(14f, geometry[2], 0.0f)
+        assertEquals(50f, geometry[3], 0.0f)
+        assertEquals(50f, geometry[4], 0.0f)
+        assertEquals(76f, geometry[5], 0.0f)
+
+        val pixels = intArrayOf(0xFF646464.toInt(), 0x80646464.toInt())
+        var calls = 0
+        applyDefaultCoverFilmGrain(pixels) {
+            calls++
+            if (calls % 2 == 1) 0.9 else 0.1
+        }
+        assertEquals(0xFF686868.toInt(), pixels[0])
+        assertEquals(0x80606060.toInt(), pixels[1])
+    }
+
+    @Test
+    fun fallbackIntroUsesTenCssPixelsForPortraitLrcAndTwelveForClassic() {
+        assertEquals(10.0, fallbackIntroOffsetYCss(VideoFormatMode.PORTRAIT_916, hasLrc = true), 0.0)
+        assertEquals(12.0, fallbackIntroOffsetYCss(VideoFormatMode.PORTRAIT_916, hasLrc = false), 0.0)
+        assertEquals(10.0, fallbackIntroOffsetYCss(VideoFormatMode.LANDSCAPE_169, hasLrc = false), 0.0)
+        val lrcTransform = fallbackIntroStageTransformAt(0.0, VideoFormatMode.PORTRAIT_916, hasLrc = true)
+        val classicTransform = fallbackIntroStageTransformAt(0.0, VideoFormatMode.PORTRAIT_916, hasLrc = false)
+        assertEquals(10f, lrcTransform.offsetYCss, 0.0001f)
+        assertEquals(12f, classicTransform.offsetYCss, 0.0001f)
+    }
+
+    @Test
+    fun introKeepsFirstLyricVisibleWhenMultipleLinesOccurDuringIntro() {
+        val lines = listOf(
+            LyricLine(0.0, "first"),
+            LyricLine(0.7, "second"),
+            LyricLine(1.4, "third"),
+            LyricLine(3.0, "fourth"),
+            LyricLine(4.2, "fifth")
+        )
+        assertEquals(0, lrcPreviousLineIndex(lines, 2, 1.5, 0.0, 2.15))
+        assertEquals(0, lrcPreviousLineIndex(lines, 3, 3.05, 0.0, 2.15))
+        assertTrue(shouldUsePreviousLrcLine(3, lines[0].timeSec, lines[3].timeSec, 3.05, 0.0, 2.15, 0.21))
+        assertFalse(shouldUsePreviousLrcLine(3, lines[0].timeSec, lines[3].timeSec, 3.22, 0.0, 2.15, 0.21))
+        assertEquals(3, lrcPreviousLineIndex(lines, 4, 4.2, 0.0, 2.15))
+    }
+
+    @Test
+    fun lrcPreviousLineIndexReturnsNullWhenFirstLyricStartsAfterClipStart() {
+        val lines = listOf(
+            LyricLine(2.0, "intro-hidden first"),
+            LyricLine(3.0, "active")
+        )
+        assertNull(lrcPreviousLineIndex(lines, 1, 3.05, 1.0, 2.15))
+    }
+
+    @Test
+    fun lrcPreviousLineIndexReturnsLatestLineVisibleAtClipStartAfterIntroHiddenRows() {
+        val lines = listOf(
+            LyricLine(0.0, "visible first"),
+            LyricLine(0.6, "visible second"),
+            LyricLine(1.5, "hidden during intro"),
+            LyricLine(3.2, "active post-intro"),
+            LyricLine(4.5, "next")
+        )
+        assertEquals(1, lrcPreviousLineIndex(lines, 3, 3.25, 1.0, 2.15))
+    }
+
+    @Test
+    fun lrcGlyphBoundsOffsetScalesWithWordEntranceProgress() {
+        assertEquals(5.4f, scaleLrcGlyphOffset(10f, 0.54f), 0.0001f)
+        assertEquals(10f, scaleLrcGlyphOffset(10f, 1f), 0.0001f)
+    }
+
+    @Test
+    fun defaultCoverVignetteUsesTwoCircleGradientEndpoints() {
+        val stops = defaultCoverVignetteStopPositions()
+        assertEquals(2, stops.size)
+        assertEquals(0f, stops[0], 0f)
+        assertEquals(1f, stops[1], 0f)
+        val geometry = defaultCoverVignetteGeometry(1000)
+        assertEquals(140f, geometry[2], 0.0001f)
+        assertEquals(760f, geometry[5], 0.0001f)
+    }
+
+    @Test
     fun lrcParserPositiveAndNegativeOffsetsClampAtZeroLikeReference() {
         val positive = MediaParsers.parseLrc(
             "[offset:+250]\n[00:01.25]Positive".toByteArray(StandardCharsets.UTF_8)
@@ -498,14 +713,235 @@ class NativeEngineTest {
     }
 
     @Test
-    fun backgroundVideoMagicBytesRecognizeMp4EbmlAndAviContainers() {
-        assertTrue(isVideoMagicBytes(byteArrayOf(0, 0, 0, 24, 102, 116, 121, 112)))
+    fun backgroundVideoMagicBytesUseFtypBrandsAndRejectImageContainers() {
+        fun ftyp(major: String, compatible: List<String> = emptyList()): ByteArray {
+            require(major.length == 4 && compatible.all { it.length == 4 })
+            require(compatible.size <= 12)
+            val header = ByteArray(64)
+            header[3] = 64
+            "ftyp".toByteArray(StandardCharsets.US_ASCII).copyInto(header, 4)
+            major.toByteArray(StandardCharsets.US_ASCII).copyInto(header, 8)
+            byteArrayOf(0, 0, 0, 0).copyInto(header, 12)
+            compatible.joinToString("").toByteArray(StandardCharsets.US_ASCII).copyInto(header, 16)
+            return header
+        }
+        listOf("avif", "avis", "heic", "heix", "hevc", "hevx", "mif1", "msf1", "heif")
+            .forEach { assertFalse("$it is an image format", isVideoMagicBytes(ftyp(it))) }
+        assertTrue(isVideoMagicBytes(ftyp("isom", listOf("mp42"))))
+        assertTrue(isVideoMagicBytes(ftyp("qt  ")))
+        assertTrue(isVideoMagicBytes(ftyp("M4V ")))
+        assertTrue(isVideoMagicBytes(ftyp("isom", List(11) { "xxxx" } + "mp42")))
+        assertFalse(isVideoMagicBytes(ftyp("isom", listOf("avif", "mp42"))))
+        assertFalse(isVideoMagicBytes(ftyp("mif1", listOf("isom", "mp42"))))
+        val avifOutsideFtyp = ftyp("xxxx", listOf("avif")).apply { this[3] = 16 }
+        val mif1OutsideFtyp = ftyp("xxxx", listOf("mif1")).apply { this[3] = 16 }
+        val videoOutsideFtyp = ftyp("xxxx", listOf("mp42")).apply { this[3] = 16 }
+        assertFalse(isVideoMagicBytes(avifOutsideFtyp))
+        assertFalse(isVideoMagicBytes(mif1OutsideFtyp))
+        assertFalse(isVideoMagicBytes(videoOutsideFtyp))
         assertTrue(isVideoMagicBytes(byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte())))
         assertTrue(isVideoMagicBytes(byteArrayOf(
             'R'.code.toByte(), 'I'.code.toByte(), 'F'.code.toByte(), 'F'.code.toByte(),
             0, 0, 0, 0, 'A'.code.toByte(), 'V'.code.toByte(), 'I'.code.toByte(), ' '.code.toByte()
         )))
         assertFalse(isVideoMagicBytes(byteArrayOf(0, 0, 0, 0, 1, 2, 3, 4)))
+    }
+
+    @Test
+    fun referenceBackdropBlurUsesQuarterResolutionAt1080pWithThreeSigmaCoverage() {
+        assertEquals(4, referenceBackdropDownsampleFactor(1920, 1080))
+        assertEquals(4, referenceBackdropDownsampleFactor(1080, 1920))
+        assertEquals(2, referenceBackdropDownsampleFactor(1280, 720))
+        val sigma = gaussianBlurSigmaInTargetPixels(14f, 3f, 4)
+        val step = gaussianBlurTapStep(sigma)
+        assertEquals(10.5f, sigma, 0.0001f)
+        assertEquals(0.75f, step, 0.0001f)
+        val tapRadius = kotlin.math.ceil(3.0 * sigma / step).toInt()
+        assertEquals(42, tapRadius)
+        assertTrue(tapRadius <= 144)
+        assertTrue(tapRadius * step >= 3f * sigma)
+        assertEquals(12f, gaussianBlurSigmaInTargetPixels(12f, 1f, 1), 0.0001f)
+        assertEquals(14f, gaussianBlurSigmaInTargetPixels(14f, 1f, 1), 0.0001f)
+        assertEquals(28f, gaussianBlurSigmaInTargetPixels(28f, 1f, 1), 0.0001f)
+        assertEquals(6f, gaussianShadowSigmaInTargetPixels(12f, 1f, 1), 0.0001f)
+        assertEquals(7f, gaussianShadowSigmaInTargetPixels(14f, 1f, 1), 0.0001f)
+    }
+
+    @Test
+    fun fallbackIntroUsesUnifiedFboOnlyDuringFallbackWindow() {
+        assertFalse(isUnifiedFallbackIntro(true, 0.2))
+        assertFalse(isUnifiedFallbackIntro(false, -0.01))
+        assertTrue(isUnifiedFallbackIntro(false, 0.0))
+        assertTrue(isUnifiedFallbackIntro(false, 0.8499))
+        assertFalse(isUnifiedFallbackIntro(false, ExactTimeline.FALLBACK_INTRO_DUR))
+    }
+
+    @Test
+    fun highResolutionLrcShadowUsesHalfResolutionRasterLayer() {
+        assertEquals(1f, lrcShadowRasterScale(2.99f), 0.0001f)
+        assertEquals(0.5f, lrcShadowRasterScale(3f), 0.0001f)
+        assertEquals(0.5f, lrcShadowRasterScale(6f), 0.0001f)
+        assertTrue(lrcGlyphTexturePaddingPx(3f) >= 100)
+    }
+
+    @Test
+    fun vbrDecodedDurationOverridesMetadataOnlyWhenDifferenceIsMaterial() {
+        assertEquals(0.12, audioDurationToleranceSec(100.0), 0.000001)
+        assertEquals(0.5, audioDurationToleranceSec(3_600.0), 0.000001)
+        assertFalse(shouldReconcileDecodedAudioDuration(0.0, 100.0, 100.1))
+        assertTrue(shouldReconcileDecodedAudioDuration(0.0, 100.0, 101.0))
+        assertFalse(shouldReconcileDecodedAudioDuration(30.0, 100.0, 101.0))
+        assertFalse(shouldReconcileDecodedAudioDuration(0.0, Double.NaN, 101.0))
+        assertFalse(shouldReconcileDecodedAudioDuration(0.0, 100.0, Double.POSITIVE_INFINITY))
+    }
+
+    @Test
+    fun gaussianBlurPairedTapStepRetainsThreeSigmaWithinOneTargetPixel() {
+        for (sigma in listOf(0.5f, 4f, 12f, 21f, 36f, 48f)) {
+            val step = gaussianBlurTapStep(sigma)
+            assertTrue("step must be <= 1 target px for sigma=$sigma", step <= 1f)
+            assertTrue("144 taps must span at least 3 sigma for sigma=$sigma", step * 144f + 0.0001f >= 3f * sigma)
+        }
+    }
+
+    @Test
+    fun lrcZoomProgressIsPurelyDerivedFromTimeAndAvailableMusic() {
+        assertEquals(0f, lrcZoomProgressAt(0.0, 20.0), 0.0001f)
+        assertEquals(1f, lrcZoomProgressAt(1.1, 20.0), 0.0001f)
+        assertEquals(1f, lrcZoomProgressAt(10.0, 20.0), 0.0001f)
+        assertTrue(lrcZoomProgressAt(20.26, 20.0) > 0f)
+        assertEquals(0f, lrcZoomProgressAt(21.1, 20.0), 0.0001f)
+        assertEquals(0f, lrcZoomProgressAt(5.0, 0.0), 0.0001f)
+        assertEquals(
+            ExactTimeline.cubicBezier(0.5 / 1.1, 0.2, 0.75, 0.2, 1.0).toFloat(),
+            lrcZoomProgressAt(0.5, 0.5),
+            0.0001f
+        )
+        assertTrue(lrcZoomProgressAt(0.76, 0.5) > 0f)
+        assertEquals(0f, lrcZoomProgressAt(1.6, 0.5), 0.0001f)
+    }
+
+    @Test
+    fun lrcLongSingleWordBreaksToMultipleMeasuredChunks() {
+        val chunks = breakLongLrcWord("supercalifragilistic", 40f) { it.length * 10f }
+        assertTrue(chunks.size > 1)
+        assertTrue(chunks.all { it.length * 10f <= 40f })
+        assertEquals("supercalifragilistic", chunks.joinToString(separator = ""))
+    }
+
+    @Test
+    fun exactTimelineNormalizesNaNAndInfinityInputsToFiniteValues() {
+        val timeline = ExactTimeline(
+            ExportConfig(
+                clipStartSec = Double.NaN,
+                clipDurationSec = Double.POSITIVE_INFINITY
+            ),
+            Double.NEGATIVE_INFINITY
+        )
+        assertEquals(0.0, timeline.config.clipStartSec, 0.0)
+        assertEquals(0.0, timeline.config.clipDurationSec, 0.0)
+        assertEquals(0.0, timeline.trackDurationSec, 0.0)
+        assertTrue(timeline.safeClipStartSec.isFinite())
+        assertTrue(timeline.availableMusicSec.isFinite())
+        assertTrue(timeline.sequenceDurationSec.isFinite())
+    }
+
+    @Test
+    fun referenceFontWeightsUseAndroidChromeSystemUiFamiliesAndBoundedCache() {
+        assertEquals(AndroidSystemFontSpec("sans-serif-light", 300), androidSystemFontSpec(300))
+        assertEquals(AndroidSystemFontSpec("sans-serif", 400), androidSystemFontSpec(400))
+        assertEquals(AndroidSystemFontSpec("sans-serif-medium", 500), androidSystemFontSpec(500))
+        assertEquals(AndroidSystemFontSpec("sans-serif-medium", 600), androidSystemFontSpec(600))
+        assertEquals(AndroidSystemFontSpec("sans-serif", 700), androidSystemFontSpec(700))
+        assertEquals(AndroidSystemFontSpec("sans-serif", 900), androidSystemFontSpec(1200))
+
+        val boundedCache = ReferenceTypefaceLruCache<String>(2)
+        assertEquals("one", boundedCache.getOrPut(1) { "one" })
+        assertEquals("two", boundedCache.getOrPut(2) { "two" })
+        assertEquals("one", boundedCache.getOrPut(1) { "unused" })
+        boundedCache.getOrPut(3) { "three" }
+        assertEquals(2, boundedCache.size())
+        assertEquals("one", boundedCache.getOrPut(1) { "unused" })
+        assertEquals("three", boundedCache.getOrPut(3) { "unused" })
+
+        val sharedCache = ReferenceTypefaceLruCache<Any>(1)
+        var created = 0
+        val first = sharedCache.getOrPut(0) {
+            created++
+            Any()
+        }
+        val second = sharedCache.getOrPut(0) {
+            created++
+            Any()
+        }
+        assertSame(first, second)
+        assertEquals(1, created)
+        assertEquals(1, sharedCache.size())
+    }
+
+    @Test
+    fun cfrTimestampValidationAcceptsConstantOffsetButRejectsStepJitter() {
+        val cfrWithOffset = LongArray(120) { it * 1_000_000L / 60L + 8_000_000L }
+        assertTrue(validateCfrFrameTimestampSteps(cfrWithOffset, cfrWithOffset.size))
+        val jittered = cfrWithOffset.copyOf()
+        jittered[60] += 8_000L
+        assertFalse(validateCfrFrameTimestampSteps(jittered, jittered.size))
+        assertFalse(validateCfrFrameTimestampSteps(longArrayOf(0L, 16_667L, 16_667L), 3))
+    }
+
+    @Test
+    fun transportGlyphMorphReversesSmoothlyAcrossSilentTail() {
+        val atTailStart = TransportGlyphTransition.playOpacity(
+            5.0, 0.8f, true, 0.0
+        )
+        val afterTail = TransportGlyphTransition.playOpacity(
+            5.2, 0.8f, true, 0.20
+        )
+        val scaleStart = TransportGlyphTransition.playScale(
+            5.0, 0.8f, true, 0.0
+        )
+        val scaleEnd = TransportGlyphTransition.playScale(
+            5.26, 0.8f, true, 0.26
+        )
+        assertEquals(1f, atTailStart, 0.001f)
+        assertEquals(0f, afterTail, 0.001f)
+        assertEquals(1f, scaleStart, 0.001f)
+        assertEquals(0f, scaleEnd, 0.001f)
+        val silentProgress = 0.13 / 0.26
+        val silentBezier = ExactTimeline.cubicBezier(
+            silentProgress, 0.22, 1.35, 0.36, 1.0, coerceY = false
+        ).toFloat()
+        assertEquals(
+            1f - silentBezier,
+            TransportGlyphTransition.playScale(5.0, 0.8f, true, 0.13),
+            0.0001f
+        )
+    }
+
+    @Test
+    fun rippleOutOpacityMatchesCssFadeInAndFadeOutWaypoints() {
+        assertEquals(0f, rippleOutAlpha(0.0), 0.0001f)
+        assertEquals(0.66f, rippleOutAlpha(0.12), 0.0001f)
+        val halfwayFade = ExactTimeline.cubicBezier((0.50 - 0.12) / 0.88, 0.0, 0.0, 0.58, 1.0)
+        assertEquals((0.66 * (1.0 - halfwayFade)).toFloat(), rippleOutAlpha(0.50), 0.0001f)
+        assertEquals(0f, rippleOutAlpha(1.0), 0.0001f)
+    }
+
+    @Test
+    fun pcmBuffersBeforeClipStillCaptureHistoryAndTimestampGapsAreInactive() {
+        assertTrue(shouldSkipPcmBufferBeforeClip(100_000.0, 200_000L))
+        assertFalse(shouldSkipPcmBufferBeforeClip(250_000.0, 200_000L))
+
+        val history = PcmSampleHistory()
+        val bufferEndsBeforeClip = shouldSkipPcmBufferBeforeClip(100_000.0, 200_000L)
+        if (bufferEndsBeforeClip) {
+            history.capture(10) { frame, _ -> (frame + 1).toFloat() }
+        }
+        assertEquals((3..10).map { it.toFloat() }, history.samplesForChannel(0).toList())
+
+        assertFalse(isPcmSampleActive(timestampGap = true, silentTail = false))
+        assertFalse(isPcmSampleActive(timestampGap = false, silentTail = true))
+        assertTrue(isPcmSampleActive(timestampGap = false, silentTail = false))
     }
 
     @Test
@@ -613,9 +1049,77 @@ class NativeEngineTest {
     }
 
     @Test
+    fun lrcTextureCacheReturnsOversizedGlyphWithoutEvictingExistingEntries() {
+        val cache = ByteBoundedLruCache<String, Int>(4L) { it.toLong() }
+        cache.put("kept", 3)
+        val discarded = cache.put("too-large", 5)
+        assertEquals(listOf(5), discarded)
+        assertEquals(3, cache.get("kept"))
+        assertEquals(null, cache.get("too-large"))
+        assertEquals(3L, cache.currentBytes)
+        assertEquals(1, cache.size)
+    }
+
+    @Test
     fun lrcTexturePaddingTracksScaledGaussianShadowExtent() {
         assertTrue(lrcGlyphTexturePaddingPx(1f) >= 8)
         assertTrue(lrcGlyphTexturePaddingPx(3f) > lrcGlyphTexturePaddingPx(1f))
+    }
+
+    @Test
+    fun lrcFallbackIntroBoundsIncludeArtworkMetadataAndVisibleLyricZone() {
+        val bounds = lrcFallbackIntroBounds(
+            artLeft = 10f, artTop = 20f, artRight = 110f, artBottom = 120f,
+            metaLeft = 15f, metaTop = 125f, metaRight = 105f, metaBottom = 160f,
+            lyricLeft = 4f, lyricTop = 165f, lyricRight = 116f, lyricBottom = 210f
+        )
+        assertEquals(4f, bounds.left, 0f)
+        assertEquals(20f, bounds.top, 0f)
+        assertEquals(116f, bounds.right, 0f)
+        assertEquals(210f, bounds.bottom, 0f)
+    }
+
+    @Test
+    fun hardwareVideoBackgroundStaysUprightWhileBitmapsAreFlipped() {
+        assertEquals(0f, backgroundTextureFlipY(isHardwareVideo = true), 0f)
+        assertEquals(1f, backgroundTextureFlipY(isHardwareVideo = false), 0f)
+    }
+
+    @Test
+    fun muxVideoPresentationTimesAreRebasedToFirstVideoSample() {
+        assertEquals(0L, rebaseMuxVideoPtsToOrigin(1_500_000L, 1_500_000L))
+        assertEquals(133_333L, rebaseMuxVideoPtsToOrigin(1_633_333L, 1_500_000L))
+        assertEquals(0L, rebaseMuxVideoPtsToOrigin(0L, 1_500_000L))
+    }
+
+    @Test
+    fun emptyVideoEosBufferIsIdentifiedWithoutHoldingAnOutputIndex() {
+        assertTrue(isEmptyVideoEosBuffer(0, true))
+        assertFalse(isEmptyVideoEosBuffer(0, false))
+        assertFalse(isEmptyVideoEosBuffer(12, true))
+    }
+
+    @Test
+    fun audioDecodeTimeoutScalesForLongExportsAndKeepsBounds() {
+        assertEquals(180_000L, audioDecodeTotalTimeoutMs(0.0))
+        assertEquals(180_000L, audioDecodeTotalTimeoutMs(60.0))
+        assertEquals(2_700_000L, audioDecodeTotalTimeoutMs(1_800.0))
+        assertEquals(5_400_000L, audioDecodeTotalTimeoutMs(3_600.0))
+        assertEquals(5_400_000L, audioDecodeTotalTimeoutMs(10_000.0))
+    }
+
+    @Test
+    fun zeroDurationPreviewAnalysisUsesTrackAwareTenMinuteCap() {
+        assertEquals(600.0, effectivePreviewAnalysisDurationSec(0.0, 1_800.0, 30.0), 0.0001)
+        assertEquals(300.0, effectivePreviewAnalysisDurationSec(0.0, 320.0, 20.0), 0.0001)
+        assertEquals(90.0, effectivePreviewAnalysisDurationSec(90.0, 320.0, 20.0), 0.0001)
+        assertEquals(0.0, effectivePreviewAnalysisDurationSec(0.0, 0.0, 0.0), 0.0001)
+        assertEquals(0.0, effectivePreviewAnalysisDurationSec(0.0, 0.0, 30.0), 0.0001)
+        assertFalse(shouldPadPreviewAfterDecoderEos(0.0))
+        assertFalse(shouldPadPreviewAfterDecoderEos(Double.NaN))
+        assertTrue(shouldPadPreviewAfterDecoderEos(1.0))
+        assertEquals(600L * ExactTimeline.AUDIO_SAMPLE_RATE, previewAnalysisMaxSamples())
+        assertEquals(previewAnalysisMaxSamples(), previewAnalysisMaxSamples())
     }
 
     @Test
@@ -633,13 +1137,43 @@ class NativeEngineTest {
     }
 
     @Test
-    fun hdrMissingOutputTransferUsesDecoderSdrRequestAsFallback() {
-        assertEquals(
-            HdrToneMapping.TRANSFER_SDR,
-            HdrToneMapping.resolveOutputTransfer(6, null, HdrToneMapping.TRANSFER_SDR)
+    fun manualQuarterTurnsRespectSurfaceTextureRotationAndYFlip() {
+        assertEquals(90f, resolveManualVideoRotation(90, false), 0f)
+        assertEquals(180f, resolveManualVideoRotation(180, false), 0f)
+        assertEquals(270f, resolveManualVideoRotation(270, false), 0f)
+
+        val surfaceYFlip = floatArrayOf(
+            1f, 0f, 0f, 0f,
+            0f, -1f, 0f, 0f,
+            0f, 0f, 1f, 0f,
+            0f, 1f, 0f, 1f
         )
-        assertEquals(6, HdrToneMapping.resolveOutputTransfer(6, null, null))
-        assertEquals(3, HdrToneMapping.resolveOutputTransfer(6, 3, null))
+        assertEquals(90f, resolveManualVideoRotation(90, surfaceYFlip), 0f)
+        assertEquals(270f, resolveManualVideoRotation(270, surfaceYFlip), 0f)
+
+        val surface90WithYFlip = floatArrayOf(
+            0f, 1f, 0f, 0f,
+            1f, 0f, 0f, 0f,
+            0f, 0f, 1f, 0f,
+            0f, 1f, 0f, 1f
+        )
+        val surface270WithYFlip = floatArrayOf(
+            0f, -1f, 0f, 0f,
+            -1f, 0f, 0f, 0f,
+            0f, 0f, 1f, 0f,
+            1f, 0f, 0f, 1f
+        )
+        assertEquals(0f, resolveManualVideoRotation(90, surface90WithYFlip), 0f)
+        assertEquals(0f, resolveManualVideoRotation(270, surface270WithYFlip), 0f)
+    }
+
+    @Test
+    fun hdrMissingOutputTransferDoesNotTreatAnEchoedRequestAsConfirmedSdr() {
+        assertEquals(
+            6,
+            HdrToneMapping.resolveOutputTransfer(6, null)
+        )
+        assertEquals(3, HdrToneMapping.resolveOutputTransfer(6, 3))
     }
 
     @Test
@@ -669,15 +1203,6 @@ class NativeEngineTest {
     }
 
     @Test
-    fun lrcBlurFastPathThresholdAndInterOpticalSizeCacheKeysAreStable() {
-        assertTrue(0.049f < LrcPerspectiveRenderer.BLUR_FAST_PATH_THRESHOLD)
-        assertTrue(0.05f >= LrcPerspectiveRenderer.BLUR_FAST_PATH_THRESHOLD)
-        assertEquals(140, InterFonts.cacheKey(14.01f))
-        assertEquals(140, InterFonts.cacheKey(14.04f))
-        assertEquals(141, InterFonts.cacheKey(14.06f))
-    }
-
-    @Test
     fun fxShortThreeSecondClipUsesTimelineOutroStartRatherThanRecomputing() {
         val timeline = ExactTimeline(
             ExportConfig(clipDurationSec = 3.0, fxIntroEnabled = true, fxOutroEnabled = true),
@@ -691,10 +1216,276 @@ class NativeEngineTest {
     }
 
     @Test
+    fun nonFiniteClipValuesAreSanitizedBeforePreviewConfigCreation() {
+        val nan = sanitizeClipTiming(Double.NaN, Double.NaN)
+        assertEquals(0.0, nan.clipStartSec, 0.0)
+        assertEquals(0.0, nan.clipDurationSec, 0.0)
+        val infinite = sanitizeClipTiming(Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY)
+        assertEquals(0.0, infinite.clipStartSec, 0.0)
+        assertEquals(0.0, infinite.clipDurationSec, 0.0)
+        val finite = sanitizeClipTiming(-5.0, 30.0)
+        assertEquals(0.0, finite.clipStartSec, 0.0)
+        assertEquals(30.0, finite.clipDurationSec, 0.0)
+    }
+
+    @Test
+    fun backgroundVideoMaxEdgeKeepsExportQualityAndOptionalHtmlParitySize() {
+        assertEquals(768, BackgroundVideoDecodeConfig.resolveOfflineMaxEdge(false, true))
+        assertEquals(768, BackgroundVideoDecodeConfig.resolveOfflineMaxEdge(true, false))
+        assertEquals(384, BackgroundVideoDecodeConfig.resolveOfflineMaxEdge(true, true))
+    }
+
+    @Test
+    fun lrcShadowRasterCanBeForcedToFullResolutionForParityCapture() {
+        assertEquals(0.5f, lrcShadowRasterScale(3f), 0f)
+        assertEquals(1f, lrcShadowRasterScale(3f, parityCaptureFullResolution = true), 0f)
+        assertEquals(1f, lrcShadowRasterScale(2f, parityCaptureFullResolution = true), 0f)
+    }
+
+    @Test
+    fun sharedPcmDecodeGuardDetectsInactivityAndTotalTimeout() {
+        val guard = PcmDecodeTimeoutGuard(
+            totalTimeoutMs = 20_000L,
+            inactivityTimeoutMs = 5_000L,
+            startedAtMs = 1_000L
+        )
+        assertEquals(null, guard.failureMessage(2_000L))
+        assertTrue(guard.failureMessage(6_001L)?.contains("no progress") == true)
+        guard.markProgress(6_001L)
+        assertEquals(null, guard.failureMessage(6_002L))
+        assertTrue(guard.failureMessage(21_001L)?.contains("total processing time") == true)
+    }
+
+    @Test
+    fun playerLayoutComputesClassicAndLrcForAllRequiredOutputDimensions() {
+        val outputs = listOf(
+            Triple(720, 1280, VideoFormatMode.PORTRAIT_916) to 28.52912f,
+            Triple(1080, 1920, VideoFormatMode.PORTRAIT_916) to 42.79368f,
+            Triple(1280, 720, VideoFormatMode.LANDSCAPE_169) to 25.8784f,
+            Triple(1920, 1080, VideoFormatMode.LANDSCAPE_169) to 38.8176f
+        )
+        for ((output, expectedPadX) in outputs) {
+            val (width, height, mode) = output
+            val classic = PlayerLayout.computeClassic(width, height, mode)
+            assertEquals("$width x $height volume padding", expectedPadX, classic.volPadX, 0.005f)
+            assertTrue(classic.cssScale > 0f)
+            assertTrue(classic.volPadX > 0f)
+            val cssWidth = width / classic.cssScale
+            val cssHeight = height / classic.cssScale
+            if (mode == VideoFormatMode.PORTRAIT_916) {
+                val stageWidth = minOf(cssWidth, cssHeight * 9f / 16f)
+                val stageInnerWidth = stageWidth * 0.89f
+                val cardWidth = classicPortraitCardWidth(stageInnerWidth)
+                val artSize = classicPortraitArtSize(cardWidth)
+                assertEquals(
+                    "$width x $height portrait art aspect (height=${artSize.height}, width=${artSize.width})",
+                    0.90f,
+                    artSize.height / artSize.width,
+                    0.0001f
+                )
+                assertEquals(minOf(stageInnerWidth * 0.90f, 440f), cardWidth, 0.001f)
+            } else {
+                val stageWidth = minOf(cssWidth, cssHeight * 16f / 9f)
+                val stageInnerWidth = stageWidth * 0.91f
+                val cardWidth = minOf(stageInnerWidth, minOf(1420f, (cssHeight - 24f) * 2.08f))
+                val cardHeight = classicLandscapeCardHeight(cardWidth)
+                assertEquals(2.08f, cardWidth / cardHeight, 0.0001f)
+            }
+            val lrc = PlayerLayout.computeLrc(width, height, mode, lyricRowCount = 4)
+            assertTrue(lrc.lyricZoneWidth > 0f)
+            assertTrue(lrc.lyricLineHeight > 0f)
+            assertTrue(lrc.eqPillW > 0f)
+        }
+    }
+
+    @Test
+    fun svgSkipArcSweepFlagsProduceConvexOuterCorners() {
+        fun midpointCross(startX: Float, startY: Float, endX: Float, endY: Float, arc: SvgArcGeometry): Float {
+            val angle = Math.toRadians((arc.startDegrees + arc.sweepDegrees * 0.5f).toDouble())
+            val midX = arc.centerX + kotlin.math.cos(angle).toFloat() * arc.radius
+            val midY = arc.centerY + kotlin.math.sin(angle).toFloat() * arc.radius
+            val dx = endX - startX
+            val dy = endY - startY
+            return dx * (midY - startY) - dy * (midX - startX)
+        }
+        val previousTop = svgArcGeometry(18.2f, 6.1f, 19.7f, 6.95f, 1f, sweepClockwise = true)
+        val nextTop = svgArcGeometry(5.8f, 6.1f, 4.3f, 6.95f, 1f, sweepClockwise = false)
+        val previousBottom = svgArcGeometry(19.7f, 17.05f, 18.2f, 17.9f, 1f, sweepClockwise = true)
+        val nextBottom = svgArcGeometry(4.3f, 17.05f, 5.8f, 17.9f, 1f, sweepClockwise = false)
+        assertTrue(previousTop.sweepDegrees > 0f)
+        assertTrue(previousBottom.sweepDegrees > 0f)
+        assertTrue(nextTop.sweepDegrees < 0f)
+        assertTrue(nextBottom.sweepDegrees < 0f)
+        assertTrue(midpointCross(18.2f, 6.1f, 19.7f, 6.95f, previousTop) < 0f)
+        assertTrue(midpointCross(5.8f, 6.1f, 4.3f, 6.95f, nextTop) > 0f)
+    }
+
+    @Test
+    fun muxInterleaveUsesRebasedVideoTimeRatherThanVendorAbsoluteOffset() {
+        val videoOrigin = 720_000L
+        val video = longArrayOf(720_000L, 736_666L, 753_333L)
+        val audio = longArrayOf(0L, 12_000L, 24_000L, 36_000L)
+        val ordered = buildList {
+            var v = 0
+            var a = 0
+            while (v < video.size || a < audio.size) {
+                val vTime = if (v < video.size) rebaseMuxVideoPtsToOrigin(video[v], videoOrigin) else Long.MAX_VALUE
+                val aTime = if (a < audio.size) audio[a] else Long.MAX_VALUE
+                if (vTime <= aTime) add("v" to vTime).also { v++ }
+                else add("a" to aTime).also { a++ }
+            }
+        }
+        assertEquals(listOf("v", "a", "a", "v", "a", "v", "a"), ordered.map { it.first })
+        assertEquals(0L, ordered.first().second)
+    }
+
+    @Test
+    fun fullVbrDurationPassDoesNotSeekPastInitialDecodedPcmFrames() {
+        assertFalse(shouldSeekAudioClipStart(15_000_000L, skipInitialSeek = true))
+        assertTrue(shouldSeekAudioClipStart(15_000_000L, skipInitialSeek = false))
+        assertFalse(shouldSeekAudioClipStart(0L, skipInitialSeek = false))
+    }
+
+    @Test
+    fun muxStreamsTreatsNegativeSampleSizeAsEndOfTrackWithoutReadingPayload() {
+        val sampleSize = -1L
+        val videoDone = isMuxSampleEndOfTrack(sampleSize)
+        val audioDone = false
+        assertTrue(videoDone)
+        assertFalse(audioDone)
+        assertFalse(isMuxSampleSizeSafe(sampleSize))
+    }
+
+    @Test
+    fun decodedPcmDurationAccumulatesAcrossSampleRateChanges() {
+        val first = accumulateDecodedPcmDuration(0.0, 4_800, 48_000)
+        val total = accumulateDecodedPcmDuration(first, 9_600, 96_000)
+        assertEquals(0.1, first, 0.000001)
+        assertEquals(0.2, total, 0.000001)
+        assertTrue(shouldRewindAudioSeek(10_000_000L, 1_000_000L))
+        assertTrue(shouldRewindAudioSeek(10_000_000L, -1L))
+        assertFalse(shouldRewindAudioSeek(10_000_000L, 9_000_000L))
+        assertFalse(shouldRewindAudioSeek(0L, 0L))
+    }
+
+    @Test
+    fun explicitMp3ClipDecodesFromZeroButStopsAtRequestedPcmDuration() {
+        val policy = resolveAudioDecodePolicy(15.0, "audio/mpeg")
+
+        // MP3 must not seek into a VBR stream: clipStart=10s still decodes from 0:00.
+        assertTrue(policy.skipInitialSeek)
+        assertFalse(policy.measureFullTrackDuration)
+        assertFalse(shouldSeekAudioClipStart(10_000_000L, policy.skipInitialSeek))
+
+        val requestedSamples = 15L * ExactTimeline.AUDIO_SAMPLE_RATE
+        assertFalse(shouldStopAudioDecodeForClip(requestedSamples - 1L, requestedSamples, policy.measureFullTrackDuration))
+        assertTrue(shouldStopAudioDecodeForClip(requestedSamples, requestedSamples, policy.measureFullTrackDuration))
+        assertTrue(shouldStopAudioDecodeForClip(requestedSamples + 1L, requestedSamples, policy.measureFullTrackDuration))
+
+        val unknownDurationPolicy = resolveAudioDecodePolicy(0.0, "audio/mpeg")
+        assertTrue(unknownDurationPolicy.skipInitialSeek)
+        assertTrue(unknownDurationPolicy.measureFullTrackDuration)
+        assertFalse(shouldStopAudioDecodeForClip(requestedSamples, requestedSamples, unknownDurationPolicy.measureFullTrackDuration))
+    }
+
+    @Test
+    fun motionMathSharedEasingsPreserveEndpointsAndMidpoints() {
+        assertEquals(0.0, MotionMath.easeOutCubic(0.0), 0.0)
+        assertEquals(1.0, MotionMath.easeOutCubic(1.0), 0.0)
+        assertEquals(0.875, MotionMath.easeOutCubic(0.5), 0.000001)
+        assertEquals(0.125, MotionMath.easeInCubic(0.5), 0.000001)
+        assertEquals(0.5, MotionMath.easeInOutCubic(0.5), 0.000001)
+    }
+
+    @Test
     fun layoutScaleMatchesReferenceDimensions() {
         assertEquals(2f, PlayerLayout.cssScale(720, 1280), 0.0001f)
         assertEquals(2f, PlayerLayout.cssScale(1280, 720), 0.0001f)
         assertEquals(3f, PlayerLayout.cssScale(1080, 1920), 0.0001f)
         assertEquals(3f, PlayerLayout.cssScale(1920, 1080), 0.0001f)
     }
+    @Test
+    fun lrcDocumentPreservesEmptyTimestampWithoutCreatingLyricRows() {
+        val document = MediaParsers.parseLrcDocument(
+            "[00:00.00]Birinci cümlə\n[00:06.40]\n[00:10.50]İkinci cümlə".toByteArray(StandardCharsets.UTF_8)
+        )
+        assertEquals(listOf(0.0, 10.5), document.lyrics.map { it.timeSec })
+        assertEquals(listOf(6.4), document.blankMarkers)
+        assertTrue(document.musicNoteMarkers.isEmpty())
+        assertEquals(document.lyrics, MediaParsers.parseLrc(
+            "[00:00.00]Birinci cümlə\n[00:06.40]\n[00:10.50]İkinci cümlə".toByteArray(StandardCharsets.UTF_8)
+        ))
+    }
+
+    @Test
+    fun lrcMusicNoteRowIsStoredAsInstrumentalMarkerNotVisibleLyric() {
+        val document = MediaParsers.parseLrcDocument(
+            "[01:44.300]son misra\n[01:51.940]♪\n[02:10.940]növbəti misra"
+                .toByteArray(StandardCharsets.UTF_8)
+        )
+        assertEquals(listOf("son misra", "növbəti misra"), document.lyrics.map { it.text })
+        assertTrue(document.blankMarkers.isEmpty())
+        assertEquals(listOf(111.94), document.musicNoteMarkers)
+    }
+
+    @Test
+    fun onlyTheExactMusicNoteGlyphIsTreatedAsAnAnimationTrigger() {
+        val document = MediaParsers.parseLrcDocument(
+            "[00:04.00]♫".toByteArray(StandardCharsets.UTF_8)
+        )
+        assertEquals(listOf("♫"), document.lyrics.map { it.text })
+        assertTrue(document.musicNoteMarkers.isEmpty())
+    }
+
+    @Test
+    fun a11OnlyDisplaysForExplicitMusicNoteAtItsLrcTimeAndEndsAtNextLyric() {
+        val lines = listOf(
+            LyricLine(104.30, "son misra"),
+            LyricLine(130.94, "növbəti misra")
+        )
+        assertNull(findActiveA11MarkerWindow(lines, listOf(111.94), 111.939))
+        val active = findActiveA11MarkerWindow(lines, listOf(111.94), 111.94)
+        assertNotNull(active)
+        assertEquals(111.94, active!!.startSec, 0.000001)
+        assertEquals(130.94, active.endSec, 0.000001)
+        assertNull(findActiveA11MarkerWindow(lines, listOf(111.94), 130.94))
+    }
+
+    @Test
+    fun a11DoesNotRunForBlankLrcRowsOrUnmarkedSilence() {
+        val lines = listOf(LyricLine(0.0, "bir"), LyricLine(20.0, "iki"))
+        assertNull(findActiveA11MarkerWindow(lines, emptyList(), 10.0))
+        assertNull(findActiveA11MarkerWindow(lines, emptyList(), 19.0))
+    }
+
+    @Test
+    fun a11UsesTheLatestExplicitMarkerInsteadOfChoosingAnAutomaticGap() {
+        val lines = listOf(
+            LyricLine(0.0, "bir"),
+            LyricLine(20.0, "iki"),
+            LyricLine(35.0, "üç")
+        )
+        val active = findActiveA11MarkerWindow(lines, listOf(4.0, 30.0), 32.0)
+        assertNotNull(active)
+        assertEquals(30.0, active!!.startSec, 0.000001)
+        assertEquals(35.0, active.endSec, 0.000001)
+    }
+
+    @Test
+    fun a11MarkerEnvelopeFadesFromNoteMarkerToNextLyric() {
+        assertEquals(0.0, a11MarkerEnvelope(0.0, 4.0), 0.0)
+        assertTrue(a11MarkerEnvelope(0.12, 3.88) > 0.0)
+        assertEquals(1.0, a11MarkerEnvelope(1.0, 3.0), 0.000001)
+        assertEquals(1.0, a11MarkerEnvelope(1.0, Double.POSITIVE_INFINITY), 0.000001)
+        assertEquals(0.0, a11MarkerEnvelope(1.0, 0.0), 0.0)
+        assertTrue(a11MarkerEnvelope(1.0, 0.12) > 0.0)
+    }
+
+    @Test
+    fun a11TransitionProgressHasStableEndpoints() {
+        assertEquals(0.0, a11TransitionProgress(0.0), 0.0)
+        assertEquals(0.5, a11TransitionProgress(A11_TRANSITION_SECONDS * 0.5), 0.000001)
+        assertEquals(1.0, a11TransitionProgress(A11_TRANSITION_SECONDS), 0.0)
+    }
+
 }

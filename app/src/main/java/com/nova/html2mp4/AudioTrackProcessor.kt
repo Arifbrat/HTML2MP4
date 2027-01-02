@@ -1,7 +1,6 @@
 package com.nova.html2mp4
 
 import android.content.Context
-import android.media.AudioFormat
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaExtractor
@@ -35,7 +34,9 @@ data class EqFrame(
 data class AudioEncodeResult(
     val frameFeatures: List<EqFrame>,
     val sampleFrames: Long,
-    val encoderName: String
+    val encoderName: String,
+    val sourceDecodedDurationSec: Double,
+    val primingOffsetUs: Long
 )
 
 internal class PcmSampleHistory {
@@ -170,6 +171,47 @@ internal object AudioPcmMath {
  * encoder. PCM is streamed in bounded chunks and analysed using Web Audio
  * AnalyserNode-equivalent Blackman window FFT scaling.
  */
+private const val AUDIO_SOURCE_EOS_TIMEOUT_MS = 180_000L
+private const val AUDIO_SOURCE_MAX_TIMEOUT_MS = 5_400_000L
+
+internal fun audioDecodeTotalTimeoutMs(sequenceDurationSec: Double): Long {
+    val scaled = if (sequenceDurationSec.isFinite() && sequenceDurationSec > 0.0) {
+        (sequenceDurationSec * 1_500.0).toLong().coerceAtMost(AUDIO_SOURCE_MAX_TIMEOUT_MS)
+    } else AUDIO_SOURCE_EOS_TIMEOUT_MS
+    return max(AUDIO_SOURCE_EOS_TIMEOUT_MS, scaled)
+}
+
+internal data class AudioDecodePolicy(
+    val skipInitialSeek: Boolean,
+    val measureFullTrackDuration: Boolean
+)
+
+internal fun resolveAudioDecodePolicy(clipDurationSec: Double, mime: String): AudioDecodePolicy {
+    val measureFullTrackDuration = clipDurationSec <= 0.0
+    return AudioDecodePolicy(
+        skipInitialSeek = measureFullTrackDuration || mime.equals("audio/mpeg", ignoreCase = true),
+        measureFullTrackDuration = measureFullTrackDuration
+    )
+}
+
+internal fun shouldStopAudioDecodeForClip(
+    samplesQueued: Long,
+    totalAudioSamples: Long,
+    measureFullTrackDuration: Boolean
+): Boolean = !measureFullTrackDuration && samplesQueued >= totalAudioSamples
+
+internal fun shouldSeekAudioClipStart(
+    clipStartUs: Long,
+    skipInitialSeek: Boolean = false
+): Boolean = clipStartUs > 0L && !skipInitialSeek
+
+internal fun shouldRewindAudioSeek(clipStartUs: Long, landedSampleTimeUs: Long, toleranceUs: Long = 2_000_000L): Boolean =
+    clipStartUs > 0L && (landedSampleTimeUs < 0L || landedSampleTimeUs > clipStartUs ||
+        clipStartUs - landedSampleTimeUs > toleranceUs.coerceAtLeast(0L))
+
+internal fun accumulateDecodedPcmDuration(currentDurationSec: Double, decodedFrameCount: Int, decodedSampleRate: Int): Double =
+    currentDurationSec + decodedFrameCount.coerceAtLeast(0).toDouble() / decodedSampleRate.coerceAtLeast(1).toDouble()
+
 class AudioTrackProcessor(
     private val context: Context,
     private val timeline: ExactTimeline,
@@ -191,15 +233,13 @@ class AudioTrackProcessor(
         var encoderEos = false
         var sourceRate = ExactTimeline.AUDIO_SAMPLE_RATE
         var sourceChannels = ExactTimeline.AUDIO_CHANNELS
-        var pcmEncoding = AudioFormat.ENCODING_PCM_16BIT
         var selectedTrack = -1
         val analyser = FrameAnalyser()
-        val pcmHistory = PcmSampleHistory()
         val chunkPcm = ShortArray(PCM_CHUNK_FRAMES * ExactTimeline.AUDIO_CHANNELS)
 
         try {
             if (sourceUri.scheme == "file") {
-                extractor.setDataSource(sourceUri.path ?: throw IllegalArgumentException("Musiqi faylının yolu tapılmadı."))
+                extractor.setDataSource(resolveSelectedMediaFile(context, sourceUri).absolutePath)
             } else {
                 extractor.setDataSource(context, sourceUri, null)
             }
@@ -214,6 +254,7 @@ class AudioTrackProcessor(
             }
             require(selectedTrack >= 0) { "Seçilən faylda audio axını tapılmadı." }
             extractor.selectTrack(selectedTrack)
+            val pcmStream = PcmDecoderStream(sourceRate, sourceChannels)
             val sourceFormat = extractor.getTrackFormat(selectedTrack)
             val mime = sourceFormat.getString(MediaFormat.KEY_MIME)
                 ?: throw IllegalArgumentException("Audio MIME tipi müəyyən edilmədi.")
@@ -237,16 +278,51 @@ class AudioTrackProcessor(
 
             val decoderInfo = MediaCodec.BufferInfo()
             val encoderInfo = MediaCodec.BufferInfo()
+            val decodePolicy = resolveAudioDecodePolicy(timeline.config.clipDurationSec, mime)
+            val skipInitialSeek = decodePolicy.skipInitialSeek
+            val measureFullTrackDuration = decodePolicy.measureFullTrackDuration
+            if (mime.equals("audio/mpeg", ignoreCase = true) &&
+                timeline.safeClipStartSec > 0.0
+            ) {
+                Log.i(
+                    "HTML2MP4",
+                    "MP3 clip starts after zero: decoding from source start and trimming by decoded timestamps to avoid VBR seek-table drift."
+                )
+            }
+            val decodeGuard = PcmDecodeTimeoutGuard(totalTimeoutMs = audioDecodeTotalTimeoutMs(timeline.sequenceDurationSec), inactivityTimeoutMs = 60_000L)
             var lastEncodedAudioPts = -1L
             var primingOffsetUs = 0L
             var primingOffsetSet = false
-            var decoderCursorUs = Double.NaN
+            var totalDecodedDurationSec = 0.0
             val clipStartUs = (timeline.safeClipStartSec * 1_000_000.0).toLong()
-            runCatching {
-                extractor.seekTo(max(0L, clipStartUs - 500_000L), MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
-                if (clipStartUs > 0L && extractor.sampleTime > clipStartUs) {
-                    Log.w("HTML2MP4", "Audio seek landed after clip start; decoding from the beginning to protect VBR timing")
-                    extractor.seekTo(0L, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            if (shouldSeekAudioClipStart(clipStartUs, skipInitialSeek)) {
+                try {
+                    extractor.seekTo(
+                        max(0L, clipStartUs - 500_000L),
+                        MediaExtractor.SEEK_TO_PREVIOUS_SYNC
+                    )
+                    if (shouldRewindAudioSeek(clipStartUs, extractor.sampleTime)) {
+                        Log.w(
+                            "HTML2MP4",
+                            "Audio seek landed after clip start; decoding from the beginning to protect VBR timing."
+                        )
+                        extractor.seekTo(0L, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                    }
+                } catch (seekError: RuntimeException) {
+                    Log.w(
+                        "HTML2MP4",
+                        "Audio seek to clip start failed; retrying from the beginning to preserve clip timing.",
+                        seekError
+                    )
+                    try {
+                        extractor.seekTo(0L, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                    } catch (rewindError: RuntimeException) {
+                        seekError.addSuppressed(rewindError)
+                        throw IOException(
+                            "Audio source could not be rewound safely for the selected clip.",
+                            seekError
+                        )
+                    }
                 }
             }
 
@@ -294,6 +370,14 @@ class AudioTrackProcessor(
                                         -encoderInfo.presentationTimeUs
                                     } else 0L
                                     primingOffsetSet = true
+                                    if (primingOffsetUs > 0L) {
+                                        Log.w(
+                                            "HTML2MP4",
+                                            "AAC negative encoder PTS shifted to zero by " +
+                                                String.format(java.util.Locale.US, "%.3f ms", primingOffsetUs / 1_000.0) +
+                                                "; MediaMuxer cannot write custom elst edit lists, so hardware A/V sync must be verified."
+                                        )
+                                    }
                                 }
                                 val adjustedPts = encoderInfo.presentationTimeUs + primingOffsetUs
                                 val pts = if (adjustedPts <= lastEncodedAudioPts) {
@@ -301,7 +385,7 @@ class AudioTrackProcessor(
                                 } else adjustedPts.coerceAtLeast(0L)
                                 lastEncodedAudioPts = pts
                                 val info = MediaCodec.BufferInfo().apply {
-                                    set(0, encoderInfo.size, pts, encoderInfo.flags)
+                                    set(0, encoderInfo.size, pts, encoderInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM.inv())
                                 }
                                 muxer!!.writeSampleData(audioTrackIndex, encoded, info)
                             }
@@ -339,8 +423,7 @@ class AudioTrackProcessor(
                     input.clear()
                     val capacitySamples = (input.remaining() / 2) and -2
                     val remainingSamples = count - sampleOffset
-                    val requestedSamples = min(capacitySamples, remainingSamples)
-                    val copySamples = if (requestedSamples < remainingSamples) requestedSamples and -2 else requestedSamples
+                    val copySamples = min(capacitySamples, remainingSamples)
                     val byteCount = copySamples * 2
                     input.order(ByteOrder.LITTLE_ENDIAN)
                     for (i in 0 until copySamples) input.putShort(pcm[sampleOffset + i])
@@ -356,50 +439,19 @@ class AudioTrackProcessor(
             fun processDecodedBuffer(buffer: ByteBuffer, info: MediaCodec.BufferInfo) {
                 if (cancelled()) throw CancellationException("İxrac ləğv edildi.")
                 if (info.size <= 0) return
-                val fmt = decoder!!.outputFormat
-                sourceRate = fmt.intOr(MediaFormat.KEY_SAMPLE_RATE, sourceRate).coerceAtLeast(1)
-                sourceChannels = fmt.intOr(MediaFormat.KEY_CHANNEL_COUNT, sourceChannels).coerceIn(1, 8)
-                pcmEncoding = fmt.intOr(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
-                require(pcmEncoding == AudioFormat.ENCODING_PCM_16BIT || pcmEncoding == AudioFormat.ENCODING_PCM_FLOAT) {
-                    "Audio decoder dəstəklənməyən PCM formatı qaytardı: $pcmEncoding"
-                }
-                val bytesPerSample = if (pcmEncoding == AudioFormat.ENCODING_PCM_FLOAT) 4 else 2
-                val bytesPerFrame = sourceChannels * bytesPerSample
-                val framesInBuffer = info.size / bytesPerFrame
-                if (framesInBuffer <= 0) return
-
-                val bufferEndLimit = info.offset + info.size
-                val bufferStartUs = AudioPcmMath.adjustBufferStartUs(
-                    info.presentationTimeUs, decoderCursorUs, sourceRate
+                val decoded = pcmStream.decode(buffer, info, decoder!!.outputFormat) ?: return
+                val bufferStartUs = decoded.startUs
+                val bufferEndUs = decoded.endUs
+                totalDecodedDurationSec = accumulateDecodedPcmDuration(
+                    totalDecodedDurationSec, decoded.frameCount, decoded.sampleRate
                 )
-                val bufferEndUs = bufferStartUs + framesInBuffer.toDouble() * 1_000_000.0 / sourceRate
-                if (decoderCursorUs.isFinite() && bufferStartUs == decoderCursorUs &&
-                    info.presentationTimeUs.toDouble() < decoderCursorUs - 500_000.0 / sourceRate
-                ) {
-                    Log.w("HTML2MP4", "Audio decoder PTS overlaps the expected cursor by more than half a source frame; clamped without adding a frame.")
-                }
-                decoderCursorUs = AudioPcmMath.advanceCursorUs(decoderCursorUs, bufferEndUs)
-                if (bufferEndUs <= clipStartUs.toDouble()) return
 
-                buffer.order(ByteOrder.LITTLE_ENDIAN)
+                if (shouldSkipPcmBufferBeforeClip(bufferEndUs, clipStartUs)) {
+                    decoded.captureHistory()
+                    return
+                }
+
                 var written = 0
-
-                fun readChannel(frame: Int, channel: Int): Float {
-                    val base = info.offset + frame * bytesPerFrame
-                    val byteIndex = base + channel.coerceIn(0, sourceChannels - 1) * bytesPerSample
-                    if (byteIndex + bytesPerSample > bufferEndLimit) return 0f
-                    return if (pcmEncoding == AudioFormat.ENCODING_PCM_FLOAT) {
-                        val value = buffer.getFloat(byteIndex)
-                        if (value.isFinite()) value.coerceIn(-1f, 1f) else 0f
-                    } else {
-                        buffer.getShort(byteIndex).toFloat() / 32768f
-                    }
-                }
-
-                fun readStereo(frame: Int, right: Boolean): Float =
-                    AudioPcmMath.foldDownStereo(sourceChannels, right) { channel ->
-                        readChannel(frame, channel)
-                    }
 
                 fun flushChunk() {
                     if (written > 0) {
@@ -417,39 +469,46 @@ class AudioTrackProcessor(
                     val sourceTimeUs = clipStartUs.toDouble() + sequenceTimeUs
                     if (sourceTimeUs >= bufferEndUs) break
 
-                    if (sourceTimeUs < bufferStartUs.toDouble()) {
-                        // Timestamp gaps in the source stream become digital silence.
+                    if (sourceTimeUs < bufferStartUs) {
+                        // Timestamp gaps are digital silence and are not active audio.
                         chunkPcm[written++] = 0
                         chunkPcm[written++] = 0
-                        analyser.accept(0f, active = true)
+                        analyser.accept(
+                            0f,
+                            active = isPcmSampleActive(timestampGap = true, silentTail = false)
+                        )
                     } else {
-                        val sourcePosition = (sourceTimeUs - bufferStartUs) * sourceRate / 1_000_000.0
+                        val sourcePosition = (sourceTimeUs - bufferStartUs) * decoded.sampleRate / 1_000_000.0
                         val sequenceTime = nextOutputSampleFrame.toDouble() / ExactTimeline.AUDIO_SAMPLE_RATE
                         val gain = timeline.audioGainAt(sequenceTime)
                         var mono = 0f
                         for (channel in 0..1) {
-                            val raw = AudioPcmMath.resample(
-                                sourcePosition, framesInBuffer, sourceRate,
-                                pcmHistory.samplesForChannel(channel)
-                            ) { frame -> readStereo(frame, channel == 1) }.coerceIn(-1f, 1f)
+                            val raw = decoded.resample(sourcePosition, right = channel == 1).coerceIn(-1f, 1f)
                             mono += raw
                             val value = (raw * gain).coerceIn(-1f, 1f)
                             chunkPcm[written++] = (value * 32767f).roundToInt().toShort()
                         }
-                        analyser.accept(mono * 0.5f, active = !timeline.isSilentTail(sequenceTime))
+                        analyser.accept(
+                            mono * 0.5f,
+                            active = isPcmSampleActive(
+                                timestampGap = false,
+                                silentTail = timeline.isSilentTail(sequenceTime)
+                            )
+                        )
                     }
                     nextOutputSampleFrame++
                     if (written >= chunkPcm.size) flushChunk()
                 }
                 flushChunk()
-                pcmHistory.capture(framesInBuffer) { frame, channel ->
-                    readStereo(frame, channel == 1)
-                }
+                decoded.captureHistory()
             }
 
             val inputBufferTimeoutUs = 10_000L
             while (!decoderEos) {
                 if (cancelled()) throw CancellationException("İxrac ləğv edildi.")
+                decodeGuard.failureMessage()?.let {
+                    throw IOException("Audio decoder cavab vermədi: $it")
+                }
                 var didWork = false
                 val inputIndex = if (!inputEos) {
                     decoder!!.dequeueInputBuffer(inputBufferTimeoutUs)
@@ -466,6 +525,7 @@ class AudioTrackProcessor(
                         decoder.queueInputBuffer(inputIndex, 0, size, extractor.sampleTime.coerceAtLeast(0L), 0)
                         extractor.advance()
                     }
+                    decodeGuard.markProgress()
                     didWork = true
                 }
 
@@ -474,10 +534,9 @@ class AudioTrackProcessor(
                     when {
                         outputIndex == MediaCodec.INFO_TRY_AGAIN_LATER -> break
                         outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                            val outFormat = decoder.outputFormat
-                            sourceRate = outFormat.intOr(MediaFormat.KEY_SAMPLE_RATE, sourceRate)
-                            sourceChannels = outFormat.intOr(MediaFormat.KEY_CHANNEL_COUNT, sourceChannels)
-                            pcmEncoding = outFormat.intOr(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
+                            // PcmDecoderStream refreshes format values from decoder.outputFormat
+                            // for every decoded output buffer.
+                            decodeGuard.markProgress()
                             didWork = true
                         }
                         outputIndex >= 0 -> {
@@ -486,6 +545,7 @@ class AudioTrackProcessor(
                             val eos = decoderInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
                             decoder.releaseOutputBuffer(outputIndex, false)
                             if (eos) decoderEos = true
+                            decodeGuard.markProgress()
                             didWork = true
                         }
                         else -> break
@@ -493,7 +553,14 @@ class AudioTrackProcessor(
                 }
                 drainEncoder(false)
                 if (!didWork) Thread.sleep(2)
-                if (samplesQueued >= timeline.totalAudioSamples) decoderEos = true
+                // Explicit clips stop as soon as their requested PCM has been queued.
+                // Only an unspecified duration scans to source EOS for a full-track measurement.
+                if (shouldStopAudioDecodeForClip(
+                        samplesQueued, timeline.totalAudioSamples, measureFullTrackDuration
+                    )
+                ) {
+                    decoderEos = true
+                }
             }
 
             // When the clip outlasts the audio file, keep timeline duration stable with digital silence.
@@ -502,7 +569,7 @@ class AudioTrackProcessor(
                 val countFrames = min(PCM_CHUNK_FRAMES.toLong(), timeline.totalAudioSamples - samplesQueued).toInt()
                 val sampleCount = countFrames * ExactTimeline.AUDIO_CHANNELS
                 java.util.Arrays.fill(chunkPcm, 0, sampleCount, 0.toShort())
-                repeat(countFrames) { analyser.accept(0f, active = false) }
+                repeat(countFrames) { analyser.accept(0f, active = isPcmSampleActive(timestampGap = true, silentTail = false)) }
                 queuePcm(chunkPcm, sampleCount)
                 features.addAll(analyser.drainFrames())
                 onProgress(samplesQueued, timeline.totalAudioSamples)
@@ -528,7 +595,13 @@ class AudioTrackProcessor(
             check(muxerStarted) { "AAC encoder audio track yaratmadı." }
             muxer.stop()
             muxerStarted = false
-            return AudioEncodeResult(features.take(timeline.totalFrames), samplesQueued, encoder.name)
+            return AudioEncodeResult(
+                frameFeatures = features.take(timeline.totalFrames),
+                sampleFrames = samplesQueued,
+                encoderName = encoder.name,
+                sourceDecodedDurationSec = totalDecodedDurationSec,
+                primingOffsetUs = primingOffsetUs
+            )
         } finally {
             runCatching { decoder?.stop() }
             runCatching { decoder?.release() }

@@ -59,14 +59,24 @@ internal fun backgroundVideoFrameSlotUs(
  * Call initializeGl() only after the export/preview EGL context is current, and
  * releaseGl() before that context is destroyed.
  */
+internal object BackgroundVideoDecodeConfig {
+    const val HTML_PARITY_MAX_EDGE = 384
+    const val OFFLINE_EXPORT_MAX_EDGE = 768
+
+    fun resolveOfflineMaxEdge(isDebuggable: Boolean, useHtmlParityEdge: Boolean): Int =
+        if (isDebuggable && useHtmlParityEdge) HTML_PARITY_MAX_EDGE else OFFLINE_EXPORT_MAX_EDGE
+}
+
+internal fun isEmptyVideoEosBuffer(size: Int, eos: Boolean): Boolean = size == 0 && eos
+
 class BgVideoFrameReader(
     context: Context,
     private val uri: Uri,
-    private val maxEdge: Int = 384,
+    private val maxEdge: Int = BackgroundVideoDecodeConfig.HTML_PARITY_MAX_EDGE,
     private val isOfflineExport: Boolean = false
 ) : AutoCloseable {
     private val appContext = context.applicationContext
-    private val retriever = MediaMetadataRetriever()
+    private var retriever: MediaMetadataRetriever? = null
     val durationSec: Double
     private val rotation: Int
 
@@ -75,6 +85,8 @@ class BgVideoFrameReader(
     private var decoderSurface: Surface? = null
     private var surfaceTexture: SurfaceTexture? = null
     private var frameThread: HandlerThread? = null
+    private var frameListenerHandler: Handler? = null
+    private var frameGeneration = 0L
     private var externalTexture = 0
     private var fboTexture = 0
     private var framebuffer = 0
@@ -106,21 +118,28 @@ class BgVideoFrameReader(
     private var cachedSlot = Long.MIN_VALUE
     private var consecutiveFrameFailures = 0
     private var fallbackWarningLogged = false
+    private var fallbackFailureLogged = false
     private var cachedFallbackFrame: Bitmap? = null
     private var cachedFallbackSlot = Long.MIN_VALUE
     private var lastFallbackQueryElapsed = 0L
 
     init {
         try {
-            if (uri.scheme == "file") retriever.setDataSource(uri.path ?: throw IllegalArgumentException("Fon videosunun yolu tapılmadı."))
-            else retriever.setDataSource(appContext, uri)
-            val metadataDuration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+            require(isAllowedMediaUriScheme(uri.scheme)) {
+                "Dəstəklənməyən video URI sxemi: ${uri.scheme}"
+            }
+            val initialRetriever = MediaMetadataRetriever()
+            retriever = initialRetriever
+            if (uri.scheme == "file") {
+                initialRetriever.setDataSource(resolveSelectedMediaFile(appContext, uri).absolutePath)
+            } else initialRetriever.setDataSource(appContext, uri)
+            val metadataDuration = initialRetriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                 ?.toDoubleOrNull()?.div(1000.0) ?: 0.0
             durationSec = if (metadataDuration > 0.0) metadataDuration else runCatching {
                 val durationExtractor = MediaExtractor()
                 try {
                     if (uri.scheme == "file") {
-                        durationExtractor.setDataSource(uri.path ?: throw IllegalArgumentException("Video yolu tapılmadı."))
+                        durationExtractor.setDataSource(resolveSelectedMediaFile(appContext, uri).absolutePath)
                     } else {
                         durationExtractor.setDataSource(appContext, uri, null)
                     }
@@ -138,11 +157,18 @@ class BgVideoFrameReader(
                 } finally {
                     durationExtractor.release()
                 }
+            }.onFailure {
+                Log.w(
+                    "HTML2MP4",
+                    "Background video duration metadata and extractor probes failed; video frames will be disabled.",
+                    it
+                )
             }.getOrDefault(0.0)
-            rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
+            rotation = initialRetriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
                 ?.toIntOrNull()?.let { ((it % 360) + 360) % 360 } ?: 0
         } catch (error: Throwable) {
-            runCatching { retriever.release() }
+            retriever?.let { runCatching { it.release() } }
+            retriever = null
             throw error
         }
     }
@@ -159,8 +185,9 @@ class BgVideoFrameReader(
         try {
             val metadataExtractor = MediaExtractor()
             extractor = metadataExtractor
-            if (uri.scheme == "file") metadataExtractor.setDataSource(uri.path ?: throw IllegalArgumentException("Fon videosunun yolu tapılmadı."))
-            else metadataExtractor.setDataSource(appContext, uri, null)
+            if (uri.scheme == "file") {
+                metadataExtractor.setDataSource(resolveSelectedMediaFile(appContext, uri).absolutePath)
+            } else metadataExtractor.setDataSource(appContext, uri, null)
             for (i in 0 until metadataExtractor.trackCount) {
                 val format = metadataExtractor.getTrackFormat(i)
                 if (format.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true) {
@@ -211,16 +238,12 @@ class BgVideoFrameReader(
             val thread = HandlerThread("BgVideoFrameListener").apply { start() }
             frameThread = thread
             val listenerHandler = Handler(thread.looper)
+            frameListenerHandler = listenerHandler
 
             surfaceTexture = SurfaceTexture(externalTexture).apply {
                 setDefaultBufferSize(fboWidth, fboHeight)
-                setOnFrameAvailableListener({
-                    synchronized(frameLock) {
-                        frameAvailable = true
-                        frameLock.notifyAll()
-                    }
-                }, listenerHandler)
             }
+            installFrameAvailableListener()
             decoderSurface = Surface(surfaceTexture)
             if (sdrToneMapRequested) {
                 runCatching {
@@ -246,17 +269,15 @@ class BgVideoFrameReader(
                     MediaCodec.createDecoderByType(mime)
                 }
                 decoder = codec
-                sdrToneMapRequested = false
                 codec.configure(retryFormat, decoderSurface, null, 0)
             }
             codec.start()
-            if (sdrToneMapRequested) {
-                val acceptedRequest = runCatching {
-                    codec.inputFormat.getInteger(MediaFormat.KEY_COLOR_TRANSFER_REQUEST)
-                }.getOrNull()
-                sdrToneMapRequested = acceptedRequest == MediaFormat.COLOR_TRANSFER_SDR_VIDEO
-            }
+            // The decoder's actual KEY_COLOR_TRANSFER is authoritative. The echoed
+            // KEY_COLOR_TRANSFER_REQUEST is not used to make downstream tone-map decisions.
             updateDecodedColorInfo(runCatching { codec.outputFormat }.getOrNull())
+            // Hardware decoding is ready; the metadata retriever is now only needed by fallback.
+            retriever?.let { runCatching { it.release() } }
+            retriever = null
 
             fboTexture = IntArray(1).also { GLES30.glGenTextures(1, it, 0) }[0]
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, fboTexture)
@@ -343,7 +364,19 @@ class BgVideoFrameReader(
             return cachedFallbackFrame
         }
         lastFallbackQueryElapsed = now
-        val result = fallbackFrameAt(slot)
+        val result = try {
+            fallbackFrameAt(slot)
+        } catch (error: RuntimeException) {
+            if (!fallbackFailureLogged) {
+                Log.w(
+                    "HTML2MP4",
+                    "MediaMetadataRetriever background-frame fallback failed; retaining the last decoded frame.",
+                    error
+                )
+                fallbackFailureLogged = true
+            }
+            cachedFallbackFrame
+        }
         if (result != null) {
             cachedFallbackFrame?.takeIf { it !== result }?.recycle()
             cachedFallbackFrame = result
@@ -461,7 +494,10 @@ class BgVideoFrameReader(
                 out >= 0 -> {
                     val pts = normalizePts(info.presentationTimeUs)
                     val eos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
-                    if (info.size > 0 && pts <= targetUs) {
+                    if (isEmptyVideoEosBuffer(info.size, eos)) {
+                        outputEos = true
+                        codec.releaseOutputBuffer(out, false)
+                    } else if (info.size > 0 && pts <= targetUs) {
                         codec.releaseOutputBuffer(out, true)
                         awaitFrame()
                         surfaceTexture?.updateTexImage()
@@ -508,21 +544,14 @@ class BgVideoFrameReader(
                 runCatching { it.getInteger(MediaFormat.KEY_COLOR_TRANSFER) }.getOrNull()
             } else null
         }
-        val inputTransferRequest = decoder?.let { codec ->
-            runCatching {
-                if (codec.inputFormat.containsKey(MediaFormat.KEY_COLOR_TRANSFER_REQUEST)) {
-                    codec.inputFormat.getInteger(MediaFormat.KEY_COLOR_TRANSFER_REQUEST)
-                } else null
-            }.getOrNull()
-        }
         val resolvedOutputTransfer = HdrToneMapping.resolveOutputTransfer(
-            sourceColorTransfer, outputTransfer, inputTransferRequest
+            sourceColorTransfer, outputTransfer
         )
         val outputStandard = format?.getIntegerOrNull(MediaFormat.KEY_COLOR_STANDARD)
         if (outputTransfer == null && HdrToneMapping.isHdrTransfer(sourceColorTransfer)) {
-            Log.w("HTML2MP4", "Decoder output format omitted COLOR_TRANSFER; using source metadata and accepted SDR request as fallback.")
+            Log.w("HTML2MP4", "Decoder output format omitted COLOR_TRANSFER; retaining source HDR metadata and applying GLES tone mapping.")
         }
-        val toneMapRequestApplied = inputTransferRequest == MediaFormat.COLOR_TRANSFER_SDR_VIDEO
+        val toneMapRequestApplied = outputTransfer == MediaFormat.COLOR_TRANSFER_SDR_VIDEO
         toneMapTransfer = if (
             HdrToneMapping.shouldToneMap(sourceColorTransfer, resolvedOutputTransfer, toneMapRequestApplied)
         ) {
@@ -547,25 +576,78 @@ class BgVideoFrameReader(
         decodedUntilUs = -1L
         basePtsUs = null
         synchronized(frameLock) {
+            frameGeneration += 1L
             frameAvailable = false
         }
-        source.seekTo(0L, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
         codec.flush()
+        installFrameAvailableListener()
+        source.seekTo(0L, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+    }
+
+    private fun installFrameAvailableListener() {
+        val texture = surfaceTexture ?: return
+        val handler = frameListenerHandler ?: return
+        val generation = synchronized(frameLock) { frameGeneration }
+        texture.setOnFrameAvailableListener({
+            synchronized(frameLock) {
+                if (frameGeneration == generation) {
+                    frameAvailable = true
+                    frameLock.notifyAll()
+                }
+            }
+        }, handler)
+    }
+
+    private fun metadataRetriever(): MediaMetadataRetriever {
+        retriever?.let { return it }
+        val created = MediaMetadataRetriever()
+        try {
+            if (uri.scheme == "file") {
+                created.setDataSource(resolveSelectedMediaFile(appContext, uri).absolutePath)
+            } else {
+                created.setDataSource(appContext, uri)
+            }
+            retriever = created
+            return created
+        } catch (error: Throwable) {
+            runCatching { created.release() }
+            throw error
+        }
     }
 
     private fun fallbackFrameAt(slotUs: Long): Bitmap? {
-        val frame = retriever.getFrameAtTime(slotUs, MediaMetadataRetriever.OPTION_CLOSEST) ?: return cachedFallbackFrame
-        val rotated = if (rotation != 0) {
-            val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
-            Bitmap.createBitmap(frame, 0, 0, frame.width, frame.height, matrix, true)
-                .also { if (it !== frame) frame.recycle() }
-        } else frame
-        val ratio = min(1.0, maxEdge.toDouble() / max(rotated.width, rotated.height).toDouble())
-        val targetW = max(1, (rotated.width * ratio).roundToInt())
-        val targetH = max(1, (rotated.height * ratio).roundToInt())
-        return if (targetW != rotated.width || targetH != rotated.height) {
-            Bitmap.createScaledBitmap(rotated, targetW, targetH, true).also { if (it !== rotated) rotated.recycle() }
-        } else rotated
+        val frame = metadataRetriever().getFrameAtTime(slotUs, MediaMetadataRetriever.OPTION_CLOSEST)
+            ?: return cachedFallbackFrame
+        var working: Bitmap? = null
+        try {
+            val transformed = if (rotation != 0) {
+                val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
+                Bitmap.createBitmap(frame, 0, 0, frame.width, frame.height, matrix, true)
+            } else {
+                frame
+            }
+            working = transformed
+            if (transformed !== frame && !frame.isRecycled) frame.recycle()
+
+            val ratio = min(
+                1.0,
+                maxEdge.toDouble() / max(transformed.width, transformed.height).toDouble()
+            )
+            val targetW = max(1, (transformed.width * ratio).roundToInt())
+            val targetH = max(1, (transformed.height * ratio).roundToInt())
+            val output = if (targetW != transformed.width || targetH != transformed.height) {
+                Bitmap.createScaledBitmap(transformed, targetW, targetH, true)
+            } else {
+                transformed
+            }
+            working = output
+            if (output !== transformed && !transformed.isRecycled) transformed.recycle()
+            return output
+        } catch (error: Throwable) {
+            working?.let { if (!it.isRecycled) runCatching { it.recycle() } }
+            if (working !== frame && !frame.isRecycled) runCatching { frame.recycle() }
+            throw error
+        }
     }
 
     private fun findDecoder(mime: String): MediaCodecInfo? {
@@ -593,6 +675,11 @@ class BgVideoFrameReader(
             runCatching { thread.join(500L) }
         }
         frameThread = null
+        frameListenerHandler = null
+        synchronized(frameLock) {
+            frameGeneration += 1L
+            frameAvailable = false
+        }
         runCatching { extractor?.release() }
         extractor = null
     }
@@ -626,37 +713,53 @@ class BgVideoFrameReader(
         cachedFallbackSlot = Long.MIN_VALUE
         cachedSlot = Long.MIN_VALUE
         releaseDecoder()
-        runCatching { retriever.release() }
+        retriever?.let { runCatching { it.release() } }
+        retriever = null
     }
 
     private fun link(vertex: String, fragment: String): Int {
-        val vs = compile(GLES30.GL_VERTEX_SHADER, vertex)
-        val fs = compile(GLES30.GL_FRAGMENT_SHADER, fragment)
-        val id = GLES30.glCreateProgram()
-        GLES30.glAttachShader(id, vs)
-        GLES30.glAttachShader(id, fs)
-        GLES30.glLinkProgram(id)
-        val status = IntArray(1)
-        GLES30.glGetProgramiv(id, GLES30.GL_LINK_STATUS, status, 0)
-        val log = GLES30.glGetProgramInfoLog(id)
-        GLES30.glDeleteShader(vs)
-        GLES30.glDeleteShader(fs)
-        check(status[0] == GLES30.GL_TRUE) { "Background OES shader link xətası: $log" }
-        return id
+        var vertexShader = 0
+        var fragmentShader = 0
+        var programId = 0
+        try {
+            vertexShader = compile(GLES30.GL_VERTEX_SHADER, vertex)
+            fragmentShader = compile(GLES30.GL_FRAGMENT_SHADER, fragment)
+            programId = GLES30.glCreateProgram()
+            check(programId != 0) { "Background OES shader program allocation failed." }
+            GLES30.glAttachShader(programId, vertexShader)
+            GLES30.glAttachShader(programId, fragmentShader)
+            GLES30.glLinkProgram(programId)
+            val status = IntArray(1)
+            GLES30.glGetProgramiv(programId, GLES30.GL_LINK_STATUS, status, 0)
+            val log = GLES30.glGetProgramInfoLog(programId)
+            check(status[0] == GLES30.GL_TRUE) { "Background OES shader link xətası: $log" }
+            return programId
+        } catch (error: Throwable) {
+            if (programId != 0) runCatching { GLES30.glDeleteProgram(programId) }
+            throw error
+        } finally {
+            if (vertexShader != 0) runCatching { GLES30.glDeleteShader(vertexShader) }
+            if (fragmentShader != 0) runCatching { GLES30.glDeleteShader(fragmentShader) }
+        }
     }
 
     private fun compile(type: Int, source: String): Int {
-        val id = GLES30.glCreateShader(type)
-        GLES30.glShaderSource(id, source)
-        GLES30.glCompileShader(id)
-        val status = IntArray(1)
-        GLES30.glGetShaderiv(id, GLES30.GL_COMPILE_STATUS, status, 0)
-        val log = GLES30.glGetShaderInfoLog(id)
-        if (status[0] != GLES30.GL_TRUE) {
-            GLES30.glDeleteShader(id)
-            throw IllegalStateException("Background OES shader compile xətası: $log")
+        val shaderId = GLES30.glCreateShader(type)
+        check(shaderId != 0) { "Background OES shader allocation failed." }
+        try {
+            GLES30.glShaderSource(shaderId, source)
+            GLES30.glCompileShader(shaderId)
+            val status = IntArray(1)
+            GLES30.glGetShaderiv(shaderId, GLES30.GL_COMPILE_STATUS, status, 0)
+            val log = GLES30.glGetShaderInfoLog(shaderId)
+            check(status[0] == GLES30.GL_TRUE) {
+                "Background OES shader compile xətası: $log"
+            }
+            return shaderId
+        } catch (error: Throwable) {
+            runCatching { GLES30.glDeleteShader(shaderId) }
+            throw error
         }
-        return id
     }
 
     private fun MediaFormat.getIntegerOrNull(key: String): Int? =
@@ -672,7 +775,7 @@ class BgVideoFrameReader(
                 vUv = p[gl_VertexID] * 0.5 + 0.5;
             }"""
 
-        private const val FRAGMENT_SHADER = """#version 300 es
+        private val FRAGMENT_SHADER = """#version 300 es
             #extension GL_OES_EGL_image_external_essl3 : require
             precision highp float;
             uniform samplerExternalOES uVideo;
@@ -684,19 +787,19 @@ class BgVideoFrameReader(
             out vec4 outColor;
 
             float pqEotf(float value) {
-                const float m1 = 2610.0 / 16384.0;
-                const float m2 = 2523.0 / 32.0;
-                const float c1 = 3424.0 / 4096.0;
-                const float c2 = 2413.0 / 128.0;
-                const float c3 = 2392.0 / 128.0;
+                const float m1 = ${HdrToneMapping.PQ_M1};
+                const float m2 = ${HdrToneMapping.PQ_M2};
+                const float c1 = ${HdrToneMapping.PQ_C1};
+                const float c2 = ${HdrToneMapping.PQ_C2};
+                const float c3 = ${HdrToneMapping.PQ_C3};
                 float p = pow(clamp(value, 0.0, 1.0), 1.0 / m2);
                 return pow(max(p - c1, 0.0) / max(c2 - c3 * p, 1e-6), 1.0 / m1);
             }
 
             float hlgEotf(float value) {
-                const float a = 0.17883277;
-                const float b = 0.28466892;
-                const float c = 0.55991073;
+                const float a = ${HdrToneMapping.HLG_A};
+                const float b = ${HdrToneMapping.HLG_B};
+                const float c = ${HdrToneMapping.HLG_C};
                 float v = clamp(value, 0.0, 1.0);
                 return v <= 0.5
                     ? (v * v) / 3.0
@@ -739,7 +842,10 @@ class BgVideoFrameReader(
                     linear100Nit = vec3(
                         hlgEotf(encoded.r), hlgEotf(encoded.g), hlgEotf(encoded.b)
                     );
-                    float hlgLuma = dot(linear100Nit, vec3(0.2627, 0.6780, 0.0593));
+                    vec3 hlgLumaWeights = uToneMapStandard == 6
+                        ? vec3(${HdrToneMapping.REC2020_LUMA_R}, ${HdrToneMapping.REC2020_LUMA_G}, ${HdrToneMapping.REC2020_LUMA_B})
+                        : vec3(${HdrToneMapping.REC709_LUMA_R}, ${HdrToneMapping.REC709_LUMA_G}, ${HdrToneMapping.REC709_LUMA_B});
+                    float hlgLuma = dot(linear100Nit, hlgLumaWeights);
                     linear100Nit *= pow(max(hlgLuma, 1e-6), 0.2) * 10.0;
                 }
                 if (uToneMapStandard == 6) {

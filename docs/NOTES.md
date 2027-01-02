@@ -36,9 +36,9 @@ gradle --no-daemon assembleDebug
 
 For visual acceptance, render reference and native frames at the same resolution and timeline positions, then compare image diffs. Record remaining GPU, font-rasterization, codec and color-pipeline differences rather than claiming universal pixel identity.
 
-## Fallback intro compositing note
+Fallback intro (0–0.85s): when the FX intro is disabled, the native renderer keeps the selected image/video background binding, computes the LRC intro bounds from the artwork, metadata island and visible lyric zone (rather than the oversized portal rectangle), and composites the blurred overlay using the card blur radius.
 
-- When `fxIntroEnabled` is false (the 0–0.85 s fallback intro), the card, edge, shadow and overlay are not yet rendered and blurred together in one shared offscreen FBO. The native path still composes the GLES base scene and Canvas/LRC overlay passes separately. Blurring those layers together changes z-order and edge/shadow sampling, so this remains a separately calibrated visual task rather than an unverified refactor. A 1:1 claim is deferred until paired Chromium/native frame captures are compared.
+- When `fxIntroEnabled` is false (the 0–0.85 s fallback intro), the live ambient field remains on framebuffer 0 while the player-only scene is rendered into a transparent RGBA FBO. The LRC text and Canvas overlay are composited into that layer, blurred as one player layer, and blended back with premultiplied alpha. Classic control masks are drawn into the offscreen `sceneTargetFramebuffer[0]` by `drawControlBlurMasks(width, height, cssScale, classic, 1f, 0f)` before the player layer is composited, so fallback intro alpha and blur affect the controls too. During the 0–0.85s fallback, however, the dedicated 12px/14px control-blur targets are generated from the ambient-only backdrop rather than the card-composited scene, leaving a subtle ambient-only difference. This path is still **UNVERIFIED** until paired Chromium/native captures quantify edge, alpha and blur differences.
 
 ## Intentional HTML/native differences and platform limits
 
@@ -49,3 +49,10 @@ For visual acceptance, render reference and native frames at the same resolution
 - H.264 export uses the encoder's YUV 4:2:0 conversion and quantization. RGB Canvas/WebGL screenshots therefore cannot be expected to match the compressed decoded frame byte-for-byte, especially around thin text, saturated edges and gradients.
 - AAC encoder delay/padding is encoder-specific. API 30+ delay/padding keys are logged when exposed; the codec output format is passed through unchanged. Android `MediaMuxer` does not expose general edit-list (`elst`) control for trimming arbitrary priming samples, so the export does not invent a fixed trim value.
 - Chromium CSS filters, Skia blur masks and GLES sampling kernels are different implementations. Gaussian approximations can be calibrated against paired screenshots, but they are not guaranteed to rasterize identical edge pixels across Android GPU drivers and Chromium.
+
+
+## Audio clip timing and preview EQ tail
+
+- For MP3 (audio/mpeg) clips whose start is greater than zero, the native exporter deliberately decodes from the beginning and trims PCM using decoded presentation timestamps. MP3 Xing/VBRI seek tables can map a requested seek to a nearby but inaccurate time even when the extractor reports a plausible sync point; decoding from zero avoids depending on that table. Other audio formats retain the bounded sync seek with a 500 ms preroll and a 2 s landed-timestamp sanity check, falling back to the beginning when the seek is invalid or too far from the requested start. This prioritizes timing accuracy over MP3 export speed for non-zero clip starts.
+- When clipDurationSec is zero and container metadata also reports zero duration, export cannot safely size its video timeline before encoding. It therefore fails with an explicit request for a clip duration rather than guessing. With a positive explicit clip duration, timestamped decode and silence padding produce that exact timeline duration; decoder-measured duration reconciliation remains active for unknown/incorrect metadata.
+- Preview EQ analysis pads early decoder EOS with zero-energy samples through the requested analysis duration. Its trailing frames therefore settle to the same rest/silent-tail behaviour as offline export instead of ending early or leaving an incomplete feature list.

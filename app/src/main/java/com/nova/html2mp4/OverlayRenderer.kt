@@ -17,6 +17,99 @@ import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
 
+internal data class ClassicPortraitArtSize(val width: Float, val height: Float)
+
+internal fun classicPortraitCardWidth(stageInnerWidth: Float): Float =
+    min(stageInnerWidth * 0.90f, 440f)
+
+internal fun classicPortraitArtSize(cardWidth: Float): ClassicPortraitArtSize {
+    val cqw = cardWidth / 100f
+    val artWidth = cardWidth - 2f * (3f * cqw)
+    return ClassicPortraitArtSize(artWidth, artWidth * 0.90f)
+}
+
+internal fun classicLandscapeCardHeight(cardWidth: Float): Float = cardWidth / 2.08f
+
+internal data class SvgArcGeometry(
+    val centerX: Float,
+    val centerY: Float,
+    val radius: Float,
+    val startDegrees: Float,
+    val sweepDegrees: Float
+)
+
+internal fun svgArcGeometry(
+    startX: Float,
+    startY: Float,
+    endX: Float,
+    endY: Float,
+    radius: Float,
+    sweepClockwise: Boolean
+): SvgArcGeometry {
+    val dx = endX - startX
+    val dy = endY - startY
+    val chord = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat()
+    require(chord > 0.0001f) { "SVG arc endpoints must be different." }
+    val safeRadius = max(radius, chord * 0.5f)
+    val offset = kotlin.math.sqrt(max(0f, safeRadius * safeRadius - chord * chord * 0.25f))
+    val midX = (startX + endX) * 0.5f
+    val midY = (startY + endY) * 0.5f
+    val normalX = dy / chord
+    val normalY = -dx / chord
+
+    fun candidate(centerX: Float, centerY: Float): SvgArcGeometry {
+        val startAngle = Math.toDegrees(
+            kotlin.math.atan2((startY - centerY).toDouble(), (startX - centerX).toDouble())
+        ).toFloat()
+        val endAngle = Math.toDegrees(
+            kotlin.math.atan2((endY - centerY).toDouble(), (endX - centerX).toDouble())
+        ).toFloat()
+        val sweep = if (sweepClockwise) {
+            ((endAngle - startAngle) % 360f + 360f) % 360f
+        } else {
+            -(((startAngle - endAngle) % 360f + 360f) % 360f)
+        }
+        return SvgArcGeometry(centerX, centerY, safeRadius, startAngle, sweep)
+    }
+
+    val first = candidate(midX + normalX * offset, midY + normalY * offset)
+    val second = candidate(midX - normalX * offset, midY - normalY * offset)
+    return if (kotlin.math.abs(first.sweepDegrees) <= kotlin.math.abs(second.sweepDegrees)) first else second
+}
+
+private fun appendSvgArc(
+    path: Path,
+    startX: Float,
+    startY: Float,
+    endX: Float,
+    endY: Float,
+    radius: Float,
+    sweepClockwise: Boolean
+) {
+    val arc = svgArcGeometry(startX, startY, endX, endY, radius, sweepClockwise)
+    path.arcTo(
+        RectF(
+            arc.centerX - arc.radius,
+            arc.centerY - arc.radius,
+            arc.centerX + arc.radius,
+            arc.centerY + arc.radius
+        ),
+        arc.startDegrees,
+        arc.sweepDegrees,
+        false
+    )
+}
+
+internal fun rippleOutAlpha(progress: Double): Float {
+    val p = progress.takeIf { it.isFinite() }?.coerceIn(0.0, 1.0) ?: 0.0
+    val eased = if (p <= 0.12) {
+        ExactTimeline.cubicBezier(p / 0.12, 0.0, 0.0, 0.58, 1.0)
+    } else {
+        1.0 - ExactTimeline.cubicBezier((p - 0.12) / 0.88, 0.0, 0.0, 0.58, 1.0)
+    }
+    return (0.66 * eased).toFloat().coerceIn(0f, 0.66f)
+}
+
 internal fun cssBlurToSkiaRadius(cssBlur: Float, scale: Float = 1f): Float =
     max(0.1f, (0.5f * cssBlur * scale - 0.5f) / 0.57735f)
 
@@ -27,26 +120,66 @@ internal object TransportGlyphScale {
 
 internal object TransportGlyphTransition {
     private fun ease(progress: Double): Float =
-        ExactTimeline.cubicBezier(progress.coerceIn(0.0, 1.0), 0.25, 0.1, 0.25, 1.0).toFloat()
+        MotionMath.cubicBezier(progress, 0.25, 0.1, 0.25, 1.0)
 
-    private fun shouldAnimate(playingSmooth: Float, isSilentTail: Boolean): Boolean =
-        !isSilentTail && playingSmooth > 0.001f
+    private fun reverseTail(silentTailElapsedSec: Double, durationSec: Double): Float =
+        1f - ease(silentTailElapsedSec.coerceAtLeast(0.0) / durationSec)
 
-    fun playOpacity(timeSec: Double, playingSmooth: Float, isSilentTail: Boolean): Float =
-        if (!shouldAnimate(playingSmooth, isSilentTail)) 0f else ease(timeSec / 0.20)
+    private fun shouldAnimate(playingSmooth: Float): Boolean =
+        playingSmooth > 0.001f
 
-    fun playScale(timeSec: Double, playingSmooth: Float, isSilentTail: Boolean): Float =
-        if (!shouldAnimate(playingSmooth, isSilentTail)) 0f
-        else ExactTimeline.cubicBezier(
-            (timeSec / 0.26).coerceIn(0.0, 1.0),
-            0.22, 1.35, 0.36, 1.0, coerceY = false
-        ).toFloat()
+    fun playOpacity(
+        timeSec: Double,
+        playingSmooth: Float,
+        isSilentTail: Boolean,
+        silentTailElapsedSec: Double = 0.0
+    ): Float {
+        if (!shouldAnimate(playingSmooth)) return 0f
+        return if (isSilentTail) reverseTail(silentTailElapsedSec, 0.20)
+        else ease(timeSec / 0.20)
+    }
 
-    fun primaryFillGlow(timeSec: Double, playingSmooth: Float, isSilentTail: Boolean): Float =
-        if (!shouldAnimate(playingSmooth, isSilentTail)) 0f else ease(timeSec / 0.24)
+    fun playScale(
+        timeSec: Double,
+        playingSmooth: Float,
+        isSilentTail: Boolean,
+        silentTailElapsedSec: Double = 0.0
+    ): Float {
+        if (!shouldAnimate(playingSmooth)) return 0f
+        return if (isSilentTail) {
+            1f - ExactTimeline.cubicBezier(
+                (silentTailElapsedSec / 0.26).coerceIn(0.0, 1.0),
+                0.22, 1.35, 0.36, 1.0, coerceY = false
+            ).toFloat()
+        } else {
+            ExactTimeline.cubicBezier(
+                (timeSec / 0.26).coerceIn(0.0, 1.0),
+                0.22, 1.35, 0.36, 1.0, coerceY = false
+            ).toFloat()
+        }
+    }
 
-    fun primaryBorder(timeSec: Double, playingSmooth: Float, isSilentTail: Boolean): Float =
-        if (!shouldAnimate(playingSmooth, isSilentTail)) 0f else ease(timeSec / 0.26)
+    fun primaryFillGlow(
+        timeSec: Double,
+        playingSmooth: Float,
+        isSilentTail: Boolean,
+        silentTailElapsedSec: Double = 0.0
+    ): Float {
+        if (!shouldAnimate(playingSmooth)) return 0f
+        return if (isSilentTail) reverseTail(silentTailElapsedSec, 0.20)
+        else ease(timeSec / 0.24)
+    }
+
+    fun primaryBorder(
+        timeSec: Double,
+        playingSmooth: Float,
+        isSilentTail: Boolean,
+        silentTailElapsedSec: Double = 0.0
+    ): Float {
+        if (!shouldAnimate(playingSmooth)) return 0f
+        return if (isSilentTail) reverseTail(silentTailElapsedSec, 0.26)
+        else ease(timeSec / 0.26)
+    }
 }
 
 internal fun interpolateArgb(from: Int, to: Int, fraction: Float): Int {
@@ -160,12 +293,13 @@ internal object PlayerLayout {
         if (portrait) {
             val stageW = min(cssW, cssH * 9f / 16f)
             val stageInnerW = stageW * 0.89f // padding: 0 5.5%
-            val cardW = min(stageInnerW * 0.90f, min(440f, (cssH - 28f) * 0.62f))
+            val cardW = classicPortraitCardWidth(stageInnerW)
             val cqw = cardW / 100f
 
             val artMargin = 3f * cqw
-            val artW = cardW - 2f * artMargin
-            val artH = artW / 0.90f
+            val artSize = classicPortraitArtSize(cardW)
+            val artW = artSize.width
+            val artH = artSize.height
 
             val infoPadTop = 6.2f * cqw
             val infoPadSide = 6.8f * cqw
@@ -198,7 +332,7 @@ internal object PlayerLayout {
             val transportMB = 6.6f * cqw
 
             val volH = 11.8f * cqw
-            val volPadX = 4.6f * cqw
+            val volPadX = 4.6f * cqw + 1f
             val volGap = 3.2f * cqw
             val volTrackH = if (cssW <= 560f) 7f else 8f
             val muteBtnW = 4.2f * cqw
@@ -277,7 +411,7 @@ internal object PlayerLayout {
         val stageW = min(cssW, cssH * 16f / 9f)
         val stageInnerW = stageW * 0.91f // padding: 0 4.5%
         val cardW = min(stageInnerW, min(1420f, (cssH - 24f) * 2.08f))
-        val cardH = cardW / 2.08f
+        val cardH = classicLandscapeCardHeight(cardW)
         val cqw = cardW / 100f
         val cardLeft = (cssW - cardW) * 0.5f
         val cardTop = (cssH - cardH) * 0.5f
@@ -323,7 +457,7 @@ internal object PlayerLayout {
         val transportMB = 4.35f * cqw
 
         val volH = 5.2f * cqw
-        val volPadX = 2.05f * cqw
+        val volPadX = 2.05f * cqw + 1f
         val volGap = 1.5f * cqw
         val volTrackH = if (cssW <= 560f) 7f else 8f
         val muteBtnW = 1.75f * cqw
@@ -572,7 +706,20 @@ class OverlayRenderer(context: Context) {
     private var fxBitmap: Bitmap? = null
     private var fxCanvas: Canvas? = null
     private var introDissolveBitmap: Bitmap? = null
-    private var introDissolveCacheKey: Int = 0
+    private data class IntroDissolveCacheKey(
+        val config: ExportConfig,
+        val width: Int,
+        val height: Int,
+        val accent: Int,
+        val accentBright: Int,
+        val accentCream: Int,
+        val portalLeft: Float,
+        val portalTop: Float,
+        val portalRight: Float,
+        val portalBottom: Float,
+        val portalRadius: Float
+    )
+    private var introDissolveCacheKey: IntroDissolveCacheKey? = null
     private var overlayBitmap: Bitmap? = null
     private var overlayCanvas: Canvas? = null
     private var accentCacheCover: Bitmap? = null
@@ -593,10 +740,11 @@ class OverlayRenderer(context: Context) {
         suppressFx: Boolean = false,
         playingSmooth: Float? = null
     ): Bitmap {
+        val frameConfig = config.forRenderTarget(width, height)
         val bitmap = obtainOverlayBitmap(width, height)
         val canvas = overlayCanvas ?: Canvas(bitmap).also { overlayCanvas = it }
         canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
-        val palette = if (config.themeMode == ThemeMode.ARCTIC) {
+        val palette = if (frameConfig.themeMode == ThemeMode.ARCTIC) {
             AccentPalette.ARCTIC
         } else {
             val generation = cover.generationId
@@ -616,19 +764,29 @@ class OverlayRenderer(context: Context) {
         ).coerceIn(0f, 1f)
         val isSilentTail = timeline.isSilentTail(timeSec)
         val isPlaying = playbackProgress > 0.001f
-        val playMorphOpacity = TransportGlyphTransition.playOpacity(timeSec, playbackProgress, isSilentTail)
-        val playMorphScale = TransportGlyphTransition.playScale(timeSec, playbackProgress, isSilentTail)
-        val primaryFillGlow = TransportGlyphTransition.primaryFillGlow(timeSec, playbackProgress, isSilentTail)
-        val primaryBorder = TransportGlyphTransition.primaryBorder(timeSec, playbackProgress, isSilentTail)
+        val silentTailElapsedSec = if (isSilentTail) max(0.0, timeSec - timeline.availableMusicSec) else 0.0
+        val playMorphOpacity = TransportGlyphTransition.playOpacity(
+            timeSec, playbackProgress, isSilentTail, silentTailElapsedSec
+        )
+        val playMorphScale = TransportGlyphTransition.playScale(
+            timeSec, playbackProgress, isSilentTail, silentTailElapsedSec
+        )
+        val primaryFillGlow = TransportGlyphTransition.primaryFillGlow(
+            timeSec, playbackProgress, isSilentTail, silentTailElapsedSec
+        )
+        val primaryBorder = TransportGlyphTransition.primaryBorder(
+            timeSec, playbackProgress, isSilentTail, silentTailElapsedSec
+        )
 
-        val transform = if (showLiveIdle || suppressFx) {
+        val unifiedFallbackIntro = isUnifiedFallbackIntro(frameConfig.fxIntroEnabled, timeSec)
+        val transform = if (showLiveIdle || suppressFx || unifiedFallbackIntro) {
             StageTransform()
         } else {
-            fxRenderer.stageTransformAt(timeSec, config, timeline.sequenceDurationSec, timeline.outroStartAt)
+            fxRenderer.stageTransformAt(timeSec, frameConfig, timeline.sequenceDurationSec, timeline.outroStartAt, hasLrc = lrc)
         }
 
-        val classicLayout = if (!lrc) PlayerLayout.computeClassic(width, height, config.formatMode) else null
-        val lrcLayout = if (lrc) PlayerLayout.computeLrc(width, height, config.formatMode, lyricRowCount) else null
+        val classicLayout = if (!lrc) PlayerLayout.computeClassic(width, height, frameConfig.formatMode) else null
+        val lrcLayout = if (lrc) PlayerLayout.computeLrc(width, height, frameConfig.formatMode, lyricRowCount) else null
         val pivotX = classicLayout?.stageCenterX ?: lrcLayout!!.stageCenterX
         val pivotY = classicLayout?.stageCenterY ?: lrcLayout!!.stageCenterY
         val cssScale = classicLayout?.cssScale ?: lrcLayout!!.cssScale
@@ -647,12 +805,12 @@ class OverlayRenderer(context: Context) {
             canvas.translate(-pivotX, -pivotY)
             if (lrc) {
                 drawLrc(
-                    canvas, lrcLayout!!, config, timeSec, eq, isPlaying,
+                    canvas, lrcLayout!!, frameConfig, timeSec, eq, isPlaying,
                     primaryFillGlow, accent, accentBright
                 )
             } else {
                 drawClassic(
-                    canvas, classicLayout!!, config, timeSec, timeline, eq, isPlaying,
+                    canvas, classicLayout!!, frameConfig, timeSec, timeline, eq, isPlaying,
                     playMorphOpacity, playMorphScale, primaryFillGlow, primaryBorder,
                     accent, accentBright, accentCream
                 )
@@ -660,8 +818,14 @@ class OverlayRenderer(context: Context) {
             canvas.restoreToCount(savedLayer)
         }
 
+        if (timeSec >= ExactTimeline.INTRO_DUR + ExactTimeline.INTRO_DISSOLVE_DUR) {
+            introDissolveBitmap?.recycle()
+            introDissolveBitmap = null
+            introDissolveCacheKey = null
+        }
+
         if (!showLiveIdle && !suppressFx) {
-            if (config.fxIntroEnabled && timeSec < ExactTimeline.INTRO_DUR + ExactTimeline.INTRO_DISSOLVE_DUR) {
+            if (frameConfig.fxIntroEnabled && timeSec < ExactTimeline.INTRO_DUR + ExactTimeline.INTRO_DISSOLVE_DUR) {
                 val fx = obtainFxBitmap(width, height)
                 fx.eraseColor(Color.TRANSPARENT)
                 val basePortalRect = classicLayout?.cardRect ?: lrcLayout!!.portalRect
@@ -675,15 +839,26 @@ class OverlayRenderer(context: Context) {
                     pivotY + portalOffsetY + (basePortalRect.bottom - pivotY) * portalScale
                 )
                 val portalRad = basePortalRad * portalScale
-                val cacheKey = (((config.hashCode() * 31 + width) * 31 + height) * 31 +
-                    accent * 7 + accentBright * 3 + accentCream) * 31 + portalRect.hashCode()
+                val cacheKey = IntroDissolveCacheKey(
+                    config = frameConfig,
+                    width = width,
+                    height = height,
+                    accent = accent,
+                    accentBright = accentBright,
+                    accentCream = accentCream,
+                    portalLeft = portalRect.left,
+                    portalTop = portalRect.top,
+                    portalRight = portalRect.right,
+                    portalBottom = portalRect.bottom,
+                    portalRadius = portalRad
+                )
                 if (timeSec >= ExactTimeline.INTRO_DUR) {
                     if (introDissolveBitmap == null || introDissolveCacheKey != cacheKey) {
                         introDissolveBitmap?.recycle()
                         fx.eraseColor(Color.TRANSPARENT)
                         fxRenderer.drawIntro(
                             (fxCanvas ?: Canvas(fx).also { fxCanvas = it }),
-                            width, height, ExactTimeline.INTRO_DUR, config,
+                            width, height, ExactTimeline.INTRO_DUR, frameConfig,
                             accent, accentBright, accentCream, portalRect, portalRad
                         )
                         introDissolveBitmap = Bitmap.createBitmap(fx)
@@ -697,7 +872,7 @@ class OverlayRenderer(context: Context) {
                     fx.eraseColor(Color.TRANSPARENT)
                     fxRenderer.drawIntro(
                         (fxCanvas ?: Canvas(fx).also { fxCanvas = it }),
-                        width, height, timeSec, config,
+                        width, height, timeSec, frameConfig,
                         accent, accentBright, accentCream, portalRect, portalRad
                     )
                     val dissolve = timeline.introOpacity(timeSec)
@@ -705,11 +880,11 @@ class OverlayRenderer(context: Context) {
                     canvas.drawBitmap(fx, 0f, 0f, fxBitmapPaint)
                     fxBitmapPaint.alpha = 255
                 }
-            } else if (config.fxOutroEnabled && timeline.isOutroFrame(timeSec)) {
+            } else if (frameConfig.fxOutroEnabled && timeline.isOutroFrame(timeSec)) {
                 val fx = obtainFxBitmap(width, height)
                 fx.eraseColor(Color.TRANSPARENT)
                 fxRenderer.drawOutro(
-                    (fxCanvas ?: Canvas(fx).also { fxCanvas = it }), width, height, timeline.outroLocalTime(timeSec), config,
+                    (fxCanvas ?: Canvas(fx).also { fxCanvas = it }), width, height, timeline.outroLocalTime(timeSec), frameConfig,
                     accent, accentBright, accentCream
                 )
                 fxBitmapPaint.alpha = 255
@@ -719,8 +894,21 @@ class OverlayRenderer(context: Context) {
         return bitmap
     }
 
-    fun stageTransformAt(timeSec: Double, config: ExportConfig, timeline: ExactTimeline): StageTransform =
-        fxRenderer.stageTransformAt(timeSec, config, timeline.sequenceDurationSec, timeline.outroStartAt)
+    fun stageTransformAt(
+        timeSec: Double,
+        config: ExportConfig,
+        timeline: ExactTimeline,
+        hasLrc: Boolean = false,
+        width: Int? = null,
+        height: Int? = null
+    ): StageTransform {
+        val frameConfig = if (width != null && height != null) {
+            config.forRenderTarget(width, height)
+        } else config
+        return fxRenderer.stageTransformAt(
+            timeSec, frameConfig, timeline.sequenceDurationSec, timeline.outroStartAt, hasLrc
+        )
+    }
 
     fun clearAccentCache() {
         accentCacheCover = null
@@ -734,7 +922,7 @@ class OverlayRenderer(context: Context) {
         fxCanvas = null
         introDissolveBitmap?.recycle()
         introDissolveBitmap = null
-        introDissolveCacheKey = 0
+        introDissolveCacheKey = null
         overlayBitmap?.recycle()
         overlayBitmap = null
         overlayCanvas = null
@@ -816,7 +1004,7 @@ class OverlayRenderer(context: Context) {
         textPaint.isAntiAlias = true
         textPaint.isSubpixelText = true
         textPaint.textSize = layout.artistSize
-        textPaint.typeface = InterFonts.load(appContext, layout.artistSize).medium
+        textPaint.typeface = ReferenceFonts.load().medium
         textPaint.letterSpacing = -0.015f
         textPaint.color = Color.argb(209, 236, 242, 248) // rgba(236,242,248,.82)
         val artistDisplay = TextUtils.ellipsize(cfg.artist, textPaint, infoWidth, TextUtils.TruncateAt.END).toString()
@@ -922,7 +1110,7 @@ class OverlayRenderer(context: Context) {
         textPaint.isAntiAlias = true
         textPaint.isSubpixelText = true
         textPaint.textSize = layout.artistSize
-        textPaint.typeface = InterFonts.load(appContext, layout.artistSize).regular
+        textPaint.typeface = ReferenceFonts.load().regular
         textPaint.color = Color.argb(189, 232, 240, 248) // var(--muted) rgba(232,240,248,.74)
         val artistDisplay = TextUtils.ellipsize(cfg.artist, textPaint, textMaxW, TextUtils.TruncateAt.END).toString()
         val artistFm = textPaint.fontMetrics
@@ -957,7 +1145,7 @@ class OverlayRenderer(context: Context) {
         p.isSubpixelText = true
         p.color = Color.WHITE
         p.textSize = size
-        p.typeface = InterFonts.load(appContext, size).bold
+        p.typeface = ReferenceFonts.load().bold
         p.letterSpacing = letterSpacing
         p.textAlign = Paint.Align.LEFT
         if (withShadow) {
@@ -988,8 +1176,8 @@ class OverlayRenderer(context: Context) {
             else -> dist
         }
         val scrolling = phase >= 3.12 && phase < 3.0 + dur
-        val layerTop = baseline + fm.ascent - 18f * cssScale
-        val layerBottom = baseline + fm.descent + 18f * cssScale
+        val layerTop = baseline + fm.ascent - 27f * cssScale
+        val layerBottom = baseline + fm.descent + 27f * cssScale
         val clipLeft = x - 2f * cssScale
         val clipRight = x + maxWidth
         val layer = c.saveLayer(clipLeft, layerTop, clipRight, layerBottom, null)
@@ -1001,6 +1189,7 @@ class OverlayRenderer(context: Context) {
 
         val leftStop = if (scrolling) (if (isLrc) 0.05f else 0.035f) else 0f
         val rightStop = if (isLrc) 0.91f else 0.93f
+        marqueeMask.color = Color.WHITE
         marqueeMask.shader = if (scrolling) {
             LinearGradient(
                 clipLeft, 0f, clipRight, 0f,
@@ -1017,6 +1206,7 @@ class OverlayRenderer(context: Context) {
             )
         }
         c.drawRect(x - 2f * cssScale, layerTop, x + maxWidth, layerBottom, marqueeMask)
+        marqueeMask.color = Color.WHITE
         marqueeMask.shader = null
         c.restoreToCount(layer)
     }
@@ -1068,36 +1258,44 @@ class OverlayRenderer(context: Context) {
         // Hairline glass border
         p.style = Paint.Style.STROKE
         p.strokeWidth = max(0.8f, s)
-        p.color = if (playing) withAlpha(accentBright, 0.46) else Color.argb(66, 255, 255, 255)
+        val borderIdle = Color.argb(66, 255, 255, 255)
+        val borderActive = withAlpha(accentBright, 0.46)
+        p.color = interpolateArgb(borderIdle, borderActive, glowProgress)
         val borderInset = p.strokeWidth * 0.5f
         val borderRect = RectF(rect).apply { inset(borderInset, borderInset) }
-        c.drawRoundRect(borderRect, max(0f, radius - borderInset), max(0f, radius - borderInset), p)
+        val innerRadius = max(0f, radius - borderInset)
+        c.drawRoundRect(borderRect, innerRadius, innerRadius, p)
 
-        // Top specular inset line
-        val insetRect = RectF(borderRect)
-        p.shader = LinearGradient(
-            0f, insetRect.top, 0f, insetRect.top + 1.5f * s,
-            intArrayOf(Color.argb(if (playing) 71 else 66, 255, 255, 255), Color.TRANSPARENT),
-            null,
-            Shader.TileMode.CLAMP
-        )
-        c.drawRoundRect(insetRect, max(0f, radius - s), max(0f, radius - s), p)
-        p.shader = null
+        // A one-CSS-pixel specular strip clipped strictly to the inner border.
+        val highlightPath = Path().apply {
+            addRoundRect(borderRect, innerRadius, innerRadius, Path.Direction.CW)
+        }
+        c.save()
+        c.clipPath(highlightPath)
         p.style = Paint.Style.FILL
+        p.color = Color.WHITE
+        p.shader = LinearGradient(
+            0f, rect.top, 0f, rect.top + 2.5f * s,
+            intArrayOf(Color.argb(if (playing) 71 else 66, 255, 255, 255), Color.TRANSPARENT),
+            null, Shader.TileMode.CLAMP
+        )
+        c.drawRect(rect.left, rect.top, rect.right, rect.top + 2.5f * s, p)
+        p.color = Color.WHITE
+        p.shader = null
+        c.restore()
 
         // 5 symmetrical vertically centered bars with vertical gradient
         val innerH = (h - 2f * s) * 0.66f
         val cy = y + h * 0.5f
         val totalBarsW = barW * 5f + barGap * 4f
         var bx = x + (w - totalBarsW) * 0.5f
-        val barTopRef = cy - innerH * 0.5f
-        val barBotRef = cy + innerH * 0.5f
         for (i in 0 until 5) {
             val level = eq.bars.getOrElse(i) { 0.24f }.coerceIn(0.08f, 1f)
             val bh = max(2f * s, innerH * level)
             val barRect = RectF(bx, cy - bh * 0.5f, bx + barW, cy + bh * 0.5f)
+            p.color = Color.WHITE
             p.shader = LinearGradient(
-                0f, barTopRef, 0f, barBotRef,
+                0f, barRect.top, 0f, barRect.bottom,
                 intArrayOf(accentBright, accent),
                 null,
                 Shader.TileMode.CLAMP
@@ -1105,6 +1303,7 @@ class OverlayRenderer(context: Context) {
             p.setShadowLayer(cssBlurToSkiaRadius(7f, s), 0f, 0f, withAlpha(accent, 0.52))
             c.drawRoundRect(barRect, barW * 0.5f, barW * 0.5f, p)
             p.clearShadowLayer()
+            p.color = Color.WHITE
             p.shader = null
             bx += barW + barGap
         }
@@ -1146,7 +1345,7 @@ class OverlayRenderer(context: Context) {
         p.isAntiAlias = true
         p.isSubpixelText = true
         p.textSize = timeSize
-        p.typeface = InterFonts.load(appContext, timeSize).regular
+        p.typeface = ReferenceFonts.load().regular
         p.fontFeatureSettings = "tnum"
         p.color = Color.argb(204, 232, 238, 246) // rgba(232,238,246,.80)
         val fm = p.fontMetrics
@@ -1195,6 +1394,7 @@ class OverlayRenderer(context: Context) {
         c.clipPath(clip)
 
         // Inset top shadow rgba(0,0,0,.68)
+        p.color = Color.WHITE
         p.shader = LinearGradient(
             0f, trackRect.top, 0f, trackRect.top + max(3f * s, trackRect.height() * 0.55f),
             intArrayOf(Color.argb(173, 0, 0, 0), Color.TRANSPARENT),
@@ -1202,6 +1402,7 @@ class OverlayRenderer(context: Context) {
             Shader.TileMode.CLAMP
         )
         c.drawRect(trackRect, p)
+        p.color = Color.WHITE
         p.shader = null
 
         // Clipped rounded inset stroke keeps the shadow wrapped around groove ends.
@@ -1211,9 +1412,13 @@ class OverlayRenderer(context: Context) {
         p.setShadowLayer(
             cssBlurToSkiaRadius(4f, s), 0f, 1.5f * s, Color.argb(173, 0, 0, 0)
         )
-        // Draw across the clip boundary: the clip removes the outer half of the thick
-        // opaque stroke, leaving its blurred inner edge as a CSS inset shadow.
-        c.drawRoundRect(trackRect, radius, radius, p)
+        // Keep the opaque stroke outside the groove. The clip admits only its soft
+        // blurred edge, matching the CSS inset shadow without a solid black inner ring.
+        val strokeHalf = p.strokeWidth * 0.5f
+        val outsideStrokeRect = RectF(trackRect).apply { inset(-strokeHalf, -strokeHalf) }
+        c.drawRoundRect(
+            outsideStrokeRect, radius + strokeHalf, radius + strokeHalf, p
+        )
         p.clearShadowLayer()
         p.style = Paint.Style.FILL
 
@@ -1228,6 +1433,7 @@ class OverlayRenderer(context: Context) {
         if (fillW > 0.5f) {
             val fillRect = RectF(innerLeft, innerTop, innerLeft + fillW, innerBottom)
             val fillRad = min(innerH * 0.5f, fillW * 0.5f)
+            p.color = Color.WHITE
             p.shader = LinearGradient(
                 fillRect.left, 0f, fillRect.right, 0f,
                 intArrayOf(startColor, endColor),
@@ -1237,6 +1443,7 @@ class OverlayRenderer(context: Context) {
             p.setShadowLayer(glowRadius, 0f, 0f, glowColor)
             c.drawRoundRect(fillRect, fillRad, fillRad, p)
             p.clearShadowLayer()
+            p.color = Color.WHITE
             p.shader = null
         }
         c.restore()
@@ -1291,16 +1498,30 @@ class OverlayRenderer(context: Context) {
             )
             c.drawCircle(center, cy, max(0f, skipRadius - p.strokeWidth * 0.5f), p)
 
-            // inset 0 1px 0 rgba(255,255,255,.26)
+            // CSS top inset is a clipped one-pixel strip, not a second full rim.
+            val insetRadius = max(1f, skipRadius - p.strokeWidth)
+            val highlightPath = Path().apply {
+                addCircle(center, cy, insetRadius, Path.Direction.CW)
+            }
+            c.save()
+            c.clipPath(highlightPath)
+            val insetTopArc = Path().apply {
+                arcTo(RectF(center - insetRadius, cy - insetRadius, center + insetRadius, cy + insetRadius), 180f, 180f, false)
+            }
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = max(0.8f, s)
+            p.color = Color.WHITE
             p.shader = LinearGradient(
-                0f, cy - skipRadius, 0f, cy - skipRadius * 0.35f,
+                0f, cy - insetRadius, 0f, cy + insetRadius * 0.12f,
                 intArrayOf(Color.argb(66, 255, 255, 255), Color.TRANSPARENT),
                 null, Shader.TileMode.CLAMP
             )
-            c.drawCircle(center, cy, max(1f, skipRadius - p.strokeWidth * 0.5f), p)
+            c.drawPath(insetTopArc, p)
+            p.color = Color.WHITE
             p.shader = null
-            p.style = Paint.Style.FILL
+            c.restore()
 
+            p.style = Paint.Style.FILL
             // Exact HTML SVG skip icon (45% of button diameter, viewBox 24x24)
             val iconSize = skipRadius * 2f * 0.45f
             val u = iconSize / 24f
@@ -1309,26 +1530,28 @@ class OverlayRenderer(context: Context) {
             c.translate(center - iconSize * 0.5f, cy - iconSize * 0.5f)
             c.scale(u, u)
             if (!next) {
+                p.style = Paint.Style.FILL
                 c.drawRoundRect(5f, 5.5f, 7f, 18.5f, 1f, 1f, p)
                 val tri = Path().apply {
                     moveTo(18.2f, 6.1f)
-                    quadTo(19.7f, 5.8f, 19.7f, 6.95f)
+                    appendSvgArc(this, 18.2f, 6.1f, 19.7f, 6.95f, 1f, sweepClockwise = true)
                     lineTo(19.7f, 17.05f)
-                    quadTo(19.7f, 18.2f, 18.2f, 17.9f)
+                    appendSvgArc(this, 19.7f, 17.05f, 18.2f, 17.9f, 1f, sweepClockwise = true)
                     lineTo(9.8f, 12.85f)
-                    quadTo(8.9f, 12.0f, 9.8f, 11.15f)
+                    appendSvgArc(this, 9.8f, 12.85f, 9.8f, 11.15f, 1f, sweepClockwise = true)
                     close()
                 }
                 c.drawPath(tri, p)
             } else {
+                p.style = Paint.Style.FILL
                 c.drawRoundRect(17f, 5.5f, 19f, 18.5f, 1f, 1f, p)
                 val tri = Path().apply {
                     moveTo(5.8f, 6.1f)
-                    quadTo(4.3f, 5.8f, 4.3f, 6.95f)
+                    appendSvgArc(this, 5.8f, 6.1f, 4.3f, 6.95f, 1f, sweepClockwise = false)
                     lineTo(4.3f, 17.05f)
-                    quadTo(4.3f, 18.2f, 5.8f, 17.9f)
+                    appendSvgArc(this, 4.3f, 17.05f, 5.8f, 17.9f, 1f, sweepClockwise = false)
                     lineTo(14.2f, 12.85f)
-                    quadTo(15.1f, 12.0f, 14.2f, 11.15f)
+                    appendSvgArc(this, 14.2f, 12.85f, 14.2f, 11.15f, 1f, sweepClockwise = false)
                     close()
                 }
                 c.drawPath(tri, p)
@@ -1379,14 +1602,29 @@ class OverlayRenderer(context: Context) {
         )
         c.drawCircle(cx, cy, max(0f, primaryRadius - p.strokeWidth * 0.5f), p)
 
-        // inset 0 1px 0 rgba(255,255,255,.30/.34)
+        // CSS top inset is clipped inside the button's border, independently of its rim.
+        val primaryInsetPath = Path().apply {
+            addCircle(cx, cy, max(1f, primaryRadius - p.strokeWidth), Path.Direction.CW)
+        }
+        c.save()
+        c.clipPath(primaryInsetPath)
+        val primaryInsetRadius = max(1f, primaryRadius - p.strokeWidth)
+        val primaryInsetArc = Path().apply {
+            arcTo(RectF(cx - primaryInsetRadius, cy - primaryInsetRadius, cx + primaryInsetRadius, cy + primaryInsetRadius), 180f, 180f, false)
+        }
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = max(0.8f, s)
+        p.color = Color.WHITE
         p.shader = LinearGradient(
-            0f, cy - primaryRadius, 0f, cy - primaryRadius * 0.35f,
+            0f, cy - primaryInsetRadius, 0f, cy + primaryInsetRadius * 0.12f,
             intArrayOf(Color.argb((77f + 10f * playingMix).toInt(), 255, 255, 255), Color.TRANSPARENT),
             null, Shader.TileMode.CLAMP
         )
-        c.drawCircle(cx, cy, max(1f, primaryRadius - p.strokeWidth * 0.5f), p)
+        c.drawPath(primaryInsetArc, p)
+        p.color = Color.WHITE
         p.shader = null
+        c.restore()
+        p.style = Paint.Style.STROKE
 
         // Staggered 2.1s ease-out rippleOut rings
         if (primaryFillMix > 0.001f) {
@@ -1396,7 +1634,7 @@ class OverlayRenderer(context: Context) {
                 val local = ((rippleTime - delay) % 2.1 + 2.1) % 2.1
                 val progress = local / 2.1
                 val eased = ExactTimeline.cubicBezier(progress, 0.0, 0.0, 0.58, 1.0)
-                val alphaFactor = (1.0 - eased).coerceIn(0.0, 1.0) * 0.66
+                val alphaFactor = rippleOutAlpha(progress).toDouble()
                 val finalAlpha = alphaFactor * 0.64 * primaryFillMix
                 if (finalAlpha > 0.004) {
                     p.style = Paint.Style.STROKE

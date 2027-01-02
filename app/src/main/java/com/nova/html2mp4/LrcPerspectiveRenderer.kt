@@ -13,12 +13,35 @@ import android.opengl.Matrix
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.LinkedHashMap
-import kotlin.math.atan
 import kotlin.math.ceil
-import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+
+internal fun breakLongLrcWord(
+    word: String,
+    maxWidth: Float,
+    measure: (String) -> Float
+): List<String> {
+    if (word.isEmpty() || maxWidth <= 0f || measure(word) <= maxWidth) return listOf(word)
+    val result = ArrayList<String>()
+    var chunk = StringBuilder()
+    var index = 0
+    while (index < word.length) {
+        val codePoint = word.codePointAt(index)
+        val glyph = String(Character.toChars(codePoint))
+        val candidate = chunk.toString() + glyph
+        if (chunk.isNotEmpty() && measure(candidate) > maxWidth) {
+            result += chunk.toString()
+            chunk = StringBuilder(glyph)
+        } else {
+            chunk.append(glyph)
+        }
+        index += Character.charCount(codePoint)
+    }
+    if (chunk.isNotEmpty()) result += chunk.toString()
+    return result.ifEmpty { listOf(word) }
+}
 
 internal object LrcTextShadowStyle {
     const val ACCENT_GLOW_BLUR_CSS_PX = 26f
@@ -26,6 +49,56 @@ internal object LrcTextShadowStyle {
     const val DEPTH_BLUR_CSS_PX = 34f
     const val DEPTH_ALPHA = 0.48f
     const val DEPTH_OFFSET_Y_CSS_PX = 6f
+}
+
+internal fun lrcActiveLineIndexAt(lines: List<LyricLine>, currentTimeSec: Double): Int {
+    if (!currentTimeSec.isFinite()) return -1
+    return lines.indexOfLast { it.timeSec.isFinite() && it.timeSec <= currentTimeSec }
+}
+
+/**
+ * T07 / W18 timings copied from Referans.html:
+ * tx-exit-flipx, tx-07 and wx-18. LRC timestamps start these animations;
+ * they do not replace or alter their visual durations.
+ */
+internal object LrcAnimationStyle {
+    const val LINE_EXIT_DURATION_SEC = 0.21
+    const val LINE_ENTER_DURATION_SEC = 0.62
+    const val WORD_REVEAL_DURATION_SEC = 0.58
+    const val WORD_STAGGER_FACTOR_MS = 420.0
+    const val MIN_WORD_STAGGER_MS = 24
+    const val MAX_WORD_STAGGER_MS = 85
+}
+
+internal fun lrcElapsedSinceTimestamp(currentTimeSec: Double, timestampSec: Double): Double {
+    if (!currentTimeSec.isFinite() || !timestampSec.isFinite()) return 0.0
+    return (currentTimeSec - timestampSec).coerceAtLeast(0.0)
+}
+
+internal fun lrcLineExitProgressAt(elapsedSec: Double): Double = ExactTimeline.cubicBezier(
+    (elapsedSec / LrcAnimationStyle.LINE_EXIT_DURATION_SEC).coerceIn(0.0, 1.0),
+    0.42, 0.0, 1.0, 1.0
+)
+
+internal fun lrcLineEnterProgressAt(elapsedSec: Double): Double = ExactTimeline.cubicBezier(
+    (elapsedSec / LrcAnimationStyle.LINE_ENTER_DURATION_SEC).coerceIn(0.0, 1.0),
+    0.16, 1.0, 0.3, 1.0
+)
+
+internal fun lrcWordStaggerMillis(lineDurationSec: Double, wordCount: Int): Int =
+    ((max(lineDurationSec, 1.2) * LrcAnimationStyle.WORD_STAGGER_FACTOR_MS) /
+        max(wordCount, 1)).toInt().coerceIn(
+        LrcAnimationStyle.MIN_WORD_STAGGER_MS,
+        LrcAnimationStyle.MAX_WORD_STAGGER_MS
+    )
+
+internal fun lrcWordRevealProgressAt(elapsedSec: Double, wordIndex: Int, stepMs: Int): Double {
+    if (!elapsedSec.isFinite()) return 0.0
+    val delaySec = (wordIndex.coerceAtLeast(0) * stepMs.coerceAtLeast(0)) / 1000.0
+    return ExactTimeline.cubicBezier(
+        ((elapsedSec - delaySec) / LrcAnimationStyle.WORD_REVEAL_DURATION_SEC).coerceIn(0.0, 1.0),
+        0.16, 1.0, 0.3, 1.0
+    )
 }
 
 internal fun lrcTransitionStartAt(
@@ -47,8 +120,27 @@ internal fun lrcTransitionStartAt(
  * sequential 0.21s line exit before enter, double CSS text-shadow without clipping,
  * and stage-level perspective transforms synced with the LRC glass islands.
  */
-internal fun lrcBlurUsesGaussianFbo(blurPixels: Float): Boolean =
-    blurPixels >= LrcPerspectiveRenderer.BLUR_FAST_PATH_THRESHOLD
+internal fun lrcPreviousLineIndex(
+    lines: List<LyricLine>,
+    activeIndex: Int,
+    lyricTimeSec: Double,
+    clipStartSec: Double,
+    introDurationSec: Double
+): Int? {
+    if (activeIndex <= 0 || activeIndex >= lines.size) return null
+    val activeTime = lines[activeIndex].timeSec
+    val previousTime = lines[activeIndex - 1].timeSec
+    val introEnd = clipStartSec + introDurationSec.coerceAtLeast(0.0)
+    // Lines whose timestamps fall inside the intro are never shown as the outgoing row.
+    // Keep the first intro-visible row as the previous row when the first post-intro
+    // lyric becomes active, so the intro row exits instead of a hidden intermediate line.
+    val previousWasHiddenByIntro = previousTime > clipStartSec && previousTime < introEnd
+    return if (previousWasHiddenByIntro && lyricTimeSec >= activeTime) {
+        lines.indexOfLast { it.timeSec <= clipStartSec }.takeIf { it >= 0 }
+    } else {
+        activeIndex - 1
+    }
+}
 
 internal fun shouldUsePreviousLrcLine(
     activeIndex: Int,
@@ -110,6 +202,12 @@ internal fun createLrcPerspectiveCamera(
     )
 }
 
+internal fun lrcShadowRasterScale(cssScale: Float, parityCaptureFullResolution: Boolean = false): Float =
+    if (!parityCaptureFullResolution && cssScale >= 3f) 0.5f else 1f
+
+internal fun scaleLrcGlyphOffset(offset: Float, wordScale: Float): Float =
+    offset * wordScale
+
 internal fun lrcGlyphTexturePaddingPx(scale: Float): Int {
     val safeScale = scale.coerceAtLeast(0.01f)
     val trueSigma = 0.5f * LrcTextShadowStyle.DEPTH_BLUR_CSS_PX * safeScale
@@ -127,18 +225,17 @@ internal class ByteBoundedLruCache<K, V>(
     fun get(key: K): V? = entries[key]
 
     fun put(key: K, value: V): List<V> {
+        val weight = sizeOf(value).coerceAtLeast(0L)
+        // Do not evict valid cache entries for an item that cannot ever fit.
+        // The caller owns and must release the returned oversized value.
+        if (weight !in 1L..maxBytes) return listOf(value)
         val evicted = ArrayList<V>()
         entries.remove(key)?.let {
             currentBytes -= sizeOf(it).coerceAtLeast(0L)
             evicted += it
         }
-        val weight = sizeOf(value).coerceAtLeast(0L)
-        if (weight > 0L && weight <= maxBytes) {
-            entries[key] = value
-            currentBytes += weight
-        } else {
-            evicted += value
-        }
+        entries[key] = value
+        currentBytes += weight
         val iterator = entries.entries.iterator()
         while (currentBytes > maxBytes && iterator.hasNext()) {
             val item = iterator.next()
@@ -161,33 +258,28 @@ internal class ByteBoundedLruCache<K, V>(
 
 class LrcPerspectiveRenderer(private val context: Context) {
     private data class WordTexture(
-        val texture: Int,
+        val shadowTexture: Int,
+        val sharpTexture: Int,
         val rawWidth: Float,
-        val bitmapWidth: Float,
-        val bitmapHeight: Float,
+        val sharpOffsetX: Float,
+        val sharpOffsetY: Float,
+        val shadowBitmapWidth: Float,
+        val shadowBitmapHeight: Float,
+        val sharpBitmapWidth: Float,
+        val sharpBitmapHeight: Float,
         val byteSize: Long
     )
 
-    private val cache = ByteBoundedLruCache<String, WordTexture>(56L * 1024L * 1024L) { it.byteSize }
-    private var currentBlurPx = 0f
+    private val cache = ByteBoundedLruCache<String, WordTexture>(24L * 1024L * 1024L) { it.byteSize }
     private var program = 0
     private var vao = 0
     private var vbo = 0
     private var uTextureLoc = -1
     private var uOpacityLoc = -1
     private var uMvpLoc = -1
-    private var blurProgram = 0
-    private var blurTextureLoc = -1
-    private var blurPixelsLoc = -1
-    private var blurDirectionLoc = -1
-    private var blurStepLoc = -1
-    private val blurTextures = IntArray(3)
-    private val blurFramebuffers = IntArray(3)
-    private var blurTargetWidth = 0
-    private var blurTargetHeight = 0
-    private var blurDownsampleFactor = 0
-    private var blurSmallWidth = 0
-    private var blurSmallHeight = 0
+    private var uTintLoc = -1
+    private var a11SingleTexture = 0
+    private var a11DoubleTexture = 0
     private var initialized = false
     private var font: Typeface = Typeface.DEFAULT_BOLD
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
@@ -206,47 +298,52 @@ class LrcPerspectiveRenderer(private val context: Context) {
 
     fun initialize() {
         if (initialized) return
-        font = InterFonts.load(context, 44f).bold
-        program = link(VERTEX_SHADER, FRAGMENT_SHADER)
-        uTextureLoc = GLES30.glGetUniformLocation(program, "uTexture")
-        uOpacityLoc = GLES30.glGetUniformLocation(program, "uOpacity")
-        uMvpLoc = GLES30.glGetUniformLocation(program, "uMvp")
-        blurProgram = link(BLUR_VERTEX_SHADER, BLUR_FRAGMENT_SHADER)
-        blurTextureLoc = GLES30.glGetUniformLocation(blurProgram, "uTexture")
-        blurPixelsLoc = GLES30.glGetUniformLocation(blurProgram, "uBlurPixels")
-        blurDirectionLoc = GLES30.glGetUniformLocation(blurProgram, "uBlurDirection")
-        blurStepLoc = GLES30.glGetUniformLocation(blurProgram, "uSampleStepPixels")
-
-        val arrays = IntArray(1)
-        GLES30.glGenVertexArrays(1, arrays, 0)
-        vao = arrays[0]
-        val buffers = IntArray(1)
-        GLES30.glGenBuffers(1, buffers, 0)
-        vbo = buffers[0]
-
-        val quad = floatArrayOf(
-            -1f, -1f, 0f, 0f, 1f,
-             1f, -1f, 0f, 1f, 1f,
-            -1f,  1f, 0f, 0f, 0f,
-             1f,  1f, 0f, 1f, 0f
-        )
-        val quadBuffer = ByteBuffer.allocateDirect(quad.size * 4)
-            .order(ByteOrder.nativeOrder())
-            .asFloatBuffer()
-            .apply {
-                put(quad)
-                position(0)
+        try {
+            font = ReferenceFonts.load().bold
+            program = link(VERTEX_SHADER, FRAGMENT_SHADER)
+            uTextureLoc = GLES30.glGetUniformLocation(program, "uTexture")
+            uOpacityLoc = GLES30.glGetUniformLocation(program, "uOpacity")
+            uMvpLoc = GLES30.glGetUniformLocation(program, "uMvp")
+            uTintLoc = GLES30.glGetUniformLocation(program, "uTint")
+    
+            val arrays = IntArray(1)
+            GLES30.glGenVertexArrays(1, arrays, 0)
+            vao = arrays[0]
+            val buffers = IntArray(1)
+            GLES30.glGenBuffers(1, buffers, 0)
+            vbo = buffers[0]
+    
+            val quad = floatArrayOf(
+                -1f, -1f, 0f, 0f, 1f,
+                 1f, -1f, 0f, 1f, 1f,
+                -1f,  1f, 0f, 0f, 0f,
+                 1f,  1f, 0f, 1f, 0f
+            )
+            val quadBuffer = ByteBuffer.allocateDirect(quad.size * 4)
+                .order(ByteOrder.nativeOrder())
+                .asFloatBuffer()
+                .apply {
+                    put(quad)
+                    position(0)
+                }
+    
+            GLES30.glBindVertexArray(vao)
+            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vbo)
+            GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, quad.size * 4, quadBuffer, GLES30.GL_STATIC_DRAW)
+            GLES30.glEnableVertexAttribArray(0)
+            GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, 5 * 4, 0)
+            GLES30.glEnableVertexAttribArray(1)
+            GLES30.glVertexAttribPointer(1, 2, GLES30.GL_FLOAT, false, 5 * 4, 3 * 4)
+            GLES30.glBindVertexArray(0)
+            a11SingleTexture = createA11NoteTexture(double = false)
+            a11DoubleTexture = createA11NoteTexture(double = true)
+            initialized = true
+        } catch (error: Throwable) {
+            runCatching { release() }.onFailure { cleanupError ->
+                error.addSuppressed(cleanupError)
             }
-
-        GLES30.glBindVertexArray(vao)
-        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vbo)
-        GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, quad.size * 4, quadBuffer, GLES30.GL_STATIC_DRAW)
-        GLES30.glEnableVertexAttribArray(0)
-        GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, 5 * 4, 0)
-        GLES30.glEnableVertexAttribArray(1)
-        GLES30.glVertexAttribPointer(1, 2, GLES30.GL_FLOAT, false, 5 * 4, 3 * 4)
-        GLES30.glBindVertexArray(0)
-        initialized = true
+            throw error
+        }
     }
 
     fun drawFrame(
@@ -255,6 +352,8 @@ class LrcPerspectiveRenderer(private val context: Context) {
         sequenceTimeSec: Double,
         clipStartSec: Double,
         lines: List<LyricLine>,
+        musicNoteMarkers: List<Double> = emptyList(),
+        bassEnergy: Float = 0f,
         formatMode: VideoFormatMode,
         visible: Boolean,
         accent: Int,
@@ -262,92 +361,76 @@ class LrcPerspectiveRenderer(private val context: Context) {
         stageScale: Float = 1f,
         stageOffsetYCss: Float = 0f,
         cardAlpha: Float = 1f,
-        instantMode: Boolean = false,
-        freezeTransitions: Boolean = false,
-        cardBlurPx: Float = 0f,
-        introDurationSec: Double = ExactTimeline.INTRO_DUR
     ) {
-        if (!initialized || !visible || lines.isEmpty() || cardAlpha <= 0.001f) return
-        currentBlurPx = cardBlurPx.coerceIn(0f, 48f)
-        val lyricTime = clipStartSec + if (freezeTransitions) 0.0 else sequenceTimeSec
-        val active = lines.indexOfLast { it.timeSec <= lyricTime }
+        if (!initialized || !visible || (lines.isEmpty() && musicNoteMarkers.isEmpty()) || cardAlpha <= 0.001f) return
+        // LRC timestamps are the only clock for lyric rows. Visual intro effects
+        // never freeze or shift the lyric timeline.
+        val lyricTime = clipStartSec + sequenceTimeSec
+        val layout = PlayerLayout.computeLrc(width, height, formatMode, lyricRowCount)
+        val a11Window = findActiveA11MarkerWindow(lines, musicNoteMarkers, lyricTime)
+        if (a11Window != null) {
+            val elapsedFromMarker = lyricTime - a11Window.startSec
+            val remainingToLyric = a11Window.endSec - lyricTime
+            val noteEnvelope = a11MarkerEnvelope(elapsedFromMarker, remainingToLyric)
+            drawA11Notes(
+                width = width,
+                height = height,
+                elapsedSec = elapsedFromMarker,
+                layout = layout,
+                accent = accent,
+                bassEnergy = bassEnergy,
+                stageScale = stageScale,
+                stageOffsetYCss = stageOffsetYCss,
+                cardAlpha = (cardAlpha * noteEnvelope).toFloat()
+            )
+            return
+        }
+        val active = lrcActiveLineIndexAt(lines, lyricTime)
         if (active < 0) return
 
-        val layout = PlayerLayout.computeLrc(width, height, formatMode, lyricRowCount)
         val scale = layout.cssScale
         val activeLine = lines[active]
         val nextLine = lines.getOrNull(active + 1)
         val lineDuration = nextLine?.let { max(1.0, it.timeSec - activeLine.timeSec) } ?: 3.6
-        val transitionStart = lrcTransitionStartAt(
-            activeLine.timeSec, clipStartSec, introDurationSec
-        )
-        val currentElapsed = (lyricTime - transitionStart).coerceAtLeast(0.0)
-        val isInitialAtStart = activeLine.timeSec <= clipStartSec
+        // The current lyric animation clock begins on this exact LRC timestamp.
+        val currentElapsed = lrcElapsedSinceTimestamp(lyricTime, activeLine.timeSec)
+        val isInitialAtClipStart = activeLine.timeSec <= clipStartSec
         val previousLine = lines.getOrNull(active - 1)
-        val previous = if (!instantMode && previousLine != null && shouldUsePreviousLrcLine(
-                active, previousLine.timeSec, activeLine.timeSec, lyricTime, clipStartSec,
-                introDurationSec, EXIT_DUR_SEC
+        val markerSeparatesLines = previousLine != null && musicNoteMarkers.any {
+            it > previousLine.timeSec && it < activeLine.timeSec
+        }
+        val shouldExitPrevious = previousLine != null &&
+            previousLine.timeSec < activeLine.timeSec &&
+            !isInitialAtClipStart &&
+            !markerSeparatesLines
+
+        // HTML tx-exit-flipx: old row exits for 0.21 s from the new LRC cue.
+        if (shouldExitPrevious && currentElapsed < LrcAnimationStyle.LINE_EXIT_DURATION_SEC) {
+            val exitP = lrcLineExitProgressAt(currentElapsed)
+            drawLine(
+                text = previousLine!!.text,
+                width = width,
+                height = height,
+                layout = layout,
+                scale = scale,
+                accent = accent,
+                glRotateX = (-72.0 * exitP).toFloat(),
+                glTranslateY = (16.0 * scale * exitP).toFloat(),
+                alpha = ((1.0 - exitP) * cardAlpha).toFloat(),
+                wordDuration = 1.2,
+                elapsed = 5.0,
+                instant = true,
+                stageScale = stageScale,
+                stageOffsetYCss = stageOffsetYCss
             )
-        ) previousLine else null
-        val enterDelay = if (previous != null) EXIT_DUR_SEC else 0.0
-        val enterElapsed = currentElapsed - enterDelay
-        if (previous == null && enterElapsed < 0.0) return
+            return
+        }
 
-        val useGaussianBlur = lrcBlurUsesGaussianFbo(currentBlurPx)
-        if (useGaussianBlur) beginBlurLayer(width, height)
-        try {
-            // Exit previous line first for 0.21s (HTML tx-exit-flipx), then enter current line.
-            if (previous != null && currentElapsed < EXIT_DUR_SEC) {
-                val exitP = ExactTimeline.cubicBezier(
-                    (currentElapsed / EXIT_DUR_SEC).coerceIn(0.0, 1.0),
-                    0.42, 0.0, 1.0, 1.0
-                )
-                // CSS rotateX(+72deg) translateY(-16px) -> GL rotateX(-72deg) translateY(+16px)
-                drawLine(
-                    text = previous.text,
-                    width = width,
-                    height = height,
-                    layout = layout,
-                    scale = scale,
-                    accent = accent,
-                    glRotateX = (-72.0 * exitP).toFloat(),
-                    glTranslateY = (16.0 * scale * exitP).toFloat(),
-                    alpha = ((1.0 - exitP) * cardAlpha).toFloat(),
-                    wordDuration = 1.2,
-                    elapsed = 5.0,
-                    instant = true,
-                    stageScale = stageScale,
-                    stageOffsetYCss = stageOffsetYCss
-                )
-                return
-            }
-
-            if (enterElapsed < 0.0) return
-            if (isInitialAtStart || instantMode || freezeTransitions) {
-                drawLine(
-                    text = activeLine.text,
-                    width = width,
-                    height = height,
-                    layout = layout,
-                    scale = scale,
-                    accent = accent,
-                    glRotateX = 0f,
-                    glTranslateY = 0f,
-                    alpha = cardAlpha,
-                    wordDuration = lineDuration,
-                    elapsed = 5.0,
-                    instant = true,
-                    stageScale = stageScale,
-                    stageOffsetYCss = stageOffsetYCss
-                )
-                return
-            }
-
-            val enterP = ExactTimeline.cubicBezier(
-                (enterElapsed / ENTER_DUR_SEC).coerceIn(0.0, 1.0),
-                0.16, 1.0, 0.3, 1.0
-            )
-            // CSS rotateX(-80deg) translateY(+22px) -> GL rotateX(+80deg) translateY(-22px)
+        // T07 entry follows the exit; a first row already active at clip start stays
+        // immediately visible, matching Referans.html's instant initial sync.
+        val enterDelay = if (shouldExitPrevious) LrcAnimationStyle.LINE_EXIT_DURATION_SEC else 0.0
+        val enterElapsed = (currentElapsed - enterDelay).coerceAtLeast(0.0)
+        if (isInitialAtClipStart) {
             drawLine(
                 text = activeLine.text,
                 width = width,
@@ -355,18 +438,36 @@ class LrcPerspectiveRenderer(private val context: Context) {
                 layout = layout,
                 scale = scale,
                 accent = accent,
-                glRotateX = (80.0 * (1.0 - enterP)).toFloat(),
-                glTranslateY = (-22.0 * scale * (1.0 - enterP)).toFloat(),
-                alpha = (enterP * cardAlpha).toFloat(),
+                glRotateX = 0f,
+                glTranslateY = 0f,
+                alpha = cardAlpha,
                 wordDuration = lineDuration,
-                elapsed = enterElapsed,
-                instant = false,
+                elapsed = 5.0,
+                instant = true,
                 stageScale = stageScale,
                 stageOffsetYCss = stageOffsetYCss
             )
-        } finally {
-            if (useGaussianBlur) finishBlurLayer(width, height)
+            return
         }
+
+        val enterP = lrcLineEnterProgressAt(enterElapsed)
+        drawLine(
+            text = activeLine.text,
+            width = width,
+            height = height,
+            layout = layout,
+            scale = scale,
+            accent = accent,
+            // GL's Y axis is opposite to CSS screen coordinates.
+            glRotateX = (80.0 * (1.0 - enterP)).toFloat(),
+            glTranslateY = (-22.0 * scale * (1.0 - enterP)).toFloat(),
+            alpha = (enterP * cardAlpha).toFloat(),
+            wordDuration = lineDuration,
+            elapsed = enterElapsed,
+            instant = false,
+            stageScale = stageScale,
+            stageOffsetYCss = stageOffsetYCss
+        )
     }
 
     private fun drawLine(
@@ -386,11 +487,11 @@ class LrcPerspectiveRenderer(private val context: Context) {
         stageOffsetYCss: Float
     ) {
         if (text.isBlank() || alpha <= 0.001f) return
-        val words = text.trim().split(WHITESPACE).filter { it.isNotEmpty() }
-        if (words.isEmpty()) return
+        val sourceWords = text.trim().split(WHITESPACE).filter { it.isNotEmpty() }
+        if (sourceWords.isEmpty()) return
 
         val fontPx = layout.lyricFontPx
-        font = InterFonts.load(context, fontPx).bold
+        font = ReferenceFonts.load().bold
         paint.typeface = font
         paint.textSize = fontPx
         paint.letterSpacing = LETTER_SPACING_EM
@@ -403,6 +504,16 @@ class LrcPerspectiveRenderer(private val context: Context) {
             fontPx,
             min(layout.lyricZoneWidth, chLimit * paint.measureText("0")) - 2f * 0.12f * fontPx
         )
+        // Keep fragments of an overlong source word on the same animation delay,
+        // as the reference HTML animates each original whitespace-separated word.
+        val words = ArrayList<String>()
+        val animationWordIndices = ArrayList<Int>()
+        sourceWords.forEachIndexed { sourceIndex, word ->
+            breakLongLrcWord(word, wrapMaxW) { paint.measureText(it) }.forEach { fragment ->
+                words += fragment
+                animationWordIndices += sourceIndex
+            }
+        }
 
         val textures = words.map { word -> wordTexture(word, fontPx, scale, padPx, accent) }
         val rows = ArrayList<MutableList<Int>>()
@@ -437,10 +548,7 @@ class LrcPerspectiveRenderer(private val context: Context) {
             layout.lyricZoneLeft + leftPadPx + blockWidth * 0.5f
         }
         val blockCenterY = layout.lyricCenterY
-
-        val stepMs = floor((max(wordDuration, 1.2) * 420.0) / max(words.size, 1))
-            .toInt()
-            .coerceIn(24, 85)
+        val stepMs = lrcWordStaggerMillis(wordDuration, sourceWords.size)
 
         val outerCameraZ = 920f * scale
         val camera = createLrcPerspectiveCamera(width, height, blockCenterX, blockCenterY, outerCameraZ, scale)
@@ -454,6 +562,7 @@ class LrcPerspectiveRenderer(private val context: Context) {
         Matrix.multiplyMM(viewProjection, 0, projection, 0, view, 0)
 
         GLES30.glUseProgram(program)
+        GLES30.glUniform4f(uTintLoc, 1f, 1f, 1f, 1f)
         GLES30.glBindVertexArray(vao)
         GLES30.glEnable(GLES30.GL_BLEND)
         GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA)
@@ -473,14 +582,8 @@ class LrcPerspectiveRenderer(private val context: Context) {
             val rowCenterY = firstRowCenterY + rowIndex * lineHeight
             row.forEach { wordIndex ->
                 val tex = textures[wordIndex]
-                val wordProgress = if (instant) {
-                    1.0
-                } else {
-                    val delaySec = (wordIndex * stepMs) / 1000.0
-                    ExactTimeline.cubicBezier(
-                        ((elapsed - delaySec) / WORD_DUR_SEC).coerceIn(0.0, 1.0),
-                        0.16, 1.0, 0.3, 1.0
-                    )
+                val wordProgress = if (instant) 1.0 else {
+                    lrcWordRevealProgressAt(elapsed, animationWordIndices[wordIndex], stepMs)
                 }
                 val wordScale = (0.54 + 0.46 * wordProgress).toFloat()
                 val z = (-260.0 * scale * INNER_PERSPECTIVE_DEPTH_RATIO * (1.0 - wordProgress)).toFloat()
@@ -498,29 +601,45 @@ class LrcPerspectiveRenderer(private val context: Context) {
                     )
                     Matrix.rotateM(parentModel, 0, glRotateX, 1f, 0f, 0f)
 
-                    Matrix.setIdentityM(childModel, 0)
-                    Matrix.translateM(
-                        childModel, 0,
-                        wordCenterX - blockCenterX,
-                        blockCenterY - rowCenterY,
-                        z
+                    fun drawWordLayer(
+                        textureId: Int,
+                        bitmapWidth: Float,
+                        bitmapHeight: Float,
+                        offsetX: Float = 0f,
+                        offsetY: Float = 0f
+                    ) {
+                        Matrix.setIdentityM(childModel, 0)
+                        Matrix.translateM(
+                            childModel, 0,
+                            wordCenterX - blockCenterX + scaleLrcGlyphOffset(offsetX, wordScale),
+                            blockCenterY - rowCenterY + scaleLrcGlyphOffset(offsetY, wordScale),
+                            z
+                        )
+                        Matrix.scaleM(
+                            childModel, 0,
+                            bitmapWidth * 0.5f * wordScale,
+                            bitmapHeight * 0.5f * wordScale,
+                            1f
+                        )
+                        // Compose both CSS transform levels in model space, then apply
+                        // the camera projection exactly once.
+                        Matrix.multiplyMM(model, 0, parentModel, 0, childModel, 0)
+                        Matrix.multiplyMM(mvp, 0, viewProjection, 0, model, 0)
+                        GLES30.glUniformMatrix4fv(uMvpLoc, 1, false, mvp, 0)
+                        GLES30.glUniform1f(uOpacityLoc, wordAlpha)
+                        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+                        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textureId)
+                        GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
+                    }
+                    // The high-cost diffuse shadow is a reusable half-resolution layer;
+                    // the glyph itself remains full resolution for crisp CSS-like text.
+                    drawWordLayer(
+                        tex.shadowTexture, tex.shadowBitmapWidth, tex.shadowBitmapHeight
                     )
-                    Matrix.scaleM(
-                        childModel, 0,
-                        tex.bitmapWidth * 0.5f * wordScale,
-                        tex.bitmapHeight * 0.5f * wordScale,
-                        1f
+                    drawWordLayer(
+                        tex.sharpTexture, tex.sharpBitmapWidth, tex.sharpBitmapHeight,
+                        tex.sharpOffsetX, tex.sharpOffsetY
                     )
-                    // Compose both CSS transform levels in model space, then apply
-                    // the camera projection exactly once. Projecting the child twice
-                    // collapses its pixel-sized text geometry toward the screen center.
-                    Matrix.multiplyMM(model, 0, parentModel, 0, childModel, 0)
-                    Matrix.multiplyMM(mvp, 0, viewProjection, 0, model, 0)
-                    GLES30.glUniformMatrix4fv(uMvpLoc, 1, false, mvp, 0)
-                    GLES30.glUniform1f(uOpacityLoc, wordAlpha)
-                    GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
-                    GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex.texture)
-                    GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
                 }
                 cursorX += tex.rawWidth + space
             }
@@ -530,109 +649,183 @@ class LrcPerspectiveRenderer(private val context: Context) {
         GLES30.glDisable(GLES30.GL_BLEND)
     }
 
-    private fun beginBlurLayer(width: Int, height: Int) {
-        ensureBlurTargets(width, height)
-        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, blurFramebuffers[0])
-        GLES30.glViewport(0, 0, width, height)
-        GLES30.glDisable(GLES30.GL_BLEND)
+    private data class A11NoteSpec(
+        val ox: Float,
+        val speed: Double,
+        val phase: Double,
+        val size: Float,
+        val double: Boolean
+    )
+
+    private fun drawA11Notes(
+        width: Int,
+        height: Int,
+        elapsedSec: Double,
+        layout: PlayerLayout.LrcLayout,
+        accent: Int,
+        bassEnergy: Float,
+        stageScale: Float,
+        stageOffsetYCss: Float,
+        cardAlpha: Float
+    ) {
+        if (a11SingleTexture == 0 || a11DoubleTexture == 0) return
+        val specs = A11_NOTES
+        val unit = max(8f, min(layout.lyricFontPx * 0.86f, layout.lyricLineHeight * 0.72f))
+        Matrix.orthoM(projection, 0, 0f, width.toFloat(), height.toFloat(), 0f, -10f, 10f)
+        Matrix.setIdentityM(view, 0)
+        Matrix.multiplyMM(viewProjection, 0, projection, 0, view, 0)
+
+        GLES30.glUseProgram(program)
+        GLES30.glBindVertexArray(vao)
+        GLES30.glEnable(GLES30.GL_BLEND)
+        GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA)
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
         GLES30.glDisable(GLES30.GL_CULL_FACE)
-        GLES30.glClearColor(0f, 0f, 0f, 0f)
-        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
+        GLES30.glUniform1i(uTextureLoc, 0)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+
+        val centerX = layout.lyricCenterX
+        val centerY = layout.lyricCenterY
+        val motionHeight = max(layout.lyricLineHeight * 1.25f, unit * 1.35f)
+        val safeBass = bassEnergy.coerceIn(0f, 1f)
+        val bright = floatArrayOf(
+            ((Color.red(accent) + (255 - Color.red(accent)) * 0.72f) / 255f),
+            ((Color.green(accent) + (255 - Color.green(accent)) * 0.72f) / 255f),
+            ((Color.blue(accent) + (255 - Color.blue(accent)) * 0.72f) / 255f)
+        )
+
+        specs.forEachIndexed { index, note ->
+            val phase = ((elapsedSec * note.speed + note.phase) % 1.0 + 1.0) % 1.0
+            val alpha = (kotlin.math.sin(phase * Math.PI) * 0.92 * cardAlpha).toFloat()
+            if (alpha <= 0.001f) return@forEachIndexed
+
+            var x = centerX + note.ox * layout.lyricZoneWidth +
+                (kotlin.math.sin(phase * (Math.PI * 2.0) + note.phase * 6.0) * unit * 0.55).toFloat()
+            var y = centerY + motionHeight * 0.5f - phase.toFloat() * motionHeight
+            val size = unit * note.size * (0.9f + safeBass * 0.14f) * stageScale
+            val rotation = kotlin.math.sin(elapsedSec * 1.8 + note.phase * 5.0) * 0.14 * (180.0 / Math.PI)
+
+            x = width * 0.5f + (x - width * 0.5f) * stageScale
+            y = height * 0.5f + (y - height * 0.5f) * stageScale + stageOffsetYCss * layout.cssScale
+            val spriteWidth = size * 1.55f
+            val spriteHeight = size * 1.86f
+            val drawCenterY = y - size * 0.25f
+
+            Matrix.setIdentityM(model, 0)
+            Matrix.translateM(model, 0, x, drawCenterY, 0f)
+            Matrix.rotateM(model, 0, rotation.toFloat(), 0f, 0f, 1f)
+            // A11 note bitmaps are authored in Android's top-down Canvas space.
+            // Flip only these sprites on Y so their stems point upward in GL output.
+            Matrix.scaleM(model, 0, spriteWidth * 0.5f, -spriteHeight * 0.5f, 1f)
+            Matrix.multiplyMM(mvp, 0, viewProjection, 0, model, 0)
+
+            val tintMix = when (index % 3) {
+                0 -> 0.0f
+                1 -> 0.22f
+                else -> 0.10f
+            }
+            GLES30.glUniform4f(
+                uTintLoc,
+                bright[0] * (1f - tintMix) + tintMix,
+                bright[1] * (1f - tintMix) + tintMix,
+                bright[2] * (1f - tintMix) + tintMix,
+                1f
+            )
+            GLES30.glUniformMatrix4fv(uMvpLoc, 1, false, mvp, 0)
+            GLES30.glUniform1f(uOpacityLoc, alpha)
+            GLES30.glBindTexture(
+                GLES30.GL_TEXTURE_2D,
+                if (note.double) a11DoubleTexture else a11SingleTexture
+            )
+            GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
+        }
+
+        GLES30.glBindVertexArray(0)
+        GLES30.glDisable(GLES30.GL_BLEND)
+        GLES30.glUniform4f(uTintLoc, 1f, 1f, 1f, 1f)
     }
 
-    private fun ensureBlurTargets(width: Int, height: Int) {
-        if (width <= 0 || height <= 0) return
-        if (blurTextures[0] == 0) GLES30.glGenTextures(3, blurTextures, 0)
-        if (blurFramebuffers[0] == 0) GLES30.glGenFramebuffers(3, blurFramebuffers, 0)
-        val downsampleFactor = if (currentBlurPx >= 8f) 4 else 2
-        if (blurTargetWidth == width && blurTargetHeight == height &&
-            blurDownsampleFactor == downsampleFactor
-        ) return
+    private fun createA11NoteTexture(double: Boolean): Int {
+        val bitmap = Bitmap.createBitmap(128, 160, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.STROKE
+            strokeWidth = 12f
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            maskFilter = BlurMaskFilter(9f, BlurMaskFilter.Blur.NORMAL)
+            alpha = 95
+        }
+        val body = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.FILL
+        }
+        val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.STROKE
+            strokeWidth = 4f
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        val stemGlow = Paint(glow).apply { style = Paint.Style.STROKE; strokeWidth = 13f }
+        val stem = Paint(rim).apply { strokeWidth = 6f }
+        val path = android.graphics.Path()
 
-        for (index in 0..2) {
-            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, blurTextures[index])
+        fun head(cx: Float, cy: Float, rx: Float, ry: Float) {
+            canvas.save()
+            canvas.rotate(-20f, cx, cy)
+            canvas.drawOval(cx - rx, cy - ry, cx + rx, cy + ry, glow.apply { style = Paint.Style.FILL; maskFilter = BlurMaskFilter(8f, BlurMaskFilter.Blur.NORMAL) })
+            canvas.drawOval(cx - rx, cy - ry, cx + rx, cy + ry, body.apply { style = Paint.Style.FILL })
+            canvas.drawOval(cx - rx, cy - ry, cx + rx, cy + ry, rim.apply { style = Paint.Style.STROKE; strokeWidth = 2.4f })
+            canvas.restore()
+        }
+
+        if (!double) {
+            head(42f, 119f, 33f, 21f)
+            path.moveTo(65f, 116f)
+            path.lineTo(65f, 26f)
+            path.quadTo(112f, 36f, 96f, 78f)
+            canvas.drawPath(path, stemGlow)
+            canvas.drawPath(path, stem)
+        } else {
+            head(28f, 119f, 25f, 17f)
+            head(83f, 106f, 25f, 17f)
+            path.moveTo(48f, 116f)
+            path.lineTo(48f, 29f)
+            path.lineTo(104f, 17f)
+            path.lineTo(104f, 101f)
+            canvas.drawPath(path, stemGlow)
+            canvas.drawPath(path, stem)
+            val shine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                style = Paint.Style.STROKE
+                strokeWidth = 2f
+                strokeCap = Paint.Cap.ROUND
+                alpha = 190
+            }
+            canvas.drawLine(51f, 34f, 100f, 23f, shine)
+        }
+
+        val texture = IntArray(1)
+        try {
+            GLES30.glGenTextures(1, texture, 0)
+            check(texture[0] != 0) { "A11 not teksturası yaradıla bilmədi." }
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texture[0])
+            GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 4)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
-            val targetWidth = if (index == 0) width else max(1, (width + downsampleFactor - 1) / downsampleFactor)
-            val targetHeight = if (index == 0) height else max(1, (height + downsampleFactor - 1) / downsampleFactor)
-            GLES30.glTexImage2D(
-                GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, targetWidth, targetHeight, 0,
-                GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, null
-            )
-            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, blurFramebuffers[index])
-            GLES30.glFramebufferTexture2D(
-                GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0,
-                GLES30.GL_TEXTURE_2D, blurTextures[index], 0
-            )
-            check(GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER) == GLES30.GL_FRAMEBUFFER_COMPLETE) {
-                "LRC Gaussian blur framebuffer yaradıla bilmədi."
-            }
+            GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bitmap, 0)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+            return texture[0]
+        } catch (error: Throwable) {
+            if (texture[0] != 0) runCatching { GLES30.glDeleteTextures(1, texture, 0) }
+            throw error
+        } finally {
+            if (!bitmap.isRecycled) bitmap.recycle()
         }
-        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
-        blurTargetWidth = width
-        blurTargetHeight = height
-        blurDownsampleFactor = downsampleFactor
-        blurSmallWidth = max(1, (width + downsampleFactor - 1) / downsampleFactor)
-        blurSmallHeight = max(1, (height + downsampleFactor - 1) / downsampleFactor)
-    }
-
-    private fun drawBlurPass(
-        textureId: Int,
-        framebufferId: Int,
-        width: Int,
-        height: Int,
-        directionX: Float,
-        directionY: Float,
-        sigmaPixels: Float,
-        sampleStepPixels: Float,
-        composite: Boolean
-    ) {
-        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, framebufferId)
-        GLES30.glViewport(0, 0, width, height)
-        GLES30.glUseProgram(blurProgram)
-        GLES30.glBindVertexArray(vao)
-        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textureId)
-        GLES30.glUniform1i(blurTextureLoc, 0)
-        GLES30.glUniform1f(blurPixelsLoc, sigmaPixels.coerceIn(0f, 24f))
-        GLES30.glUniform1f(blurStepLoc, sampleStepPixels.coerceIn(0f, 1.5f))
-        GLES30.glUniform2f(blurDirectionLoc, directionX, directionY)
-        GLES30.glDisable(GLES30.GL_CULL_FACE)
-        GLES30.glDisable(GLES30.GL_DEPTH_TEST)
-        if (composite) {
-            GLES30.glEnable(GLES30.GL_BLEND)
-            GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA)
-        } else {
-            GLES30.glDisable(GLES30.GL_BLEND)
-        }
-        GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
-        GLES30.glDisable(GLES30.GL_BLEND)
-    }
-
-    private fun finishBlurLayer(width: Int, height: Int) {
-        // Modest intro blur uses half resolution; only broad blur uses quarter resolution.
-        val downsampleFactor = blurDownsampleFactor.coerceAtLeast(2)
-        drawBlurPass(
-            blurTextures[0], blurFramebuffers[1], blurSmallWidth, blurSmallHeight,
-            1f, 0f, max(0.05f, currentBlurPx * 0.5f), 1.5f, false
-        )
-        drawBlurPass(
-            blurTextures[1], blurFramebuffers[2], blurSmallWidth, blurSmallHeight,
-            0f, 1f, max(0.05f, currentBlurPx * (0.5f / downsampleFactor)),
-            1.5f / downsampleFactor, false
-        )
-        drawBlurPass(
-            blurTextures[2], 0, width, height,
-            0f, 0f, 0f, 0f, true
-        )
-        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
-        GLES30.glViewport(0, 0, width, height)
-        GLES30.glBindVertexArray(0)
-        GLES30.glUseProgram(program)
     }
 
     private fun wordTexture(
@@ -643,7 +836,8 @@ class LrcPerspectiveRenderer(private val context: Context) {
         accent: Int
     ): WordTexture {
         val sizeKey = (size * 10f).toInt()
-        val key = "$word|$sizeKey|$accent|$padPx"
+        val shadowRasterScale = lrcShadowRasterScale(scale)
+        val key = "$word|$sizeKey|$accent|$padPx|${shadowRasterScale.toBits()}"
         cache.get(key)?.let { return it }
 
         paint.typeface = font
@@ -653,79 +847,164 @@ class LrcPerspectiveRenderer(private val context: Context) {
         val metrics = paint.fontMetrics
         val rawWidth = paint.measureText(word)
         val rawHeight = ceil(metrics.descent - metrics.ascent).toInt().coerceAtLeast(1)
-        val bitmapW = max(1, ceil(rawWidth).toInt() + padPx * 2)
-        val bitmapH = max(1, rawHeight + padPx * 2)
+        val shadowWidth = max(1, ceil(rawWidth).toInt() + padPx * 2)
+        val shadowHeight = max(1, rawHeight + padPx * 2)
+        val glyphBounds = android.graphics.Rect()
+        paint.getTextBounds(word, 0, word.length, glyphBounds)
+        val sharpPad = ceil(4f * scale).toInt().coerceAtLeast(1)
+        val glyphLeft = min(0f, glyphBounds.left.toFloat())
+        val glyphRight = max(rawWidth, glyphBounds.right.toFloat())
+        val glyphTop = min(metrics.ascent, glyphBounds.top.toFloat())
+        val glyphBottom = max(metrics.descent, glyphBounds.bottom.toFloat())
+        val sharpWidth = max(1, ceil(glyphRight - glyphLeft).toInt()) + sharpPad * 2
+        val sharpHeight = max(1, ceil(glyphBottom - glyphTop).toInt()) + sharpPad * 2
+        // Rasterize the broad accent/depth shadows at a bounded linear resolution.
+        val shadowBitmapWidth = max(1, ceil(shadowWidth * shadowRasterScale).toInt())
+        val shadowBitmapHeight = max(1, ceil(shadowHeight * shadowRasterScale).toInt())
+        val estimatedTextureBytes = Math.addExact(
+            Math.multiplyExact(Math.multiplyExact(shadowBitmapWidth.toLong(), shadowBitmapHeight.toLong()), 4L),
+            Math.multiplyExact(Math.multiplyExact(sharpWidth.toLong(), sharpHeight.toLong()), 4L)
+        )
+        require(estimatedTextureBytes in 1L..cache.maxBytes) {
+            "LRC glyph texture exceeds the 24 MiB GPU cache budget after word wrapping."
+        }
 
-        val bitmap = Bitmap.createBitmap(bitmapW, bitmapH, Bitmap.Config.ARGB_8888)
-        bitmap.setHasAlpha(true)
-        bitmap.setPremultiplied(true)
-        val canvas = Canvas(bitmap)
-        val drawX = (bitmapW - rawWidth) * 0.5f
-        val drawBaseline = bitmapH * 0.5f - (metrics.ascent + metrics.descent) * 0.5f
+        fun uploadGlyphLayer(bitmap: Bitmap): Int {
+            val texture = IntArray(1)
+            try {
+                GLES30.glGenTextures(1, texture, 0)
+                check(texture[0] != 0) { "LRC glyph texture allocation failed." }
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texture[0])
+                GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 4)
+                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
+                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+                GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bitmap, 0)
+                return texture[0]
+            } catch (error: Throwable) {
+                if (texture[0] != 0) runCatching { GLES30.glDeleteTextures(1, texture, 0) }
+                throw error
+            }
+        }
 
-        // Draw the blurred glyph masks at visible alpha, then one sharp white glyph pass.
-        paint.color = Color.argb(
-            (LrcTextShadowStyle.ACCENT_GLOW_ALPHA * 255f).roundToInt(),
-            Color.red(accent), Color.green(accent), Color.blue(accent)
-        )
-        paint.maskFilter = BlurMaskFilter(
-            cssBlurToSkiaRadius(LrcTextShadowStyle.ACCENT_GLOW_BLUR_CSS_PX, scale),
-            BlurMaskFilter.Blur.NORMAL
-        )
-        canvas.drawText(word, drawX, drawBaseline, paint)
-        paint.color = Color.argb(
-            (LrcTextShadowStyle.DEPTH_ALPHA * 255f).roundToInt(), 0, 0, 0
-        )
-        paint.maskFilter = BlurMaskFilter(
-            cssBlurToSkiaRadius(LrcTextShadowStyle.DEPTH_BLUR_CSS_PX, scale),
-            BlurMaskFilter.Blur.NORMAL
-        )
-        canvas.drawText(
-            word, drawX,
-            drawBaseline + LrcTextShadowStyle.DEPTH_OFFSET_Y_CSS_PX * scale,
-            paint
-        )
-        paint.maskFilter = null
-        paint.color = Color.WHITE
-        canvas.drawText(word, drawX, drawBaseline, paint)
+        var shadowBitmap: Bitmap? = null
+        var sharpBitmap: Bitmap? = null
+        var shadowTexture = 0
+        var sharpTexture = 0
+        try {
+            val shadow = Bitmap.createBitmap(
+                shadowBitmapWidth, shadowBitmapHeight, Bitmap.Config.ARGB_8888
+            )
+            shadowBitmap = shadow
+            shadow.setHasAlpha(true)
+            shadow.setPremultiplied(true)
+            val shadowCanvas = Canvas(shadow)
+            shadowCanvas.scale(shadowRasterScale, shadowRasterScale)
+            val shadowDrawX = (shadowWidth - rawWidth) * 0.5f
+            val shadowBaseline = shadowHeight * 0.5f - (metrics.ascent + metrics.descent) * 0.5f
 
-        val texture = IntArray(1)
-        GLES30.glGenTextures(1, texture, 0)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texture[0])
-        GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 4)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
-        GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bitmap, 0)
-        bitmap.recycle()
+            paint.maskFilter = null
+            paint.style = Paint.Style.FILL
+            paint.color = Color.argb(
+                (LrcTextShadowStyle.ACCENT_GLOW_ALPHA * 255f).roundToInt(),
+                Color.red(accent), Color.green(accent), Color.blue(accent)
+            )
+            paint.maskFilter = BlurMaskFilter(
+                cssBlurToSkiaRadius(LrcTextShadowStyle.ACCENT_GLOW_BLUR_CSS_PX, scale),
+                BlurMaskFilter.Blur.NORMAL
+            )
+            shadowCanvas.drawText(word, shadowDrawX, shadowBaseline, paint)
+            paint.color = Color.argb(
+                (LrcTextShadowStyle.DEPTH_ALPHA * 255f).roundToInt(), 0, 0, 0
+            )
+            paint.maskFilter = BlurMaskFilter(
+                cssBlurToSkiaRadius(LrcTextShadowStyle.DEPTH_BLUR_CSS_PX, scale),
+                BlurMaskFilter.Blur.NORMAL
+            )
+            shadowCanvas.drawText(
+                word, shadowDrawX,
+                shadowBaseline + LrcTextShadowStyle.DEPTH_OFFSET_Y_CSS_PX * scale,
+                paint
+            )
+
+            // Keep the white glyph at native output resolution with only a tiny safety pad.
+            val sharp = Bitmap.createBitmap(sharpWidth, sharpHeight, Bitmap.Config.ARGB_8888)
+            sharpBitmap = sharp
+            sharp.setHasAlpha(true)
+            sharp.setPremultiplied(true)
+            val sharpCanvas = Canvas(sharp)
+            paint.maskFilter = null
+            paint.style = Paint.Style.FILL
+            paint.color = Color.WHITE
+            val sharpDrawX = sharpPad.toFloat() - glyphLeft
+            val sharpBaseline = sharpPad.toFloat() - glyphTop
+            sharpCanvas.drawText(word, sharpDrawX, sharpBaseline, paint)
+
+            shadowTexture = uploadGlyphLayer(shadow)
+            sharpTexture = uploadGlyphLayer(sharp)
+        } catch (error: Throwable) {
+            if (shadowTexture != 0) runCatching { GLES30.glDeleteTextures(1, intArrayOf(shadowTexture), 0) }
+            if (sharpTexture != 0) runCatching { GLES30.glDeleteTextures(1, intArrayOf(sharpTexture), 0) }
+            throw error
+        } finally {
+            paint.maskFilter = null
+            paint.style = Paint.Style.FILL
+            shadowBitmap?.let { if (!it.isRecycled) it.recycle() }
+            sharpBitmap?.let { if (!it.isRecycled) it.recycle() }
+        }
 
         val item = WordTexture(
-            texture[0], rawWidth, bitmapW.toFloat(), bitmapH.toFloat(),
-            bitmapW.toLong() * bitmapH.toLong() * 4L
+            shadowTexture = shadowTexture,
+            sharpTexture = sharpTexture,
+            rawWidth = rawWidth,
+            sharpOffsetX = (glyphLeft + glyphRight - rawWidth) * 0.5f,
+            sharpOffsetY = (metrics.ascent + metrics.descent - glyphTop - glyphBottom) * 0.5f,
+            shadowBitmapWidth = shadowWidth.toFloat(),
+            shadowBitmapHeight = shadowHeight.toFloat(),
+            sharpBitmapWidth = sharpWidth.toFloat(),
+            sharpBitmapHeight = sharpHeight.toFloat(),
+            byteSize = estimatedTextureBytes
         )
-        // The cache returns every evicted item, including an oversized item that was
-        // not admitted. Delete each texture exactly once on the GL thread.
-        cache.put(key, item).forEach { evicted ->
-            GLES30.glDeleteTextures(1, intArrayOf(evicted.texture), 0)
+        val evicted = try {
+            cache.put(key, item)
+        } catch (error: Throwable) {
+            GLES30.glDeleteTextures(2, intArrayOf(shadowTexture, sharpTexture), 0)
+            throw error
+        }
+        // The byte preflight guarantees this new glyph remains cached; only older
+        // entries can be evicted. Never return texture handles deleted by the cache.
+        check(cache.get(key) === item) { "New LRC glyph was not retained by its bounded cache." }
+        evicted.forEach { old ->
+            GLES30.glDeleteTextures(2, intArrayOf(old.shadowTexture, old.sharpTexture), 0)
         }
         return item
     }
 
     private fun link(vertex: String, fragment: String): Int {
-        val vs = compile(GLES30.GL_VERTEX_SHADER, vertex)
-        val fs = compile(GLES30.GL_FRAGMENT_SHADER, fragment)
-        val result = GLES30.glCreateProgram()
-        GLES30.glAttachShader(result, vs)
-        GLES30.glAttachShader(result, fs)
-        GLES30.glLinkProgram(result)
-        val status = IntArray(1)
-        GLES30.glGetProgramiv(result, GLES30.GL_LINK_STATUS, status, 0)
-        val log = GLES30.glGetProgramInfoLog(result)
-        GLES30.glDeleteShader(vs)
-        GLES30.glDeleteShader(fs)
-        check(status[0] == GLES30.GL_TRUE) { "T07/W18 shader link xətası: $log" }
-        return result
+        val shaders = IntArray(2)
+        var linkedProgram = 0
+        try {
+            shaders[0] = compile(GLES30.GL_VERTEX_SHADER, vertex)
+            shaders[1] = compile(GLES30.GL_FRAGMENT_SHADER, fragment)
+            linkedProgram = GLES30.glCreateProgram()
+            check(linkedProgram != 0) { "T07/W18 shader program ayırmaq mümkün olmadı." }
+            GLES30.glAttachShader(linkedProgram, shaders[0])
+            GLES30.glAttachShader(linkedProgram, shaders[1])
+            GLES30.glLinkProgram(linkedProgram)
+            val status = IntArray(1)
+            GLES30.glGetProgramiv(linkedProgram, GLES30.GL_LINK_STATUS, status, 0)
+            val log = GLES30.glGetProgramInfoLog(linkedProgram)
+            check(status[0] == GLES30.GL_TRUE) { "T07/W18 shader link xətası: $log" }
+            return linkedProgram
+        } catch (error: Throwable) {
+            if (linkedProgram != 0) runCatching { GLES30.glDeleteProgram(linkedProgram) }
+            throw error
+        } finally {
+            shaders.filter { it != 0 }.forEach { shader ->
+                runCatching { GLES30.glDeleteShader(shader) }
+            }
+        }
     }
 
     private fun compile(type: Int, source: String): Int {
@@ -743,22 +1022,16 @@ class LrcPerspectiveRenderer(private val context: Context) {
     }
 
     fun release() {
-        if (!initialized) return
-        cache.clear().forEach { GLES30.glDeleteTextures(1, intArrayOf(it.texture), 0) }
-        GLES30.glDeleteProgram(program)
-        if (blurProgram != 0) GLES30.glDeleteProgram(blurProgram)
-        if (blurFramebuffers.any { it != 0 }) GLES30.glDeleteFramebuffers(3, blurFramebuffers, 0)
-        if (blurTextures.any { it != 0 }) GLES30.glDeleteTextures(3, blurTextures, 0)
-        blurFramebuffers.fill(0)
-        blurTextures.fill(0)
-        blurTargetWidth = 0
-        blurTargetHeight = 0
-        blurDownsampleFactor = 0
-        blurSmallWidth = 0
-        blurSmallHeight = 0
-        blurProgram = 0
-        GLES30.glDeleteBuffers(1, intArrayOf(vbo), 0)
-        GLES30.glDeleteVertexArrays(1, intArrayOf(vao), 0)
+        cache.clear().forEach {
+            GLES30.glDeleteTextures(2, intArrayOf(it.shadowTexture, it.sharpTexture), 0)
+        }
+        if (a11SingleTexture != 0) GLES30.glDeleteTextures(1, intArrayOf(a11SingleTexture), 0)
+        if (a11DoubleTexture != 0) GLES30.glDeleteTextures(1, intArrayOf(a11DoubleTexture), 0)
+        a11SingleTexture = 0
+        a11DoubleTexture = 0
+        if (program != 0) GLES30.glDeleteProgram(program)
+        if (vbo != 0) GLES30.glDeleteBuffers(1, intArrayOf(vbo), 0)
+        if (vao != 0) GLES30.glDeleteVertexArrays(1, intArrayOf(vao), 0)
         program = 0
         vao = 0
         vbo = 0
@@ -766,10 +1039,13 @@ class LrcPerspectiveRenderer(private val context: Context) {
     }
 
     companion object {
-        private const val EXIT_DUR_SEC = 0.21
-        private const val ENTER_DUR_SEC = 0.62
-        private const val WORD_DUR_SEC = 0.58
-        internal const val BLUR_FAST_PATH_THRESHOLD = 0.05f
+        private val A11_NOTES = listOf(
+            A11NoteSpec(-0.24f, 0.28, 0.10, 1.00f, false),
+            A11NoteSpec(0.02f, 0.22, 0.42, 1.18f, true),
+            A11NoteSpec(0.25f, 0.26, 0.72, 0.92f, false),
+            A11NoteSpec(-0.11f, 0.24, 0.85, 0.82f, false),
+            A11NoteSpec(0.14f, 0.30, 0.24, 0.88f, true)
+        )
         private const val LETTER_SPACING_EM = -0.032f
         internal const val INNER_PERSPECTIVE_DEPTH_RATIO = 920.0 / 720.0
         private val WHITESPACE = Regex("\\s+")
@@ -783,25 +1059,31 @@ class LrcPerspectiveRenderer(private val context: Context) {
             clipStartSec: Double,
             lines: List<LyricLine>,
             formatMode: VideoFormatMode,
-            freezeTransitions: Boolean = false,
-            introDurationSec: Double = ExactTimeline.INTRO_DUR
+            musicNoteMarkers: List<Double> = emptyList()
         ): Int {
             if (lines.isEmpty()) return 1
-            val lyricTime = clipStartSec + if (freezeTransitions) 0.0 else sequenceTimeSec
-            val active = lines.indexOfLast { it.timeSec <= lyricTime }
+            val lyricTime = clipStartSec + sequenceTimeSec
+            val active = lrcActiveLineIndexAt(lines, lyricTime)
             if (active < 0) return 1
+            val activeLine = lines[active]
             val previousLine = lines.getOrNull(active - 1)
-            val selectedLine = if (previousLine != null && shouldUsePreviousLrcLine(
-                    active, previousLine.timeSec, lines[active].timeSec, lyricTime, clipStartSec,
-                    introDurationSec, EXIT_DUR_SEC
-                )
-            ) previousLine else lines[active]
-            val words = selectedLine.text.trim().split(WHITESPACE).filter { it.isNotEmpty() }
-            if (words.isEmpty()) return 1
+            val markerSeparatesLines = previousLine != null && musicNoteMarkers.any {
+                it > previousLine.timeSec && it < activeLine.timeSec
+            }
+            val isInitialAtClipStart = activeLine.timeSec <= clipStartSec
+            val inExitPhase = previousLine != null &&
+                previousLine.timeSec < activeLine.timeSec &&
+                !isInitialAtClipStart &&
+                !markerSeparatesLines &&
+                lrcElapsedSinceTimestamp(lyricTime, activeLine.timeSec) <
+                    LrcAnimationStyle.LINE_EXIT_DURATION_SEC
+            val selectedLine = if (inExitPhase) previousLine!! else activeLine
+            val sourceWords = selectedLine.text.trim().split(WHITESPACE).filter { it.isNotEmpty() }
+            if (sourceWords.isEmpty()) return 1
 
             val baseLayout = PlayerLayout.computeLrc(width, height, formatMode, 1)
             val measurePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
-                typeface = InterFonts.load(context, baseLayout.lyricFontPx).bold
+                typeface = ReferenceFonts.load().bold
                 textSize = baseLayout.lyricFontPx
                 letterSpacing = LETTER_SPACING_EM
             }
@@ -812,14 +1094,17 @@ class LrcPerspectiveRenderer(private val context: Context) {
                 min(baseLayout.lyricZoneWidth, chLimit * measurePaint.measureText("0")) -
                     2f * 0.12f * baseLayout.lyricFontPx
             )
+            val words = sourceWords.flatMap { word ->
+                breakLongLrcWord(word, wrapMaxW) { measurePaint.measureText(it) }
+            }
             var rows = 1
             var currentW = 0f
             for (word in words) {
-                val ww = measurePaint.measureText(word)
-                val extra = if (currentW == 0f) ww else space + ww
+                val wordWidth = measurePaint.measureText(word)
+                val extra = if (currentW == 0f) wordWidth else space + wordWidth
                 if (currentW > 0f && currentW + extra > wrapMaxW) {
                     rows++
-                    currentW = ww
+                    currentW = wordWidth
                 } else {
                     currentW += extra
                 }
@@ -843,50 +1128,14 @@ class LrcPerspectiveRenderer(private val context: Context) {
             in vec2 vTexCoord;
             uniform sampler2D uTexture;
             uniform float uOpacity;
+            uniform vec4 uTint;
             out vec4 outColor;
             void main() {
                 vec4 sampleColor = texture(uTexture, vTexCoord);
-                outColor = vec4(sampleColor.rgb * uOpacity, sampleColor.a * uOpacity);
+                float alpha = sampleColor.a * uOpacity * uTint.a;
+                outColor = vec4(sampleColor.rgb * uTint.rgb * uOpacity * uTint.a, alpha);
             }"""
 
-        private const val BLUR_VERTEX_SHADER = """#version 300 es
-            precision highp float;
-            layout(location=0) in vec3 aPosition;
-            layout(location=1) in vec2 aTexCoord;
-            out vec2 vTexCoord;
-            void main() {
-                gl_Position = vec4(aPosition, 1.0);
-                // FBO sampling uses an independent V-flipped UV mapping.
-                vTexCoord = vec2(aTexCoord.x, 1.0 - aTexCoord.y);
-            }"""
 
-        private const val BLUR_FRAGMENT_SHADER = """#version 300 es
-            precision highp float;
-            in vec2 vTexCoord;
-            uniform sampler2D uTexture;
-            uniform float uBlurPixels;
-            uniform float uSampleStepPixels;
-            uniform vec2 uBlurDirection;
-            out vec4 outColor;
-            void main() {
-                if (uBlurPixels < 0.05 || uSampleStepPixels < 0.05) {
-                    outColor = texture(uTexture, vTexCoord);
-                    return;
-                }
-                vec2 texel = 1.0 / vec2(textureSize(uTexture, 0));
-                float radius = min(48.0, ceil(3.0 * uBlurPixels / uSampleStepPixels));
-                vec4 sumColor = vec4(0.0);
-                float sumWeight = 0.0;
-                for (int i = -48; i <= 48; i++) {
-                    float distancePx = float(i) * uSampleStepPixels;
-                    if (abs(float(i)) > radius) continue;
-                    float weight = exp(-0.5 * distancePx * distancePx /
-                        max(uBlurPixels * uBlurPixels, 1e-4));
-                    vec2 offsetUv = uBlurDirection * distancePx * texel;
-                    sumColor += texture(uTexture, vTexCoord + offsetUv) * weight;
-                    sumWeight += weight;
-                }
-                outColor = sumColor / max(sumWeight, 1e-5);
-            }"""
     }
 }

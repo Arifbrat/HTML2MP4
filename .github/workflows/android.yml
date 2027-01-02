@@ -39,6 +39,9 @@ jobs:
       - name: Validate native project structure
         run: python3 scripts/validate_html.py
 
+      - name: Validate parity capture matrix
+        run: python3 scripts/validate_parity_manifest.py
+
       - name: Test PNG pixel comparison utility
         run: |
           python3 -m pip install --disable-pip-version-check "Pillow>=10,<13"
@@ -74,7 +77,7 @@ jobs:
         run: gradle --no-daemon assembleDebug
 
       - name: Select APK for GitHub Release
-        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/native-offline-export-engine'
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/native-offline-export-engine' || startsWith(github.ref, 'refs/heads/fix/')
         id: release_apk
         shell: bash
         run: |
@@ -90,9 +93,12 @@ jobs:
           if [ "$GITHUB_REF" = "refs/heads/main" ]; then
             RELEASE_TAG="v1.1.${GITHUB_RUN_NUMBER}"
             RELEASE_NAME="HTML2MP4 v1.1.${GITHUB_RUN_NUMBER}"
-          else
+          elif [ "$GITHUB_REF" = "refs/heads/native-offline-export-engine" ]; then
             RELEASE_TAG="native-v1.1.${GITHUB_RUN_NUMBER}"
             RELEASE_NAME="HTML2MP4 Native Preview v1.1.${GITHUB_RUN_NUMBER}"
+          else
+            RELEASE_TAG="fix-v1.1.${GITHUB_RUN_NUMBER}"
+            RELEASE_NAME="HTML2MP4 Test APK v1.1.${GITHUB_RUN_NUMBER}"
           fi
           echo "path=$APK_PATH" >> "$GITHUB_OUTPUT"
           echo "kind=$BUILD_KIND" >> "$GITHUB_OUTPUT"
@@ -108,7 +114,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Publish APK directly in GitHub Releases
-        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/native-offline-export-engine'
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/native-offline-export-engine' || startsWith(github.ref, 'refs/heads/fix/')
         uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           tag_name: ${{ steps.release_apk.outputs.tag }}

@@ -3,8 +3,10 @@ package com.nova.html2mp4
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.graphics.ColorSpace
 import android.graphics.ImageDecoder
+import android.media.AudioFormat
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
@@ -14,6 +16,7 @@ import android.media.MediaMetadataRetriever
 import android.media.MediaMuxer
 import android.net.Uri
 import android.opengl.EGL14
+import android.opengl.GLES30
 import android.opengl.EGLConfig
 import android.opengl.EGLContext
 import android.opengl.EGLDisplay
@@ -28,6 +31,7 @@ import android.provider.MediaStore
 import android.view.Surface
 import java.io.File
 import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.util.Locale
@@ -36,6 +40,51 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+
+private const val EGL_OPENGL_ES3_BIT_KHR = 0x0040
+private const val EGL_RECORDABLE_ANDROID = 0x3142
+internal const val MAX_MUX_SAMPLE_BYTES = 64L * 1024L * 1024L
+
+internal fun rebaseMuxVideoPtsToOrigin(ptsUs: Long, firstVideoPtsUs: Long): Long =
+    (ptsUs - firstVideoPtsUs).coerceAtLeast(0L)
+
+internal fun isMuxSampleEndOfTrack(sampleSize: Long): Boolean = sampleSize < 0L
+
+internal fun isMuxSampleSizeSafe(sampleSize: Long): Boolean =
+    sampleSize in 0L..MAX_MUX_SAMPLE_BYTES
+
+internal fun audioDurationToleranceSec(durationSec: Double): Double {
+    val relativeTolerance = durationSec.takeIf { it.isFinite() }
+        ?.coerceAtLeast(0.0)?.times(0.001) ?: 0.0
+    return max(0.12, min(0.5, relativeTolerance))
+}
+
+internal fun shouldReconcileDecodedAudioDuration(
+    explicitClipDurationSec: Double,
+    timelineTrackDurationSec: Double,
+    decodedTrackDurationSec: Double
+): Boolean {
+    if (explicitClipDurationSec.isFinite() && explicitClipDurationSec > 0.0) return false
+    if (!timelineTrackDurationSec.isFinite() || timelineTrackDurationSec <= 0.0) return false
+    if (!decodedTrackDurationSec.isFinite() || decodedTrackDurationSec <= 0.0) return false
+    return abs(decodedTrackDurationSec - timelineTrackDurationSec) >
+        audioDurationToleranceSec(max(timelineTrackDurationSec, decodedTrackDurationSec))
+}
+
+internal fun validateCfrFrameTimestampSteps(
+    pts: LongArray,
+    expectedFrames: Int,
+    fps: Int = ExactTimeline.FPS,
+    toleranceUs: Long = 1_500L
+): Boolean {
+    if (pts.size != expectedFrames || pts.isEmpty() || fps <= 0 || toleranceUs < 0L) return false
+    val targetStepUs = 1_000_000.0 / fps
+    for (index in 1 until pts.size) {
+        val step = pts[index] - pts[index - 1]
+        if (step <= 0L || kotlin.math.abs(step.toDouble() - targetStepUs) > toleranceUs) return false
+    }
+    return true
+}
 
 data class ExportReport(
     val uri: Uri,
@@ -50,8 +99,7 @@ data class ExportReport(
     val bitrate: Int,
     val fileSizeBytes: Long,
     val elapsedMs: Long,
-    val timestampSpacingValid: Boolean
-) {
+    ) {
     fun toDisplayText(): String {
         return buildString {
             append(width).append("×").append(height).append(" · ")
@@ -70,7 +118,8 @@ data class ExportReport(
 class OfflineExportEngine(
     private val context: Context,
     private val cancelled: () -> Boolean,
-    private val onProgress: (Int, Int, String) -> Unit
+    private val onProgress: (Int, Int, String) -> Unit,
+    private val publishGuard: ((Uri, () -> Int) -> Boolean)? = null
 ) {
     private data class EncoderChoice(val codec: MediaCodec, val inputSurface: Surface, val profile: String, val bitrate: Int)
     private data class VideoStats(
@@ -81,7 +130,7 @@ class OfflineExportEngine(
         val ptsUs: LongArray
     )
 
-    private class EglOutput(inputSurface: Surface) : AutoCloseable {
+    private class EglOutput(inputSurface: Surface, private val allowFboMirrorFallback: Boolean) : AutoCloseable {
         private val display: EGLDisplay = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
         private var eglContext: EGLContext = EGL14.EGL_NO_CONTEXT
         private var eglSurface: EGLSurface = EGL14.EGL_NO_SURFACE
@@ -97,8 +146,8 @@ class OfflineExportEngine(
                 val attrs = intArrayOf(
                     EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8,
                     EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_ALPHA_SIZE, 8,
-                    EGL14.EGL_RENDERABLE_TYPE, 0x0040,
-                    0x3142, 1,
+                    EGL14.EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT_KHR,
+                    EGL_RECORDABLE_ANDROID, 1,
                     EGL14.EGL_NONE
                 )
                 val configs = arrayOfNulls<EGLConfig>(1)
@@ -117,8 +166,121 @@ class OfflineExportEngine(
             } catch (error: Throwable) {
                 if (eglSurface != EGL14.EGL_NO_SURFACE) runCatching { EGL14.eglDestroySurface(display, eglSurface) }
                 if (eglContext != EGL14.EGL_NO_CONTEXT) runCatching { EGL14.eglDestroyContext(display, eglContext) }
-                if (initialized) runCatching { EGL14.eglReleaseThread() }
+                if (initialized) {
+                    runCatching { EGL14.eglReleaseThread() }
+                    runCatching { EGL14.eglTerminate(display) }
+                }
                 throw error
+            }
+        }
+
+        fun capturePreCodecRgbaPng(file: File, width: Int, height: Int) {
+            check(!closed) { "EGL output artıq bağlanıb." }
+            require(width > 0 && height > 0)
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+            GLES30.glFinish()
+
+            val previousPackAlignment = IntArray(1)
+            GLES30.glGetIntegerv(GLES30.GL_PACK_ALIGNMENT, previousPackAlignment, 0)
+            val rgba = ByteBuffer.allocateDirect(Math.multiplyExact(Math.multiplyExact(width, height), 4))
+            var framebufferMirrorUsed = false
+            var firstReadError = GLES30.GL_NO_ERROR
+            try {
+                GLES30.glPixelStorei(GLES30.GL_PACK_ALIGNMENT, 1)
+                while (GLES30.glGetError() != GLES30.GL_NO_ERROR) Unit
+                GLES30.glReadPixels(0, 0, width, height, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, rgba)
+                firstReadError = GLES30.glGetError()
+                if (firstReadError != GLES30.GL_NO_ERROR) {
+                    check(allowFboMirrorFallback) {
+                        "Pre-codec glReadPixels alınmadı: GL error=0x${firstReadError.toString(16)}"
+                    }
+                    framebufferMirrorUsed = true
+                    val textures = IntArray(1)
+                    val framebuffers = IntArray(1)
+                    try {
+                        while (GLES30.glGetError() != GLES30.GL_NO_ERROR) Unit
+                        GLES30.glGenTextures(1, textures, 0)
+                        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textures[0])
+                        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_NEAREST)
+                        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_NEAREST)
+                        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+                        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+                        GLES30.glTexImage2D(
+                            GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, width, height, 0,
+                            GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, null
+                        )
+                        GLES30.glGenFramebuffers(1, framebuffers, 0)
+                        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, framebuffers[0])
+                        GLES30.glFramebufferTexture2D(
+                            GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0,
+                            GLES30.GL_TEXTURE_2D, textures[0], 0
+                        )
+                        check(GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER) == GLES30.GL_FRAMEBUFFER_COMPLETE) {
+                            "Pre-codec RGBA8 mirror framebuffer tam deyil."
+                        }
+                        GLES30.glBindFramebuffer(GLES30.GL_READ_FRAMEBUFFER, 0)
+                        GLES30.glBindFramebuffer(GLES30.GL_DRAW_FRAMEBUFFER, framebuffers[0])
+                        GLES30.glBlitFramebuffer(
+                            0, 0, width, height, 0, 0, width, height,
+                            GLES30.GL_COLOR_BUFFER_BIT, GLES30.GL_NEAREST
+                        )
+                        val blitError = GLES30.glGetError()
+                        check(blitError == GLES30.GL_NO_ERROR) {
+                            "Encoder surface RGBA8 FBO mirror alınmadı: GL error=0x${blitError.toString(16)}"
+                        }
+                        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, framebuffers[0])
+                        rgba.clear()
+                        GLES30.glReadPixels(0, 0, width, height, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, rgba)
+                        val mirrorReadError = GLES30.glGetError()
+                        check(mirrorReadError == GLES30.GL_NO_ERROR) {
+                            "RGBA8 FBO mirror glReadPixels alınmadı: GL error=0x${mirrorReadError.toString(16)}"
+                        }
+                    } finally {
+                        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+                        if (framebuffers[0] != 0) GLES30.glDeleteFramebuffers(1, framebuffers, 0)
+                        if (textures[0] != 0) GLES30.glDeleteTextures(1, textures, 0)
+                        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+                    }
+                }
+            } finally {
+                GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+                GLES30.glPixelStorei(
+                    GLES30.GL_PACK_ALIGNMENT,
+                    previousPackAlignment[0].takeIf { it > 0 } ?: 4
+                )
+            }
+            if (framebufferMirrorUsed) {
+                Log.w("HTML2MP4", "Pre-codec capture used the opt-in RGBA8 FBO mirror fallback.")
+            }
+
+            val pixels = IntArray(Math.multiplyExact(width, height))
+            for (glY in 0 until height) {
+                val topY = height - 1 - glY
+                for (x in 0 until width) {
+                    val offset = (glY * width + x) * 4
+                    val red = rgba.get(offset).toInt() and 0xFF
+                    val green = rgba.get(offset + 1).toInt() and 0xFF
+                    val blue = rgba.get(offset + 2).toInt() and 0xFF
+                    val alpha = rgba.get(offset + 3).toInt() and 0xFF
+                    pixels[topY * width + x] = Color.argb(alpha, red, green, blue)
+                }
+            }
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            try {
+                bitmap.setPixels(pixels, 0, width, 0, 0, width, height)
+                file.parentFile?.let { parent ->
+                    if (!parent.exists() && !parent.mkdirs()) {
+                        throw IOException("Pre-codec capture qovluğu yaradıla bilmədi: ${parent.absolutePath}")
+                    }
+                }
+                FileOutputStream(file).use { stream ->
+                    check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)) {
+                        "Pre-codec RGBA PNG yazıla bilmədi: ${file.absolutePath}"
+                    }
+                    stream.fd.sync()
+                }
+            } finally {
+                bitmap.recycle()
             }
         }
 
@@ -140,6 +302,7 @@ class OfflineExportEngine(
             if (eglSurface != EGL14.EGL_NO_SURFACE) runCatching { EGL14.eglDestroySurface(display, eglSurface) }
             if (eglContext != EGL14.EGL_NO_CONTEXT) runCatching { EGL14.eglDestroyContext(display, eglContext) }
             runCatching { EGL14.eglReleaseThread() }
+            runCatching { EGL14.eglTerminate(display) }
             eglSurface = EGL14.EGL_NO_SURFACE
             eglContext = EGL14.EGL_NO_CONTEXT
         }
@@ -147,35 +310,45 @@ class OfflineExportEngine(
 
     fun export(input: ExportConfig): ExportReport {
         val startMs = SystemClock.elapsedRealtime()
-        val config = input.validated()
+        val config = input.validated(context.filesDir)
         cleanupStalePending()
         val trackDuration = config.audioUri?.let { durationOf(it) } ?: 0.0
-        val timeline = ExactTimeline(config, trackDuration)
+        var timeline = ExactTimeline(config, trackDuration)
         require(timeline.sequenceDurationSec > 0.0) {
-            "Musiqi müddəti müəyyən edilmədi. Video müddətini saniyə ilə daxil edin."
+            if (config.audioUri != null && config.clipDurationSec <= 0.0 && trackDuration <= 0.0) {
+                "Audio faylı metadata vasitəsilə müddət bildirmir. Avtomatik müddət ölçümü mümkün olmadığından ixrac üçün clip müddətini saniyə ilə daxil edin."
+            } else {
+                "Musiqi müddəti müəyyən edilmədi. Video müddətini saniyə ilə daxil edin."
+            }
         }
 
         val expectedVideoBitrate = if (config.outputWidth >= 1080) 16_000_000.0 else 8_000_000.0
         val expectedAudioBitrate = 192_000.0
-        val estimatedTempBytes = (
-            timeline.sequenceDurationSec * (expectedVideoBitrate * 2.0 + expectedAudioBitrate) / 8.0 * 1.15
+        val estimatedFinalMp4Bytes = (
+            timeline.sequenceDurationSec * (expectedVideoBitrate + expectedAudioBitrate) / 8.0 * 1.15
         ).toLong().coerceAtLeast(0L)
-        val minimumReserve = 128L * 1024L * 1024L
-        val requiredSpace = (estimatedTempBytes + minimumReserve).coerceAtLeast(minimumReserve)
+        val estimatedTempBytes = (
+            timeline.sequenceDurationSec * (expectedVideoBitrate * 2.0 + expectedAudioBitrate * 2.0) / 8.0 * 1.15
+        ).toLong().coerceAtLeast(0L)
+        val reserveBytes = 64L * 1024L * 1024L
+        val mediaStoreRequiredSpace = estimatedFinalMp4Bytes + reserveBytes
+        val cacheRequiredSpace = estimatedTempBytes + reserveBytes
         val availableSpace = context.cacheDir.usableSpace
         val mediaStoreAvailableSpace = runCatching {
             StatFs(Environment.getExternalStorageDirectory().path).availableBytes
+        }.onFailure {
+            Log.w("HTML2MP4", "MediaStore free-space probe failed; continuing without its advisory check.", it)
         }.getOrDefault(0L)
-        if (mediaStoreAvailableSpace < requiredSpace) {
-            val needMb = requiredSpace / (1024L * 1024L)
+        if (mediaStoreAvailableSpace > 0L && mediaStoreAvailableSpace < mediaStoreRequiredSpace) {
+            val needMb = mediaStoreRequiredSpace / (1024L * 1024L)
             val freeMb = mediaStoreAvailableSpace / (1024L * 1024L)
             throw IOException(
                 "MediaStore hədəf yaddaşında ixrac üçün kifayət qədər boş yer yoxdur. " +
                     "Təxminən $needMb MB tələb olunur, $freeMb MB boşdur."
             )
         }
-        if (availableSpace < requiredSpace) {
-            val needMb = requiredSpace / (1024L * 1024L)
+        if (availableSpace > 0L && availableSpace < cacheRequiredSpace) {
+            val needMb = cacheRequiredSpace / (1024L * 1024L)
             val freeMb = availableSpace / (1024L * 1024L)
             throw IOException(
                 "İxrac üçün keş yaddaşında kifayət qədər boş yer yoxdur. " +
@@ -197,9 +370,11 @@ class OfflineExportEngine(
             } else {
                 exportCover
             }
-            val lyrics = config.lrcUri?.let {
-                MediaParsers.readLrc(context.contentResolver, it, File(context.filesDir, "selected-media"))
-            } ?: emptyList()
+            val lrcDocument = config.lrcUri?.let {
+                MediaParsers.readLrcDocument(context.contentResolver, it, File(context.filesDir, "selected-media"))
+            } ?: LrcDocument()
+            val lyrics = lrcDocument.lyrics
+            val lrcMusicNoteMarkers = lrcDocument.musicNoteMarkers
             cleanupStaleTemporaryFiles()
             val videoOutput = File.createTempFile("offline-video-", ".mp4", context.cacheDir)
                 .also { videoFile = it }
@@ -208,30 +383,107 @@ class OfflineExportEngine(
             val joinedOutput = File.createTempFile("offline-joined-", ".mp4", context.cacheDir)
                 .also { joinedFile = it }
             if (config.bgIsVideo && config.bgUri != null) {
-                bgReader = BgVideoFrameReader(context, config.bgUri, 768, isOfflineExport = true)
+                val isDebuggable = (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+                val useHtmlParityEdge = isDebuggable && context.getSharedPreferences("html2mp4_debug", Context.MODE_PRIVATE)
+                    .getBoolean("precodec_html_bg_max_edge", false)
+                val maxEdge = BackgroundVideoDecodeConfig.resolveOfflineMaxEdge(isDebuggable, useHtmlParityEdge)
+                bgReader = BgVideoFrameReader(context, config.bgUri, maxEdge, isOfflineExport = true)
             }
 
             val audioUri = config.audioUri ?: throw IllegalArgumentException("Musiqi faylı seçilməyib.")
+            fun encodeAudioPass(): AudioEncodeResult {
+                var lastAudioProgressAt = 0L
+                var lastAudioProgressPercent = -1
+                return AudioTrackProcessor(context, timeline, cancelled) { done, total ->
+                    val stageProgress = if (total > 0L) {
+                        (done * 15L / total).toInt().coerceIn(0, 15)
+                    } else 0
+                    val percent = if (total > 0L) (done * 100L / total).toInt() else 0
+                    val now = SystemClock.elapsedRealtime()
+                    if (percent != lastAudioProgressPercent || now - lastAudioProgressAt >= 200L || done >= total) {
+                        onProgress(stageProgress, 100, "Audio emalı: ${if (total > 0L) "$percent%" else "hazırlanır"}")
+                        lastAudioProgressAt = now
+                        lastAudioProgressPercent = percent
+                    }
+                }.encodeToAac(audioUri, audioOutput)
+            }
+
             onProgress(0, 100, "Audio 48 kHz PCM və AAC-LC hazırlanır")
-            var lastAudioProgressAt = 0L
-            var lastAudioProgressPercent = -1
-            val audioResult = AudioTrackProcessor(context, timeline, cancelled) { done, total ->
-                val stageProgress = if (total > 0L) {
-                    (done * 15L / total).toInt().coerceIn(0, 15)
-                } else 0
-                val percent = if (total > 0L) (done * 100L / total).toInt() else 0
-                val now = SystemClock.elapsedRealtime()
-                if (percent != lastAudioProgressPercent || now - lastAudioProgressAt >= 200L || done >= total) {
-                    onProgress(stageProgress, 100, "Audio emalı: ${if (total > 0L) "$percent%" else "hazırlanır"}")
-                    lastAudioProgressAt = now
-                    lastAudioProgressPercent = percent
+            var audioResult = encodeAudioPass()
+            if (audioResult.primingOffsetUs > 0L) {
+                Log.w(
+                    "HTML2MP4",
+                    "AAC mux origin was shifted by " +
+                        String.format(java.util.Locale.US, "%.3f ms", audioResult.primingOffsetUs / 1_000.0) +
+                        " to avoid negative timestamps. Video origin is unchanged pending hardware A/V sync measurement."
+                )
+            }
+            var durationCorrectionPass = 0
+            while (
+                shouldReconcileDecodedAudioDuration(
+                    config.clipDurationSec,
+                    timeline.trackDurationSec,
+                    audioResult.sourceDecodedDurationSec
+                ) && durationCorrectionPass < 2
+            ) {
+                checkNotCancelled()
+                val previousDuration = timeline.trackDurationSec
+                val decodedDuration = audioResult.sourceDecodedDurationSec
+                Log.w(
+                    "HTML2MP4",
+                    "Audio decoder duration differs from preflight: timeline=" +
+                        previousDuration + "s, encoder decode=" + decodedDuration +
+                        "s. Rebuilding timeline/fade and re-encoding AAC."
+                )
+                timeline = ExactTimeline(config, decodedDuration)
+                require(timeline.sequenceDurationSec > 0.0) {
+                    "Decoded audio müddəti sıfırdır; ixrac təhlükəsiz davam etdirilə bilməz."
                 }
-            }.encodeToAac(audioUri, audioOutput)
+                if (!audioOutput.delete()) {
+                    throw IOException("VBR duration correction üçün əvvəlki AAC müvəqqəti faylı silinə bilmədi.")
+                }
+                audioResult = encodeAudioPass()
+                if (audioResult.primingOffsetUs > 0L) {
+                    Log.w("HTML2MP4", "Re-encoded AAC priming offset: " + String.format(java.util.Locale.US, "%.3f ms", audioResult.primingOffsetUs / 1_000.0) + ".")
+                }
+                durationCorrectionPass++
+            }
+            if (shouldReconcileDecodedAudioDuration(
+                    config.clipDurationSec,
+                    timeline.trackDurationSec,
+                    audioResult.sourceDecodedDurationSec
+                )
+            ) {
+                throw IOException(
+                    "Audio decoder müddəti təkrar ölçmədən sonra da sabitləşmədi; VBR audio kəsilməsinin qarşısını almaq üçün ixrac dayandırıldı."
+                )
+            }
+            val correctedEstimatedTempBytes = (
+                timeline.sequenceDurationSec *
+                    (expectedVideoBitrate * 2.0 + expectedAudioBitrate * 2.0) / 8.0 * 1.15
+            ).toLong().coerceAtLeast(0L)
+            val correctedFinalMp4Bytes = (
+                timeline.sequenceDurationSec * (expectedVideoBitrate + expectedAudioBitrate) / 8.0 * 1.15
+            ).toLong().coerceAtLeast(0L)
+            val correctedMediaStoreRequired = correctedFinalMp4Bytes + reserveBytes
+            val correctedCacheRequired = correctedEstimatedTempBytes + reserveBytes
+            if (mediaStoreAvailableSpace > 0L &&
+                mediaStoreAvailableSpace < correctedMediaStoreRequired
+            ) {
+                throw IOException(
+                    "VBR müddət düzəlişindən sonra MediaStore üçün boş yer kifayət etmir."
+                )
+            }
+            if (availableSpace > 0L && availableSpace < correctedCacheRequired) {
+                throw IOException(
+                    "VBR müddət düzəlişindən sonra ixrac keşi üçün boş yer kifayət etmir."
+                )
+            }
             checkNotCancelled()
             val eq = audioResult.frameFeatures
             onProgress(15, 100, "H.264 encoder və OpenGL hazırlanır")
             val stats = encodeVideo(
-                videoOutput, config, timeline, exportCover, exportBackground, bgReader, lyrics, eq
+                videoOutput, config, timeline, exportCover, exportBackground, bgReader, lyrics, lrcMusicNoteMarkers, eq
             )
             check(stats.encodedFrames == timeline.totalFrames && stats.ptsUs.size == timeline.totalFrames) {
                 "Encoder " + stats.encodedFrames + " kadr yazdı, gözlənilən " + timeline.totalFrames + "."
@@ -254,7 +506,7 @@ class OfflineExportEngine(
                 publishedUri, stats.encodedFrames, timeline.totalFrames, fps,
                 config.outputWidth, config.outputHeight, timeline.sequenceDurationSec,
                 stats.codecName, stats.profile, stats.bitrate, joinedOutput.length(),
-                elapsed, true
+                elapsed
             )
         } catch (t: Throwable) {
             published?.let { runCatching { context.contentResolver.delete(it, null, null) } }
@@ -283,18 +535,58 @@ class OfflineExportEngine(
     }
 
     private fun durationOf(uri: Uri): Double {
+        require(isAllowedMediaUriScheme(uri.scheme)) {
+            "Dəstəklənməyən media URI sxemi: ${uri.scheme}"
+        }
         val retriever = MediaMetadataRetriever()
-        return try {
+        val metadataDuration = try {
             if (uri.scheme == "file") {
-                retriever.setDataSource(uri.path ?: throw IOException("Media faylının yolu tapılmadı."))
+                retriever.setDataSource(resolveSelectedMediaFile(context, uri).absolutePath)
             } else {
                 retriever.setDataSource(context, uri)
             }
-            (retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L) / 1000.0
+            (retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull() ?: 0L) / 1000.0
         } finally {
             runCatching { retriever.release() }
         }
+
+        if (metadataDuration > 0.0) return metadataDuration
+
+        // Some containers/codecs omit METADATA_KEY_DURATION while still exposing
+        // the selected audio track duration through MediaExtractor's MediaFormat.
+        val extractorDuration = runCatching {
+            val extractor = MediaExtractor()
+            try {
+                if (uri.scheme == "file") {
+                    extractor.setDataSource(resolveSelectedMediaFile(context, uri).absolutePath)
+                } else {
+                    extractor.setDataSource(context, uri, null)
+                }
+                var durationSec = 0.0
+                for (index in 0 until extractor.trackCount) {
+                    val format = extractor.getTrackFormat(index)
+                    if (format.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true &&
+                        format.containsKey(MediaFormat.KEY_DURATION)
+                    ) {
+                        val trackDurationSec = format.getLong(MediaFormat.KEY_DURATION) / 1_000_000.0
+                        if (trackDurationSec > durationSec) durationSec = trackDurationSec
+                    }
+                }
+                durationSec
+            } finally {
+                extractor.release()
+            }
+        }.onFailure {
+            Log.w("HTML2MP4", "MediaExtractor duration fallback failed for audio source.", it)
+        }.getOrDefault(0.0)
+
+        // Metadata is only the initial estimate. AudioTrackProcessor measures the
+        // authoritative decoded PCM frame count during the actual AAC pass.
+        return extractorDuration
     }
+
+
 
     private fun loadCover(config: ExportConfig): Bitmap {
         config.coverUri?.let { return decodeImage(it, 1024) }
@@ -302,8 +594,8 @@ class OfflineExportEngine(
             val bitmap = runCatching { MediaParsers.readId3(context, it).cover }.getOrNull()
             if (bitmap != null) return bitmap
         }
-        val titleFont = InterFonts.load(context, 44f).light
-        val subtitleFont = InterFonts.load(context, 24f).regular
+        val titleFont = ReferenceFonts.load().light
+        val subtitleFont = ReferenceFonts.load().regular
         return MediaParsers.createDefaultCover(1024, titleFont, subtitleFont)
     }
 
@@ -329,6 +621,7 @@ class OfflineExportEngine(
         background: Bitmap,
         bgReader: BgVideoFrameReader?,
         lyrics: List<LyricLine>,
+        lrcMusicNoteMarkers: List<Double>,
         eqFrames: List<EqFrame>
     ): VideoStats {
         val shader = LiquidGlassShader()
@@ -348,9 +641,24 @@ class OfflineExportEngine(
         var written = 0
         val pts = LongArray(timeline.totalFrames)
         val info = MediaCodec.BufferInfo()
-        val hasLrc = lyrics.isNotEmpty()
+        val hasLrc = lyrics.isNotEmpty() || lrcMusicNoteMarkers.isNotEmpty()
+        val preCodecCapturePrefs = if ((context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+            context.getSharedPreferences("html2mp4_debug", Context.MODE_PRIVATE)
+        } else null
+        val preCodecCaptureStart = preCodecCapturePrefs?.getInt("precodec_start_frame", 0)?.coerceAtLeast(0) ?: 0
+        val preCodecCaptureEnd = preCodecCapturePrefs?.getInt("precodec_end_frame", preCodecCaptureStart)
+            ?.coerceAtLeast(preCodecCaptureStart) ?: preCodecCaptureStart
+        val preCodecCaptureScene = preCodecCapturePrefs?.getString("precodec_scene", "manual")
+            ?.replace(Regex("[^A-Za-z0-9_-]"), "_")
+            ?.take(48)
+            ?.ifEmpty { "manual" } ?: "manual"
+        val preCodecCaptureEnabled = preCodecCapturePrefs?.getBoolean("precodec_rgba_enabled", false) == true
         try {
-            val outputEgl = EglOutput(inputSurface ?: throw IllegalStateException("Encoder input surface yoxdur."))
+            val outputEgl = EglOutput(
+                inputSurface ?: throw IllegalStateException("Encoder input surface yoxdur."),
+                allowFboMirrorFallback = preCodecCaptureEnabled &&
+                    preCodecCapturePrefs?.getBoolean("precodec_rgba_fbo_fallback", false) == true
+            )
             egl = outputEgl
             muxer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             shader.initialize(context)
@@ -420,11 +728,10 @@ class OfflineExportEngine(
                         timeline.safeClipStartSec,
                         lyrics,
                         config.formatMode,
-                        timeline.isIntroFrame(time),
-                        timeline.introActiveDur
+                        lrcMusicNoteMarkers
                     )
                 } else 1
-                val transform = overlays.stageTransformAt(time, config, timeline)
+                val transform = overlays.stageTransformAt(time, config, timeline, hasLrc = hasLrc, width = config.outputWidth, height = config.outputHeight)
                 val overlay = overlays.renderFrame(
                     width = config.outputWidth,
                     height = config.outputHeight,
@@ -449,7 +756,9 @@ class OfflineExportEngine(
                     playing = !timeline.isSilentTail(time),
                     hasLrc = hasLrc,
                     lrcLines = lyrics,
+                    lrcMusicNoteMarkers = lrcMusicNoteMarkers,
                     clipStartSec = timeline.safeClipStartSec,
+                    availableMusicSec = timeline.availableMusicSec,
                     lyricsVisible = timeline.lyricsAllowed(time),
                     stageScale = transform.scale,
                     stageOffsetYCss = transform.offsetYCss,
@@ -457,11 +766,18 @@ class OfflineExportEngine(
                     cardBlur = transform.blurPx,
                     playingSmooth = timeline.playingSmoothAt(time),
                     lyricRowCount = lyricRowCount,
-                    instantLrc = false,
                     backgroundTextureId = bgTextureId,
                     backgroundTextureWidth = bgReader?.textureWidth ?: 0,
                     backgroundTextureHeight = bgReader?.textureHeight ?: 0
                 )
+                if (preCodecCaptureEnabled && frame in preCodecCaptureStart..preCodecCaptureEnd) {
+                    val captureFile = File(
+                        context.filesDir,
+                        "captures/precodec_rgba/${preCodecCaptureScene}--${config.outputWidth}x${config.outputHeight}--frame-${frame.toString().padStart(6, '0')}.png"
+                    )
+                    outputEgl.capturePreCodecRgbaPng(captureFile, config.outputWidth, config.outputHeight)
+                    Log.i("HTML2MP4", "Pre-codec RGBA capture saved: ${captureFile.absolutePath}")
+                }
                 drain(false)
                 outputEgl.present(timeline.framePresentationTimeNs(frame))
                 drain(false)
@@ -535,6 +851,7 @@ class OfflineExportEngine(
                 attempted++
                 val codec = runCatching { MediaCodec.createByCodecName(info.name) }.getOrNull() ?: continue
                 var surface: Surface? = null
+                var codecStarted = false
                 val bitrate = if (profile.first == "minimal") {
                     max(if (fullHd) 10_000_000 else 6_000_000, targetBitrate / 2)
                 } else targetBitrate
@@ -548,8 +865,10 @@ class OfflineExportEngine(
                         setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
                         setInteger(MediaFormat.KEY_FRAME_RATE, ExactTimeline.FPS)
                         setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+                        if (Build.VERSION.SDK_INT >= 29) {
+                            setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
+                        }
                         if (profile.first != "minimal") {
-                            if (Build.VERSION.SDK_INT >= 29) setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
                             setFloat(MediaFormat.KEY_OPERATING_RATE, ExactTimeline.FPS.toFloat())
                         }
                         // Let the codec choose a compatible level for the requested dimensions and exact 60 FPS timestamps.
@@ -567,13 +886,14 @@ class OfflineExportEngine(
                     codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
                     surface = codec.createInputSurface()
                     codec.start()
+                    codecStarted = true
                     Log.i("HTML2MP4", "Selected AVC encoder ${info.name}, profile=${profile.first}, bitrate=${bitrate}, 60fps")
                     return EncoderChoice(codec, surface, profile.first, bitrate)
                 } catch (error: Throwable) {
                     lastFailure = "${info.name}/${profile.first}: ${error.message ?: error.javaClass.simpleName}"
                     Log.w("HTML2MP4", "AVC encoder candidate rejected: $lastFailure", error)
                     runCatching { surface?.release() }
-                    runCatching { codec.stop() }
+                    if (codecStarted) runCatching { codec.stop() }
                     runCatching { codec.release() }
                 }
             }
@@ -586,32 +906,13 @@ class OfflineExportEngine(
     }
 
     private fun validateFrameTimestamps(pts: LongArray, timeline: ExactTimeline): Boolean {
-        if (pts.size != timeline.totalFrames || pts.isEmpty()) return false
-        var jitterWarned = false
-        for (i in pts.indices) {
-            val expected = timeline.framePresentationTimeNs(i) / 1000L
-            val frameJitter = abs(pts[i] - expected)
-            if (frameJitter > 1_500L) return false
-            if (frameJitter > 0L && !jitterWarned) {
-                Log.w(
-                    "HTML2MP4",
-                    "Encoder PTS has minor vendor jitter (" + frameJitter + "us); CFR timestamps remain within tolerance."
-                )
-                jitterWarned = true
-            }
-            if (i > 0) {
-                val step = pts[i] - pts[i - 1]
-                if (step <= 0L) return false
-                val stepJitter = abs(step.toDouble() - 1_000_000.0 / ExactTimeline.FPS)
-                if (stepJitter > 1_500.0) return false
-                if (stepJitter > 0.0 && !jitterWarned) {
-                    Log.w(
-                        "HTML2MP4",
-                        "Encoder CFR frame step has minor vendor jitter (" + stepJitter.toLong() + "us); timestamps remain strictly increasing."
-                    )
-                    jitterWarned = true
-                }
-            }
+        if (!validateCfrFrameTimestampSteps(pts, timeline.totalFrames)) return false
+        val offsetUs = pts.first()
+        if (offsetUs != 0L) {
+            Log.w(
+                "HTML2MP4",
+                "Encoder PTS uses a constant vendor origin offset (${offsetUs}us); validating CFR relative to the first frame."
+            )
         }
         return true
     }
@@ -634,6 +935,7 @@ class OfflineExportEngine(
             muxer.start()
             var lastAudioPts = -1L
             var lastVideoPts = -1L
+            val firstVideoPtsOriginUs = ve.sampleTime.coerceAtLeast(0L)
             var videoDone = false
             var audioDone = false
             var vBuf = ByteBuffer.allocateDirect(8 * 1024 * 1024)
@@ -641,15 +943,23 @@ class OfflineExportEngine(
             val info = MediaCodec.BufferInfo()
             while (true) {
                 checkNotCancelled()
-                val vTime = if (!videoDone && ve.sampleTrackIndex >= 0) ve.sampleTime else Long.MAX_VALUE
+                val vTime = if (!videoDone && ve.sampleTrackIndex >= 0) {
+                    rebaseMuxVideoPtsToOrigin(ve.sampleTime, firstVideoPtsOriginUs)
+                } else Long.MAX_VALUE
                 val aTime = if (!audioDone && ae.sampleTrackIndex >= 0) ae.sampleTime else Long.MAX_VALUE
                 if (vTime == Long.MAX_VALUE && aTime == Long.MAX_VALUE) break
                 val isVideo = vTime <= aTime
                 val extractor = if (isVideo) ve else ae
                 val time = extractor.sampleTime
                 val sampleSize = extractor.sampleSize
-                if (sampleSize > 256L * 1024L * 1024L) {
-                    throw IOException("MP4 sample ölçüsü təhlükəsiz yaddaş limitini keçir.")
+                if (isMuxSampleEndOfTrack(sampleSize)) {
+                    if (isVideo) videoDone = true else audioDone = true
+                    continue
+                }
+                if (!isMuxSampleSizeSafe(sampleSize)) {
+                    throw IOException(
+                        "MP4 sample ölçüsü təhlükəsiz ${MAX_MUX_SAMPLE_BYTES / (1024L * 1024L)} MB yaddaş limitini keçir."
+                    )
                 }
                 if (isVideo && sampleSize > vBuf.capacity()) {
                     vBuf = ByteBuffer.allocateDirect(sampleSize.toInt())
@@ -664,7 +974,8 @@ class OfflineExportEngine(
                     continue
                 }
                 val pts = if (isVideo) {
-                    if (time <= lastVideoPts) lastVideoPts + 1L else time.coerceAtLeast(0L)
+                    val rebased = rebaseMuxVideoPtsToOrigin(time, firstVideoPtsOriginUs)
+                    if (rebased <= lastVideoPts) lastVideoPts + 1L else rebased
                 } else {
                     if (time <= lastAudioPts) lastAudioPts + 1L else time.coerceAtLeast(0L)
                 }
@@ -721,9 +1032,15 @@ class OfflineExportEngine(
                     }
                 }
             } ?: throw IllegalStateException("MP4 faylı yaddaşa yazılmadı.")
-            checkNotCancelled()
             val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
-            check(context.contentResolver.update(uri, done, null, null) == 1) { "MP4 faylı yayımlanmadı." }
+            val makeVisible = { context.contentResolver.update(uri, done, null, null) }
+            val committed = publishGuard?.invoke(uri, makeVisible) ?: run {
+                checkNotCancelled()
+                makeVisible() == 1
+            }
+            if (!committed) {
+                throw CancellationException("İxrac yayımlanmadan əvvəl ləğv edildi.")
+            }
             return uri
         } catch (t: Throwable) {
             runCatching { context.contentResolver.delete(uri, null, null) }
