@@ -58,11 +58,16 @@ class NativeEngineTest {
     }
 
     @Test
-    fun lrcLinesInsideIntroWaitUntilTheConfiguredIntroEnds() {
-        assertEquals(2.15, lrcTransitionStartAt(1.25, 0.0, 2.15), 0.000001)
-        assertEquals(0.85, lrcTransitionStartAt(0.40, 0.0, 0.85), 0.000001)
-        assertEquals(2.15, lrcTransitionStartAt(2.15, 0.0, 2.15), 0.000001)
-        assertEquals(3.40, lrcTransitionStartAt(3.40, 0.0, 2.15), 0.000001)
+    fun lrcLineSwitchesAtItsExactTimestampWithoutIntroOrTransitionDelay() {
+        val lines = listOf(
+            LyricLine(104.30, "son misra"),
+            LyricLine(111.94, "növbəti misra")
+        )
+        assertEquals(-1, lrcActiveLineIndexAt(lines, 104.299))
+        assertEquals(0, lrcActiveLineIndexAt(lines, 104.30))
+        assertEquals(0, lrcActiveLineIndexAt(lines, 111.939))
+        assertEquals(1, lrcActiveLineIndexAt(lines, 111.94))
+        assertEquals(1, lrcActiveLineIndexAt(lines, 112.0))
     }
 
     @Test
