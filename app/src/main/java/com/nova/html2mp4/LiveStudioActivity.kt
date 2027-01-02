@@ -82,7 +82,7 @@ class LiveStudioActivity : ComponentActivity() {
                     contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
                 val name = queryDisplayName(uri).substringBeforeLast('.').ifBlank { "Yeni musiqi" }
-                queue.add(Track(uri, name, "NOVA Playlist"))
+                queue.add(Track(uri, name, "TikTok LIVE playlist"))
                 if (queue.size == 1) {
                     currentIndex = 0
                     playCurrentTrack()
@@ -177,7 +177,7 @@ class LiveStudioActivity : ComponentActivity() {
                     Track(
                         uri,
                         intent.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "İndi səslənir" },
-                        intent.getStringExtra(EXTRA_ARTIST).orEmpty().ifBlank { "NOVA Music" }
+                        intent.getStringExtra(EXTRA_ARTIST).orEmpty().ifBlank { "TikTok LIVE" }
                     )
                 )
             }
@@ -209,8 +209,8 @@ class LiveStudioActivity : ComponentActivity() {
         }
         header.addView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(label("NOVA  /  LIVE STUDIO", 10, Color.rgb(115, 201, 255), true))
-            addView(label("TikTok Music Live", 23, Color.WHITE, true), params(top = 3))
+            addView(label("TIKTOK LIVE COMPANION", 10, Color.rgb(115, 201, 255), true))
+            addView(label("TikTok LIVE Studio", 23, Color.WHITE, true), params(top = 3))
         }, LinearLayout.LayoutParams(0, -2, 1f))
         header.addView(pillButton("TIKTOK GİRİŞİ", Color.rgb(29, 36, 52)) {
             loginLauncher.launch(Intent(this, TikTokLoginActivity::class.java))
@@ -226,7 +226,7 @@ class LiveStudioActivity : ComponentActivity() {
         root.addView(statusCard, params(bottom = 15))
 
         val sceneCard = card()
-        sceneCard.addView(label("NOVA · OSCILLOSCOPE", 12, Color.rgb(115, 225, 242), true))
+        sceneCard.addView(label("TIKTOK LIVE · OSCILLOSCOPE", 12, Color.rgb(115, 225, 242), true))
         sceneCard.addView(label("Yayım səhnəsi tətbiqin ayrıca render mühərrikində yaradılır. Telefon ekranı yayıma daxil edilmir.", 12, Color.rgb(177, 204, 216)), params(top = 8))
         root.addView(sceneCard, params(bottom = 15))
 
@@ -248,7 +248,7 @@ class LiveStudioActivity : ComponentActivity() {
         nowPlaying = label("Musiqi seçilməyib", 20, Color.WHITE, true)
         nowPlaying.gravity = Gravity.CENTER
         playerCard.addView(nowPlaying)
-        artistLabel = label("NOVA Music", 13, Color.rgb(164, 175, 194))
+        artistLabel = label("TikTok LIVE", 13, Color.rgb(164, 175, 194))
         artistLabel.gravity = Gravity.CENTER
         playerCard.addView(artistLabel, params(top = 4))
         progressSeek = SeekBar(this).apply {
@@ -302,7 +302,7 @@ class LiveStudioActivity : ComponentActivity() {
         val settingsCard = card()
         settingsCard.addView(label("TIKTOK LIVE BAŞLIĞI", 10, Color.rgb(140, 153, 176), true))
         titleInput = android.widget.EditText(this).apply {
-            setText(intent.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "NOVA Music Live" })
+            setText(intent.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "TikTok LIVE Music" })
             setTextColor(Color.WHITE)
             setHintTextColor(Color.GRAY)
             textSize = 14f
@@ -505,7 +505,7 @@ class LiveStudioActivity : ComponentActivity() {
                 outcome.onSuccess { session ->
                     streamSession = session
                     startLiveButton.isEnabled = true
-                    liveStatus.text = "Yayım otağı hazırdır. NOVA səhnəsi və musiqi mənbəyi başladılmağa hazırdır."
+                    liveStatus.text = "Yayım otağı hazırdır. TikTok LIVE səhnəsi və musiqi mənbəyi başladılmağa hazırdır."
                     createRoomButton.text = "YAYIM OTAĞI HAZIRDIR"
                     if (session.shareUrl.isNotBlank()) {
                         eventInfo.text = "Yayım linki: " + session.shareUrl +
@@ -547,7 +547,7 @@ class LiveStudioActivity : ComponentActivity() {
             putExtra(LiveStreamService.EXTRA_IS_PLAYING, mediaPlayer?.isPlaying == true)
         }
         LiveStreamService.start(this, serviceIntent)
-        liveStatus.text = "NOVA ayrıca səhnəni və musiqini hazırlayır…"
+        liveStatus.text = "TikTok LIVE səhnəsi və musiqisi hazırlanır…"
         startLiveButton.text = "YAYIMI DAYANDIR"
     }
 
@@ -579,7 +579,7 @@ class LiveStudioActivity : ComponentActivity() {
     private fun updateTrackLabels() {
         val current = queue.getOrNull(currentIndex)
         nowPlaying.text = current?.title ?: "Musiqi seçilməyib"
-        artistLabel.text = current?.artist ?: "NOVA Music"
+        artistLabel.text = current?.artist ?: "TikTok LIVE"
         val next = queue.getOrNull(currentIndex + 1)
         nextLabel.text = next?.let { it.title + "  ·  " + it.artist } ?: "Növbədə musiqi yoxdur"
         coverImage.setImageURI(null)
