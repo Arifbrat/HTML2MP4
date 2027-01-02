@@ -1,39 +1,51 @@
 package com.nova.html2mp4
 
 /**
- * One explicitly marked vocal-free LRC interval for the A11 "Uçan Şüşə Notlar" visual.
- * LRC line-start estimates are not reliable enough to infer when a singer stops a word,
- * so A11 is enabled only by an actual empty timestamp row.
+ * Active interval created only by an explicit [♪] row in the selected LRC file.
+ * The next sung lyric timestamp ends the note animation; no silence is guessed
+ * and no interval is selected automatically by duration.
  */
-internal data class A11Interlude(
+internal data class A11MarkerWindow(
     val startSec: Double,
-    val endSec: Double,
-    val durationSec: Double,
-    val previousText: String,
-    val nextText: String,
-    val previousTimeSec: Double,
-    val nextTimeSec: Double,
-    val hasBlankMarker: Boolean
+    val endSec: Double
 )
 
-internal const val A11_MIN_GAP_SECONDS = 1.8
 internal const val A11_TRANSITION_SECONDS = 0.24
 
 /**
- * Lyric word-reveal time is anchored to the next LRC timestamp, not to the
- * beginning of the preceding visual interlude.
+ * The latest explicit music-note marker is active only while no later lyric row
+ * has taken over the timeline. Blank LRC timestamp rows are deliberately not
+ * accepted here, so they cannot start the animation.
  */
-internal fun a11SynchronizedLyricElapsed(
-    lyricTimeSec: Double,
-    lyricStartSec: Double
-): Double {
-    if (!lyricTimeSec.isFinite() || !lyricStartSec.isFinite()) return 0.0
-    return (lyricTimeSec - lyricStartSec).coerceAtLeast(0.0)
+internal fun findActiveA11MarkerWindow(
+    lines: List<LyricLine>,
+    musicNoteMarkers: List<Double>,
+    currentTimeSec: Double
+): A11MarkerWindow? {
+    if (!currentTimeSec.isFinite() || musicNoteMarkers.isEmpty()) return null
+
+    val markerTime = musicNoteMarkers.asSequence()
+        .filter { it.isFinite() && it >= 0.0 && it <= currentTimeSec }
+        .maxOrNull() ?: return null
+
+    val latestLyricTime = lines.asSequence()
+        .map { it.timeSec }
+        .filter { it.isFinite() && it <= currentTimeSec }
+        .maxOrNull() ?: Double.NEGATIVE_INFINITY
+
+    // A lyric at or after the marker ends its visual state.
+    if (latestLyricTime >= markerTime) return null
+
+    val nextLyricTime = lines.asSequence()
+        .map { it.timeSec }
+        .filter { it.isFinite() && it > markerTime }
+        .minOrNull() ?: Double.POSITIVE_INFINITY
+
+    if (currentTimeSec >= nextLyricTime) return null
+    return A11MarkerWindow(markerTime, nextLyricTime)
 }
 
-/**
- * Smooth 0..1 transition progress. Invalid values are treated as zero.
- */
+/** Smooth 0..1 progress for the marker-to-notes and notes-to-lyric transitions. */
 internal fun a11TransitionProgress(
     elapsedSec: Double,
     durationSec: Double = A11_TRANSITION_SECONDS
@@ -43,69 +55,20 @@ internal fun a11TransitionProgress(
     return p * p * (3.0 - 2.0 * p)
 }
 
-/**
- * Fades the note field in and out at the two edges of its explicit blank interval.
- */
-internal fun a11InterludeEnvelope(
+/** Fade notes in after ♪ and fade them out as the next explicitly timed lyric arrives. */
+internal fun a11MarkerEnvelope(
     elapsedSec: Double,
-    durationSec: Double,
+    remainingSec: Double,
     transitionSec: Double = A11_TRANSITION_SECONDS
 ): Double {
-    if (
-        !elapsedSec.isFinite() || !durationSec.isFinite() ||
-        !transitionSec.isFinite() || durationSec <= 0.0 || transitionSec <= 0.0
+    if (!elapsedSec.isFinite() || elapsedSec < 0.0 ||
+        !transitionSec.isFinite() || transitionSec <= 0.0
     ) return 0.0
-    if (elapsedSec <= 0.0 || elapsedSec >= durationSec) return 0.0
-    val fadeDuration = minOf(transitionSec, durationSec * 0.5)
-    if (fadeDuration <= 0.0) return 1.0
-    val fadeIn = a11TransitionProgress(elapsedSec, fadeDuration)
-    val fadeOut = a11TransitionProgress(durationSec - elapsedSec, fadeDuration)
-    return minOf(fadeIn, fadeOut).coerceIn(0.0, 1.0)
-}
-
-/**
- * Selects exactly one longest interval bounded by an explicit empty LRC timestamp.
- * Without an empty timestamp, no gap is inferred from lyric character/word counts:
- * long vowels, rap timing and syncopation make those estimates unsafe for hiding text.
- */
-internal fun findSingleA11Interlude(
-    lines: List<LyricLine>,
-    blankMarkers: List<Double>,
-    minGapSeconds: Double = A11_MIN_GAP_SECONDS
-): A11Interlude? {
-    if (!minGapSeconds.isFinite() || minGapSeconds < 0.0) return null
-    val spokenLines = lines.asSequence()
-        .filter { it.text.isNotBlank() && it.timeSec.isFinite() && it.timeSec >= 0.0 }
-        .sortedBy { it.timeSec }
-        .toList()
-    if (spokenLines.size < 2 || blankMarkers.isEmpty()) return null
-
-    val markers = blankMarkers.filter { it.isFinite() && it >= 0.0 }.sorted()
-    if (markers.isEmpty()) return null
-
-    val candidates = ArrayList<A11Interlude>()
-    for (index in 0 until spokenLines.lastIndex) {
-        val previous = spokenLines[index]
-        val next = spokenLines[index + 1]
-        if (next.timeSec <= previous.timeSec) continue
-
-        val marker = markers.firstOrNull { it > previous.timeSec && it < next.timeSec } ?: continue
-        val duration = next.timeSec - marker
-        if (duration >= minGapSeconds) {
-            candidates += A11Interlude(
-                startSec = marker,
-                endSec = next.timeSec,
-                durationSec = duration,
-                previousText = previous.text,
-                nextText = next.text,
-                previousTimeSec = previous.timeSec,
-                nextTimeSec = next.timeSec,
-                hasBlankMarker = true
-            )
-        }
+    val fadeIn = a11TransitionProgress(elapsedSec, transitionSec)
+    val fadeOut = if (remainingSec.isFinite()) {
+        a11TransitionProgress(remainingSec, transitionSec)
+    } else {
+        1.0
     }
-
-    return candidates.sortedWith(
-        compareByDescending<A11Interlude> { it.durationSec }.thenBy { it.startSec }
-    ).firstOrNull()
+    return minOf(fadeIn, fadeOut).coerceIn(0.0, 1.0)
 }
