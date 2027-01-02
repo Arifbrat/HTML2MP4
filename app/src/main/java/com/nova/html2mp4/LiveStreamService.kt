@@ -64,7 +64,7 @@ class LiveStreamService : Service(), ConnectChecker {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> stopLiveStream()
-            ACTION_COMPLETE_MUSIC_REQUEST -> completeMusicRequest(intent)
+            ACTION_COMPLETE_MUSIC_REQUEST -> intent?.let { completeMusicRequest(it) }
             ACTION_START -> {
                 val rtmpUrl = intent.getStringExtra(EXTRA_RTMP_URL).orEmpty()
                 val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
