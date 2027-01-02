@@ -53,6 +53,7 @@ h1{font-size:clamp(25px,4vw,42px);line-height:1.05;letter-spacing:-.045em;margin
 .stage.is-playing .cover{animation:coverFloat 3.7s ease-in-out infinite}
 .stage.is-playing .progress span{animation:progressMove 18s linear infinite}
 .stage.is-playing .wave i{animation-duration:450ms}
+.stage:not(.is-playing) .wave i{animation-play-state:paused}
 @keyframes coverFloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-7px)}}
 @keyframes progressMove{from{width:42%}to{width:92%}}
 .stage.is-playing .cover-orbit{animation:orbit 8s linear infinite}
