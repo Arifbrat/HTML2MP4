@@ -78,7 +78,7 @@ jobs:
         run: gradle --no-daemon assembleDebug
 
       - name: Select APK for GitHub Release
-        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/native-offline-export-engine' || startsWith(github.ref, 'refs/heads/fix/')
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/native-offline-export-engine' || github.ref == 'refs/heads/feature/live-play-requests-and-templates' || startsWith(github.ref, 'refs/heads/fix/')
         id: release_apk
         shell: bash
         run: |
@@ -97,6 +97,9 @@ jobs:
           elif [ "$GITHUB_REF" = "refs/heads/native-offline-export-engine" ]; then
             RELEASE_TAG="native-v1.1.${GITHUB_RUN_NUMBER}"
             RELEASE_NAME="HTML2MP4 Native Preview v1.1.${GITHUB_RUN_NUMBER}"
+          elif [ "$GITHUB_REF" = "refs/heads/feature/live-play-requests-and-templates" ]; then
+            RELEASE_TAG="live-v1.1.${GITHUB_RUN_NUMBER}"
+            RELEASE_NAME="NOVA LIVE Test APK v1.1.${GITHUB_RUN_NUMBER}"
           else
             RELEASE_TAG="fix-v1.1.${GITHUB_RUN_NUMBER}"
             RELEASE_NAME="HTML2MP4 Test APK v1.1.${GITHUB_RUN_NUMBER}"
@@ -115,7 +118,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Publish APK directly in GitHub Releases
-        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/native-offline-export-engine' || startsWith(github.ref, 'refs/heads/fix/')
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/native-offline-export-engine' || github.ref == 'refs/heads/feature/live-play-requests-and-templates' || startsWith(github.ref, 'refs/heads/fix/')
         uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           tag_name: ${{ steps.release_apk.outputs.tag }}
