@@ -38,6 +38,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import java.util.concurrent.Executors
 import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * Single-app live studio: TikTok room creation, playlist player, and RTMP screen
