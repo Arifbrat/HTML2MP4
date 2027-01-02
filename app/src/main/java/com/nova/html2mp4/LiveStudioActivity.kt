@@ -30,6 +30,8 @@ import android.widget.ProgressBar
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
@@ -72,6 +74,12 @@ class LiveStudioActivity : ComponentActivity() {
     private lateinit var eventInfo: TextView
     private lateinit var coverImage: ImageView
     private lateinit var streamProgress: ProgressBar
+    private lateinit var liveOverlay: WebView
+    private var overlayReady = false
+    private var overlayViewers = 0
+    private var overlayLikes = 0L
+    private var overlayJoiner = "@izleyici"
+    private var overlayLeaders = JSONArray()
 
     private val loginLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -260,6 +268,21 @@ class LiveStudioActivity : ComponentActivity() {
         liveStatus = label("Yayım hələ başlamayıb", 13, Color.LTGRAY)
         statusCard.addView(liveStatus, params(top = 5))
         root.addView(statusCard, params(bottom = 15))
+
+        liveOverlay = WebView(this).apply {
+            setBackgroundColor(Color.rgb(5, 12, 22))
+            settings.javaScriptEnabled = true
+            webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    overlayReady = true
+                    syncOscilloscopeOverlay()
+                }
+            }
+            loadUrl("file:///android_asset/nova_live_player_05.html")
+        }
+        root.addView(liveOverlay, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(390)
+        ).apply { bottomMargin = dp(15) })
 
         val playerCard = card()
         playerCard.addView(label("NOW PLAYING", 10, Color.rgb(115, 201, 255), true))
@@ -475,6 +498,12 @@ class LiveStudioActivity : ComponentActivity() {
             JSONArray(intent.getStringExtra(LiveStreamService.EXTRA_RECENT_JOINERS).orEmpty())
         }.getOrDefault(JSONArray())
 
+        overlayViewers = viewers
+        overlayLikes = likes.toLong()
+        overlayLeaders = leaders
+        if (joiners.length() > 0) overlayJoiner = joiners.optString(0, overlayJoiner)
+        syncOscilloscopeOverlay()
+
         val text = StringBuilder()
             .append("CANLI İZLƏYİCİ: ").append(viewers)
             .append("     BƏYƏNMƏ: ").append(likes)
@@ -599,6 +628,29 @@ class LiveStudioActivity : ComponentActivity() {
         if (currentIndex == 0 && !cover.isNullOrBlank()) {
             runCatching { coverImage.setImageURI(Uri.parse(cover)) }
         }
+        syncOscilloscopeOverlay()
+    }
+
+    private fun syncOscilloscopeOverlay() {
+        if (!::liveOverlay.isInitialized || !overlayReady) return
+        val current = queue.getOrNull(currentIndex)
+        val queueJson = JSONArray()
+        for (offset in 1..3) {
+            val track = queue.getOrNull(currentIndex + offset) ?: continue
+            queueJson.put(JSONObject().put("title", track.title).put("artist", track.artist))
+        }
+        val leaders = JSONArray()
+        for (i in 0 until minOf(3, overlayLeaders.length())) {
+            val item = overlayLeaders.optJSONObject(i) ?: continue
+            leaders.put(JSONObject().put("name", item.optString("name")).put("likes", item.optLong("likes")))
+        }
+        val payload = JSONObject()
+            .put("title", current?.title ?: "Musiqi seçilməyib")
+            .put("artist", current?.artist ?: "NOVA MUSIC")
+            .put("queue", queueJson).put("viewers", overlayViewers)
+            .put("likes", overlayLikes).put("joiner", overlayJoiner)
+            .put("leaders", leaders).put("playing", mediaPlayer?.isPlaying == true).toString()
+        liveOverlay.evaluateJavascript("window.NovaLiveOverlay && window.NovaLiveOverlay.update($payload);", null)
     }
 
     private fun playCurrentTrack() {
@@ -621,6 +673,7 @@ class LiveStudioActivity : ComponentActivity() {
                 player.start()
                 playbackButton.text = "PAUZA"
                 updateTrackLabels()
+                syncOscilloscopeOverlay()
             }
             nextPlayer.setOnCompletionListener {
                 playNext()
@@ -655,6 +708,7 @@ class LiveStudioActivity : ComponentActivity() {
                 player.start()
                 playbackButton.text = "PAUZA"
             }
+            syncOscilloscopeOverlay()
         }
     }
 
@@ -725,6 +779,11 @@ class LiveStudioActivity : ComponentActivity() {
 
     override fun onDestroy() {
         handler.removeCallbacks(progressTick)
+        if (::liveOverlay.isInitialized) {
+            overlayReady = false
+            liveOverlay.stopLoading()
+            liveOverlay.destroy()
+        }
         if (receiverRegistered) {
             runCatching { unregisterReceiver(serviceReceiver) }
             receiverRegistered = false
