@@ -5,7 +5,6 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
-import android.graphics.drawable.Icon
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
@@ -43,6 +42,7 @@ class LiveStreamService : Service(), ConnectChecker {
     @Volatile private var liveClient: LiveClient? = null
     @Volatile private var viewerCount = 0
     @Volatile private var totalLikes = 0
+    @Volatile private var activeRoomId = ""
     private val likeLeaders = ConcurrentHashMap<String, Long>()
     private val recentJoiners = Collections.synchronizedList(mutableListOf<String>())
 
@@ -61,6 +61,7 @@ class LiveStreamService : Service(), ConnectChecker {
                 val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
                 val projectionData = readProjectionData(intent)
                 val tiktokUsername = intent.getStringExtra(EXTRA_TIKTOK_USERNAME).orEmpty().trim().removePrefix("@")
+                activeRoomId = intent.getStringExtra(EXTRA_ROOM_ID).orEmpty()
                 if (rtmpUrl.isBlank() || projectionData == null || tiktokUsername.isBlank()) {
                     broadcast(STATE_FAILED, "Yayım parametrləri natamamdır.")
                     stopSelf(startId)
@@ -176,13 +177,16 @@ class LiveStreamService : Service(), ConnectChecker {
         isStopping = true
         runCatching { liveClient?.disconnect() }
         liveClient = null
-        runCatching { liveClient?.disconnect() }
-        liveClient = null
         runCatching { stream?.stopStream() }
         runCatching { stream?.release() }
         stream = null
         runCatching { projection?.stop() }
         projection = null
+        val roomToClose = activeRoomId
+        activeRoomId = ""
+        if (roomToClose.isNotBlank()) {
+            Thread({ runCatching { TikTokLiveApi(applicationContext).endStream(roomToClose) } }, "TikTokRoomCloser").start()
+        }
         broadcast(STATE_STOPPED, "Canlı yayım dayandırıldı.")
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -190,6 +194,8 @@ class LiveStreamService : Service(), ConnectChecker {
 
     override fun onDestroy() {
         isStopping = true
+        runCatching { liveClient?.disconnect() }
+        liveClient = null
         runCatching { stream?.stopStream() }
         runCatching { stream?.release() }
         stream = null
@@ -342,6 +348,7 @@ class LiveStreamService : Service(), ConnectChecker {
         const val ACTION_STATUS = "com.nova.html2mp4.live.STATUS"
         const val EXTRA_RTMP_URL = "rtmp_url"
         const val EXTRA_TIKTOK_USERNAME = "tiktok_username"
+        const val EXTRA_ROOM_ID = "room_id"
         const val EXTRA_VIEWERS_COUNT = "viewers_count"
         const val EXTRA_TOTAL_LIKES = "total_likes"
         const val EXTRA_LIKE_LEADERS = "like_leaders"
