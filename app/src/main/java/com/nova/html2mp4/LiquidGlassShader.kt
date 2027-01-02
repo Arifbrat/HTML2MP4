@@ -237,7 +237,6 @@ class LiquidGlassShader {
         cardBlur: Float = 0f,
         playingSmooth: Float = if (playing) 1f else 0f,
         lyricRowCount: Int = 1,
-        instantLrc: Boolean = false,
         backgroundTextureId: Int = 0,
         backgroundTextureWidth: Int = 0,
         backgroundTextureHeight: Int = 0,
@@ -407,7 +406,6 @@ class LiquidGlassShader {
                 clipStartSec = clipStartSec,
                 lyricsVisible = lyricsVisible,
                 lyricRowCount = lyricRowCount,
-                instantLrc = instantLrc,
                 lrcLines = lrcLines,
                 lrcMusicNoteMarkers = lrcMusicNoteMarkers,
                 palette = palette,
@@ -472,9 +470,6 @@ class LiquidGlassShader {
                 stageScale = renderStageScale,
                 stageOffsetYCss = renderStageOffset,
                 cardAlpha = renderCardAlpha,
-                instantMode = instantLrc,
-                freezeTransitions = timeSec < (if (frameConfig.fxIntroEnabled) ExactTimeline.INTRO_DUR else ExactTimeline.FALLBACK_INTRO_DUR),
-                introDurationSec = if (frameConfig.fxIntroEnabled) ExactTimeline.INTRO_DUR else ExactTimeline.FALLBACK_INTRO_DUR
             )
         }
 
@@ -842,7 +837,6 @@ class LiquidGlassShader {
         clipStartSec: Double,
         lyricsVisible: Boolean,
         lyricRowCount: Int,
-        instantLrc: Boolean,
         lrcLines: List<LyricLine>,
         lrcMusicNoteMarkers: List<Double>,
         palette: AccentPalette,
@@ -917,9 +911,6 @@ class LiquidGlassShader {
                 stageScale = 1f,
                 stageOffsetYCss = 0f,
                 cardAlpha = 1f,
-                instantMode = instantLrc,
-                freezeTransitions = timeSec < ExactTimeline.FALLBACK_INTRO_DUR,
-                introDurationSec = ExactTimeline.FALLBACK_INTRO_DUR,
             )
         }
 
