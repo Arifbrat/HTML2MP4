@@ -23,13 +23,8 @@ LIVE_FEATURE_FILES = {
 }
 LIVE_FILE_ALLOWED_APIS = {
     "TikTokLoginActivity.kt": {"WebView"},
-    "LiveStudioActivity.kt": {"MediaProjection", "RECORD_AUDIO"},
-    "LiveStreamService.kt": {
-        "MediaProjection",
-        "AudioPlaybackCapture",
-        "RECORD_AUDIO",
-        "FOREGROUND_SERVICE_MEDIA_PROJECTION",
-    },
+    "LiveStudioActivity.kt": set(),
+    "LiveStreamService.kt": set(),
 }
 
 REQUIRED_FILES = (
@@ -223,12 +218,14 @@ def main() -> int:
         fail("ExportService manifest-də qeyd edilməyib.")
     if "android.permission.INTERNET" not in manifest:
         fail("TikTok LIVE modulu üçün INTERNET icazəsi yoxdur.")
-    if "android.permission.RECORD_AUDIO" not in manifest:
-        fail("TikTok daxili audio capture üçün RECORD_AUDIO icazəsi yoxdur.")
-    if "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" not in manifest:
-        fail("TikTok LIVE üçün mediaProjection foreground service icazəsi yoxdur.")
-    if 'android:allowAudioPlaybackCapture="true"' not in manifest:
-        fail("TikTok LIVE audio playback capture manifest-də aktiv deyil.")
+    if "android.permission.RECORD_AUDIO" in manifest:
+        fail("NOVA LIVE mikrofon icazəsi istəməməlidir.")
+    if "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" in manifest or "mediaProjection" in manifest:
+        fail("NOVA LIVE ekran capture foreground service istifadə etməməlidir.")
+    if "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" not in manifest:
+        fail("NOVA LIVE mediaPlayback foreground service icazəsi yoxdur.")
+    if 'android:foregroundServiceType="mediaPlayback"' not in manifest:
+        fail("LiveStreamService mediaPlayback foreground service kimi qeyd edilməyib.")
     if 'android:name=".LiveStreamService"' not in manifest:
         fail("LiveStreamService manifest-də qeyd edilməyib.")
     if 'android:name=".TikTokLoginActivity"' not in manifest:
@@ -396,7 +393,7 @@ def main() -> int:
     if "drawControlBlurMasks(width, height, cssScale, classic, 1f, 0f)" not in fallback_source:
         fail("Fallback intro control blur masks must remain in unscaled stage coordinates (1f, 0f).")
 
-    print("Native offline renderer and isolated TikTok LIVE structural validation passed.")
+    print("Native offline renderer and standalone TikTok LIVE structural validation passed.")
     print("Validated " + str(len(REQUIRED_FILES)) + " Kotlin files, shader, Inter font, and manifest.")
     print("Referans.html SHA-256 verified: " + reference_sha256)
     print("lintDebug and assembleDebug remain mandatory CI gates.")
