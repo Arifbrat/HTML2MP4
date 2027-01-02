@@ -228,6 +228,12 @@ class LrcPerspectiveRenderer(private val context: Context) {
     private var uTextureLoc = -1
     private var uOpacityLoc = -1
     private var uMvpLoc = -1
+    private var uTintLoc = -1
+    private var a11SingleTexture = 0
+    private var a11DoubleTexture = 0
+    private var cachedA11Lines: List<LyricLine>? = null
+    private var cachedA11Markers: List<Double>? = null
+    private var cachedA11Gap: A11Interlude? = null
     private var initialized = false
     private var font: Typeface = Typeface.DEFAULT_BOLD
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
@@ -252,6 +258,7 @@ class LrcPerspectiveRenderer(private val context: Context) {
             uTextureLoc = GLES30.glGetUniformLocation(program, "uTexture")
             uOpacityLoc = GLES30.glGetUniformLocation(program, "uOpacity")
             uMvpLoc = GLES30.glGetUniformLocation(program, "uMvp")
+            uTintLoc = GLES30.glGetUniformLocation(program, "uTint")
     
             val arrays = IntArray(1)
             GLES30.glGenVertexArrays(1, arrays, 0)
@@ -282,6 +289,8 @@ class LrcPerspectiveRenderer(private val context: Context) {
             GLES30.glEnableVertexAttribArray(1)
             GLES30.glVertexAttribPointer(1, 2, GLES30.GL_FLOAT, false, 5 * 4, 3 * 4)
             GLES30.glBindVertexArray(0)
+            a11SingleTexture = createA11NoteTexture(double = false)
+            a11DoubleTexture = createA11NoteTexture(double = true)
             initialized = true
         } catch (error: Throwable) {
             runCatching { release() }.onFailure { cleanupError ->
@@ -297,6 +306,8 @@ class LrcPerspectiveRenderer(private val context: Context) {
         sequenceTimeSec: Double,
         clipStartSec: Double,
         lines: List<LyricLine>,
+        blankMarkers: List<Double> = emptyList(),
+        bassEnergy: Float = 0f,
         formatMode: VideoFormatMode,
         visible: Boolean,
         accent: Int,
@@ -310,10 +321,24 @@ class LrcPerspectiveRenderer(private val context: Context) {
     ) {
         if (!initialized || !visible || lines.isEmpty() || cardAlpha <= 0.001f) return
         val lyricTime = clipStartSec + if (freezeTransitions) 0.0 else sequenceTimeSec
+        val layout = PlayerLayout.computeLrc(width, height, formatMode, lyricRowCount)
+        val a11Gap = selectedA11Interlude(lines, blankMarkers)
+        if (a11Gap != null && lyricTime >= a11Gap.startSec && lyricTime < a11Gap.endSec) {
+            drawA11Notes(
+                width = width,
+                height = height,
+                elapsedSec = lyricTime - a11Gap.startSec,
+                layout = layout,
+                accent = accent,
+                bassEnergy = bassEnergy,
+                stageScale = stageScale,
+                stageOffsetYCss = stageOffsetYCss,
+                cardAlpha = cardAlpha
+            )
+            return
+        }
         val active = lines.indexOfLast { it.timeSec <= lyricTime }
         if (active < 0) return
-
-        val layout = PlayerLayout.computeLrc(width, height, formatMode, lyricRowCount)
         val scale = layout.cssScale
         val activeLine = lines[active]
         val nextLine = lines.getOrNull(active + 1)
@@ -492,6 +517,7 @@ class LrcPerspectiveRenderer(private val context: Context) {
         Matrix.multiplyMM(viewProjection, 0, projection, 0, view, 0)
 
         GLES30.glUseProgram(program)
+        GLES30.glUniform4f(uTintLoc, 1f, 1f, 1f, 1f)
         GLES30.glBindVertexArray(vao)
         GLES30.glEnable(GLES30.GL_BLEND)
         GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA)
@@ -582,6 +608,194 @@ class LrcPerspectiveRenderer(private val context: Context) {
         GLES30.glBindVertexArray(0)
         GLES30.glDisable(GLES30.GL_CULL_FACE)
         GLES30.glDisable(GLES30.GL_BLEND)
+    }
+
+    private fun selectedA11Interlude(
+        lines: List<LyricLine>,
+        blankMarkers: List<Double>
+    ): A11Interlude? {
+        if (cachedA11Lines !== lines || cachedA11Markers !== blankMarkers) {
+            cachedA11Lines = lines
+            cachedA11Markers = blankMarkers
+            cachedA11Gap = findSingleA11Interlude(lines, blankMarkers)
+        }
+        return cachedA11Gap
+    }
+
+    private data class A11NoteSpec(
+        val ox: Float,
+        val speed: Double,
+        val phase: Double,
+        val size: Float,
+        val double: Boolean
+    )
+
+    private fun drawA11Notes(
+        width: Int,
+        height: Int,
+        elapsedSec: Double,
+        layout: PlayerLayout.LrcLayout,
+        accent: Int,
+        bassEnergy: Float,
+        stageScale: Float,
+        stageOffsetYCss: Float,
+        cardAlpha: Float
+    ) {
+        if (a11SingleTexture == 0 || a11DoubleTexture == 0) return
+        val specs = A11_NOTES
+        val unit = max(8f, min(width, height) * 0.11f)
+        Matrix.orthoM(projection, 0, 0f, width.toFloat(), height.toFloat(), 0f, -10f, 10f)
+        Matrix.setIdentityM(view, 0)
+        Matrix.multiplyMM(viewProjection, 0, projection, 0, view, 0)
+
+        GLES30.glUseProgram(program)
+        GLES30.glBindVertexArray(vao)
+        GLES30.glEnable(GLES30.GL_BLEND)
+        GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+        GLES30.glDisable(GLES30.GL_DEPTH_TEST)
+        GLES30.glDisable(GLES30.GL_CULL_FACE)
+        GLES30.glUniform1i(uTextureLoc, 0)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+
+        val centerX = width * 0.5f
+        val centerY = height * 0.5f
+        val safeBass = bassEnergy.coerceIn(0f, 1f)
+        val bright = floatArrayOf(
+            ((Color.red(accent) + (255 - Color.red(accent)) * 0.72f) / 255f),
+            ((Color.green(accent) + (255 - Color.green(accent)) * 0.72f) / 255f),
+            ((Color.blue(accent) + (255 - Color.blue(accent)) * 0.72f) / 255f)
+        )
+
+        specs.forEachIndexed { index, note ->
+            val phase = ((elapsedSec * note.speed + note.phase) % 1.0 + 1.0) % 1.0
+            val alpha = (kotlin.math.sin(phase * Math.PI) * 0.92 * cardAlpha).toFloat()
+            if (alpha <= 0.001f) return@forEachIndexed
+
+            var x = centerX + note.ox * width +
+                kotlin.math.sin(phase * (Math.PI * 2.0) + note.phase * 6.0) * unit * 0.65
+            var y = centerY + height * 0.34f - phase.toFloat() * height * 0.68f
+            val size = unit * note.size * (0.9f + safeBass * 0.14f)
+            val rotation = kotlin.math.sin(elapsedSec * 1.8 + note.phase * 5.0) * 0.14 * (180.0 / Math.PI)
+
+            x = centerX + (x - centerX) * stageScale
+            y = centerY + (y - centerY) * stageScale + stageOffsetYCss * layout.cssScale * stageScale
+            val spriteWidth = size * 1.55f
+            val spriteHeight = size * 1.86f
+            val drawCenterY = y - size * 0.25f
+
+            Matrix.setIdentityM(model, 0)
+            Matrix.translateM(model, 0, x, drawCenterY, 0f)
+            Matrix.rotateM(model, 0, rotation.toFloat(), 0f, 0f, 1f)
+            Matrix.scaleM(model, 0, spriteWidth * 0.5f, spriteHeight * 0.5f, 1f)
+            Matrix.multiplyMM(mvp, 0, viewProjection, 0, model, 0)
+
+            val tintMix = when (index % 3) {
+                0 -> 0.0f
+                1 -> 0.22f
+                else -> 0.10f
+            }
+            GLES30.glUniform4f(
+                uTintLoc,
+                bright[0] * (1f - tintMix) + tintMix,
+                bright[1] * (1f - tintMix) + tintMix,
+                bright[2] * (1f - tintMix) + tintMix,
+                1f
+            )
+            GLES30.glUniformMatrix4fv(uMvpLoc, 1, false, mvp, 0)
+            GLES30.glUniform1f(uOpacityLoc, alpha)
+            GLES30.glBindTexture(
+                GLES30.GL_TEXTURE_2D,
+                if (note.double) a11DoubleTexture else a11SingleTexture
+            )
+            GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
+        }
+
+        GLES30.glBindVertexArray(0)
+        GLES30.glDisable(GLES30.GL_BLEND)
+        GLES30.glUniform4f(uTintLoc, 1f, 1f, 1f, 1f)
+    }
+
+    private fun createA11NoteTexture(double: Boolean): Int {
+        val bitmap = Bitmap.createBitmap(128, 160, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.STROKE
+            strokeWidth = 12f
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            maskFilter = BlurMaskFilter(9f, BlurMaskFilter.Blur.NORMAL)
+            alpha = 95
+        }
+        val body = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.FILL
+        }
+        val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.STROKE
+            strokeWidth = 4f
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        val stemGlow = Paint(glow).apply { style = Paint.Style.STROKE; strokeWidth = 13f }
+        val stem = Paint(rim).apply { strokeWidth = 6f }
+        val path = android.graphics.Path()
+
+        fun head(cx: Float, cy: Float, rx: Float, ry: Float) {
+            canvas.save()
+            canvas.rotate(-20f, cx, cy)
+            canvas.drawOval(cx - rx, cy - ry, cx + rx, cy + ry, glow.apply { style = Paint.Style.FILL; maskFilter = BlurMaskFilter(8f, BlurMaskFilter.Blur.NORMAL) })
+            canvas.drawOval(cx - rx, cy - ry, cx + rx, cy + ry, body.apply { style = Paint.Style.FILL })
+            canvas.drawOval(cx - rx, cy - ry, cx + rx, cy + ry, rim.apply { style = Paint.Style.STROKE; strokeWidth = 2.4f })
+            canvas.restore()
+        }
+
+        if (!double) {
+            head(42f, 119f, 33f, 21f)
+            path.moveTo(65f, 116f)
+            path.lineTo(65f, 26f)
+            path.quadTo(112f, 36f, 96f, 78f)
+            canvas.drawPath(path, stemGlow)
+            canvas.drawPath(path, stem)
+        } else {
+            head(28f, 119f, 25f, 17f)
+            head(83f, 106f, 25f, 17f)
+            path.moveTo(48f, 116f)
+            path.lineTo(48f, 29f)
+            path.lineTo(104f, 17f)
+            path.lineTo(104f, 101f)
+            canvas.drawPath(path, stemGlow)
+            canvas.drawPath(path, stem)
+            val shine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                style = Paint.Style.STROKE
+                strokeWidth = 2f
+                strokeCap = Paint.Cap.ROUND
+                alpha = 190
+            }
+            canvas.drawLine(51f, 34f, 100f, 23f, shine)
+        }
+
+        val texture = IntArray(1)
+        try {
+            GLES30.glGenTextures(1, texture, 0)
+            check(texture[0] != 0) { "A11 not teksturası yaradıla bilmədi." }
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texture[0])
+            GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 4)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+            GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bitmap, 0)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+            return texture[0]
+        } catch (error: Throwable) {
+            if (texture[0] != 0) runCatching { GLES30.glDeleteTextures(1, texture, 0) }
+            throw error
+        } finally {
+            if (!bitmap.isRecycled) bitmap.recycle()
+        }
     }
 
     private fun wordTexture(
@@ -781,6 +995,13 @@ class LrcPerspectiveRenderer(private val context: Context) {
         cache.clear().forEach {
             GLES30.glDeleteTextures(2, intArrayOf(it.shadowTexture, it.sharpTexture), 0)
         }
+        if (a11SingleTexture != 0) GLES30.glDeleteTextures(1, intArrayOf(a11SingleTexture), 0)
+        if (a11DoubleTexture != 0) GLES30.glDeleteTextures(1, intArrayOf(a11DoubleTexture), 0)
+        a11SingleTexture = 0
+        a11DoubleTexture = 0
+        cachedA11Lines = null
+        cachedA11Markers = null
+        cachedA11Gap = null
         if (program != 0) GLES30.glDeleteProgram(program)
         if (vbo != 0) GLES30.glDeleteBuffers(1, intArrayOf(vbo), 0)
         if (vao != 0) GLES30.glDeleteVertexArrays(1, intArrayOf(vao), 0)
@@ -791,6 +1012,13 @@ class LrcPerspectiveRenderer(private val context: Context) {
     }
 
     companion object {
+        private val A11_NOTES = listOf(
+            A11NoteSpec(-0.24f, 0.28, 0.10, 1.00f, false),
+            A11NoteSpec(0.02f, 0.22, 0.42, 1.18f, true),
+            A11NoteSpec(0.25f, 0.26, 0.72, 0.92f, false),
+            A11NoteSpec(-0.11f, 0.24, 0.85, 0.82f, false),
+            A11NoteSpec(0.14f, 0.30, 0.24, 0.88f, true)
+        )
         private const val EXIT_DUR_SEC = 0.21
         private const val ENTER_DUR_SEC = 0.62
         private const val WORD_DUR_SEC = 0.58
@@ -871,10 +1099,12 @@ class LrcPerspectiveRenderer(private val context: Context) {
             in vec2 vTexCoord;
             uniform sampler2D uTexture;
             uniform float uOpacity;
+            uniform vec4 uTint;
             out vec4 outColor;
             void main() {
                 vec4 sampleColor = texture(uTexture, vTexCoord);
-                outColor = vec4(sampleColor.rgb * uOpacity, sampleColor.a * uOpacity);
+                float alpha = sampleColor.a * uOpacity * uTint.a;
+                outColor = vec4(sampleColor.rgb * uTint.rgb * uOpacity * uTint.a, alpha);
             }"""
 
 
