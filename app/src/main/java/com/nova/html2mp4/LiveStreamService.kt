@@ -39,6 +39,7 @@ class LiveStreamService : Service(), ConnectChecker {
     private var stream: GenericStream? = null
     private var projection: MediaProjection? = null
     private var isStopping = false
+    @Volatile private var failureMessage: String? = null
     @Volatile private var liveClient: LiveClient? = null
     @Volatile private var viewerCount = 0
     @Volatile private var totalLikes = 0
@@ -92,7 +93,7 @@ class LiveStreamService : Service(), ConnectChecker {
             mediaProjection.registerCallback(object : MediaProjection.Callback() {
                 override fun onStop() {
                     if (!isStopping) {
-                        broadcast(STATE_FAILED, "Android ekran paylaşımını dayandırdı.")
+                        failureMessage = "Android ekran paylaşımını dayandırdı."
                         stopLiveStream()
                     }
                 }
@@ -133,7 +134,7 @@ class LiveStreamService : Service(), ConnectChecker {
             publisher.startStream(rtmpUrl)
             startTikTokEvents(tiktokUsername)
         } catch (error: Throwable) {
-            broadcast(STATE_FAILED, error.message ?: "Canlı yayım başlatmaq mümkün olmadı.")
+            failureMessage = error.message ?: "Canlı yayım başlatmaq mümkün olmadı."
             stopLiveStream()
         }
     }
@@ -187,7 +188,10 @@ class LiveStreamService : Service(), ConnectChecker {
         if (roomToClose.isNotBlank()) {
             Thread({ runCatching { TikTokLiveApi(applicationContext).endStream(roomToClose) } }, "TikTokRoomCloser").start()
         }
-        broadcast(STATE_STOPPED, "Canlı yayım dayandırıldı.")
+        val failure = failureMessage
+        failureMessage = null
+        if (failure == null) broadcast(STATE_STOPPED, "Canlı yayım dayandırıldı.")
+        else broadcast(STATE_FAILED, failure)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -201,6 +205,11 @@ class LiveStreamService : Service(), ConnectChecker {
         stream = null
         runCatching { projection?.stop() }
         projection = null
+        val roomToClose = activeRoomId
+        activeRoomId = ""
+        if (roomToClose.isNotBlank()) {
+            Thread({ runCatching { TikTokLiveApi(applicationContext).endStream(roomToClose) } }, "TikTokRoomCloser").start()
+        }
         super.onDestroy()
     }
 
@@ -217,7 +226,7 @@ class LiveStreamService : Service(), ConnectChecker {
     }
 
     override fun onConnectionFailed(reason: String) {
-        broadcast(STATE_FAILED, "RTMP bağlantısı alınmadı: $reason")
+        failureMessage = "RTMP bağlantısı alınmadı: $reason"
         stopLiveStream()
     }
 
@@ -226,7 +235,7 @@ class LiveStreamService : Service(), ConnectChecker {
     }
 
     override fun onAuthError() {
-        broadcast(STATE_FAILED, "TikTok RTMP icazəni qəbul etmədi.")
+        failureMessage = "TikTok RTMP icazəni qəbul etmədi."
         stopLiveStream()
     }
 
