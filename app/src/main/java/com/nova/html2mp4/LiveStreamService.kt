@@ -1,0 +1,261 @@
+package com.nova.html2mp4
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import com.pedro.common.ConnectChecker
+import com.pedro.encoder.input.sources.audio.InternalAudioSource
+import com.pedro.encoder.input.sources.audio.NoAudioSource
+import com.pedro.encoder.input.sources.video.NoVideoSource
+import com.pedro.encoder.input.sources.video.ScreenSource
+import com.pedro.library.generic.GenericStream
+
+/**
+ * Owns the screen/audio capture and RTMP connection independently from the UI.
+ * The microphone is deliberately not selected: audio is captured from Android
+ * playback output, after explicit user approval through MediaProjection.
+ */
+class LiveStreamService : Service(), ConnectChecker {
+    private var stream: GenericStream? = null
+    private var projection: MediaProjection? = null
+    private var isStopping = false
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        createNotificationChannel()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> stopLiveStream()
+            ACTION_START -> {
+                val rtmpUrl = intent.getStringExtra(EXTRA_RTMP_URL).orEmpty()
+                val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
+                val projectionData = readProjectionData(intent)
+                if (rtmpUrl.isBlank() || projectionData == null) {
+                    broadcast(STATE_FAILED, "Yayım parametrləri natamamdır.")
+                    stopSelf(startId)
+                    return START_NOT_STICKY
+                }
+                startAsForeground()
+                startPublisher(resultCode, projectionData, rtmpUrl)
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun readProjectionData(intent: Intent): Intent? {
+        return if (Build.VERSION.SDK_INT >= 33) {
+            intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(EXTRA_RESULT_DATA)
+        }
+    }
+
+    private fun startPublisher(resultCode: Int, data: Intent, rtmpUrl: String) {
+        try {
+            val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            val mediaProjection = manager.getMediaProjection(resultCode, data)
+                ?: throw IllegalStateException("Ekran paylaşımı icazəsi əldə edilmədi.")
+            projection = mediaProjection
+            mediaProjection.registerCallback(object : MediaProjection.Callback() {
+                override fun onStop() {
+                    if (!isStopping) {
+                        broadcast(STATE_FAILED, "Android ekran paylaşımını dayandırdı.")
+                        stopLiveStream()
+                    }
+                }
+            }, Handler(Looper.getMainLooper()))
+
+            val publisher = GenericStream(
+                applicationContext,
+                this,
+                NoVideoSource(),
+                NoAudioSource()
+            )
+            stream = publisher
+            publisher.getGlInterface().setForceRender(true, STREAM_FPS)
+
+            val videoReady = publisher.prepareVideo(
+                STREAM_WIDTH,
+                STREAM_HEIGHT,
+                VIDEO_BITRATE,
+                STREAM_FPS,
+                2,
+                0
+            )
+            val audioReady = publisher.prepareAudio(
+                AUDIO_SAMPLE_RATE,
+                true,
+                AUDIO_BITRATE,
+                false,
+                false
+            )
+            check(videoReady) { "H.264 video encoder hazırlana bilmədi." }
+            check(audioReady) { "AAC audio encoder hazırlana bilmədi." }
+
+            // StreamBase is prepared first; real sources are attached afterwards,
+            // matching RootEncoder's ScreenSource + InternalAudioSource workflow.
+            publisher.changeVideoSource(ScreenSource(applicationContext, mediaProjection))
+            publisher.changeAudioSource(InternalAudioSource(mediaProjection))
+            broadcast(STATE_CONNECTING, "TikTok serverinə qoşulur…")
+            publisher.startStream(rtmpUrl)
+        } catch (error: Throwable) {
+            broadcast(STATE_FAILED, error.message ?: "Canlı yayım başlatmaq mümkün olmadı.")
+            stopLiveStream()
+        }
+    }
+
+    private fun startAsForeground() {
+        val stopIntent = Intent(this, LiveStreamService::class.java).setAction(ACTION_STOP)
+        val stopPendingIntent = PendingIntent.getService(
+            this,
+            7204,
+            stopIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification: Notification = Notification.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.presence_video_online)
+            .setContentTitle("NOVA · TikTok LIVE")
+            .setContentText("Canlı yayım aktivdir")
+            .setOngoing(true)
+            .addAction(
+                Notification.Action.Builder(
+                    null,
+                    "Yayımı bitir",
+                    stopPendingIntent
+                ).build()
+            )
+            .build()
+
+        ServiceCompat.startForeground(
+            this,
+            NOTIFICATION_ID,
+            notification,
+            if (Build.VERSION.SDK_INT >= 29) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            } else {
+                0
+            }
+        )
+    }
+
+    private fun stopLiveStream() {
+        if (isStopping) return
+        isStopping = true
+        runCatching { stream?.stopStream() }
+        runCatching { stream?.release() }
+        stream = null
+        runCatching { projection?.stop() }
+        projection = null
+        broadcast(STATE_STOPPED, "Canlı yayım dayandırıldı.")
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        isStopping = true
+        runCatching { stream?.stopStream() }
+        runCatching { stream?.release() }
+        stream = null
+        runCatching { projection?.stop() }
+        projection = null
+        super.onDestroy()
+    }
+
+    override fun onConnectionStarted(url: String) {
+        broadcast(STATE_CONNECTING, "RTMP bağlantısı qurulur…")
+    }
+
+    override fun onConnectionSuccess() {
+        broadcast(STATE_CONNECTED, "TikTok LIVE bağlantısı aktivdir.")
+    }
+
+    override fun onNewBitrate(bitrate: Long) {
+        broadcast(STATE_CONNECTED, "Canlı yayım · " + (bitrate / 1000) + " Kbit/s")
+    }
+
+    override fun onConnectionFailed(reason: String) {
+        broadcast(STATE_FAILED, "RTMP bağlantısı alınmadı: $reason")
+        stopLiveStream()
+    }
+
+    override fun onDisconnect() {
+        broadcast(STATE_STOPPED, "RTMP bağlantısı kəsildi.")
+    }
+
+    override fun onAuthError() {
+        broadcast(STATE_FAILED, "TikTok RTMP icazəni qəbul etmədi.")
+        stopLiveStream()
+    }
+
+    override fun onAuthSuccess() {
+        broadcast(STATE_CONNECTED, "RTMP autentifikasiyası uğurludur.")
+    }
+
+    private fun broadcast(state: String, message: String) {
+        sendBroadcast(
+            Intent(ACTION_STATUS)
+                .setPackage(packageName)
+                .putExtra(EXTRA_STATE, state)
+                .putExtra(EXTRA_MESSAGE, message)
+        )
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            val manager = getSystemService(NotificationManager::class.java)
+            manager.createNotificationChannel(
+                NotificationChannel(
+                    CHANNEL_ID,
+                    "NOVA TikTok LIVE",
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply { description = "Aktiv canlı yayım bildirişi" }
+            )
+        }
+    }
+
+    companion object {
+        const val ACTION_START = "com.nova.html2mp4.live.START"
+        const val ACTION_STOP = "com.nova.html2mp4.live.STOP"
+        const val ACTION_STATUS = "com.nova.html2mp4.live.STATUS"
+        const val EXTRA_RTMP_URL = "rtmp_url"
+        const val EXTRA_RESULT_CODE = "projection_result_code"
+        const val EXTRA_RESULT_DATA = "projection_result_data"
+        const val EXTRA_STATE = "state"
+        const val EXTRA_MESSAGE = "message"
+        const val STATE_CONNECTING = "connecting"
+        const val STATE_CONNECTED = "connected"
+        const val STATE_FAILED = "failed"
+        const val STATE_STOPPED = "stopped"
+        private const val CHANNEL_ID = "nova_live_stream"
+        private const val NOTIFICATION_ID = 7204
+        private const val STREAM_WIDTH = 1080
+        private const val STREAM_HEIGHT = 1920
+        private const val STREAM_FPS = 30
+        private const val VIDEO_BITRATE = 4_500_000
+        private const val AUDIO_SAMPLE_RATE = 44_100
+        private const val AUDIO_BITRATE = 128_000
+
+        fun stop(context: android.content.Context) {
+            context.startService(
+                Intent(context, LiveStreamService::class.java).setAction(ACTION_STOP)
+            )
+        }
+    }
+}
