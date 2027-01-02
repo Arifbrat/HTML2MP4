@@ -325,7 +325,6 @@ class LrcPerspectiveRenderer(private val context: Context) {
         val a11Gap = selectedA11Interlude(lines, blankMarkers)
         if (a11Gap != null && lyricTime >= a11Gap.startSec && lyricTime < a11Gap.endSec) {
             val elapsedInGap = lyricTime - a11Gap.startSec
-            val elapsedInGap = lyricTime - a11Gap.startSec
             val noteEnvelope = a11InterludeEnvelope(elapsedInGap, a11Gap.durationSec)
             val fadeOutPrevious = a11TransitionProgress(elapsedInGap)
 
