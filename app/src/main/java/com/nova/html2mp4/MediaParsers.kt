@@ -117,6 +117,10 @@ internal fun isVideoMagicBytes(header: ByteArray): Boolean {
 }
 
 data class LyricLine(val timeSec: Double, val text: String)
+internal data class LrcDocument(
+    val lyrics: List<LyricLine> = emptyList(),
+    val blankMarkers: List<Double> = emptyList()
+)
 data class Id3Metadata(val title: String? = null, val artist: String? = null, val cover: Bitmap? = null)
 data class AccentPalette(
     val ar: IntArray,
@@ -152,7 +156,14 @@ object MediaParsers {
     private val offsetTag = Regex("""\[offset:\s*([+-]?\d+)\s*]""", RegexOption.IGNORE_CASE)
     private val multiSpace = Regex("""\s{2,}""")
 
-    fun readLrc(resolver: ContentResolver, uri: Uri, selectedMediaRoot: File? = null): List<LyricLine> {
+    fun readLrc(resolver: ContentResolver, uri: Uri, selectedMediaRoot: File? = null): List<LyricLine> =
+        readLrcDocument(resolver, uri, selectedMediaRoot).lyrics
+
+    fun readLrcDocument(
+        resolver: ContentResolver,
+        uri: Uri,
+        selectedMediaRoot: File? = null
+    ): LrcDocument {
         val bytes = openMediaInputStream(resolver, uri, selectedMediaRoot)?.use { input ->
             val out = ByteArrayOutputStream()
             val buffer = ByteArray(8192)
@@ -166,14 +177,17 @@ object MediaParsers {
             }
             out.toByteArray()
         } ?: throw IllegalArgumentException("LRC faylı oxunmadı.")
-        return parseLrc(bytes)
+        return parseLrcDocument(bytes)
     }
 
-    fun parseLrc(bytes: ByteArray): List<LyricLine> {
+    fun parseLrc(bytes: ByteArray): List<LyricLine> = parseLrcDocument(bytes).lyrics
+
+    fun parseLrcDocument(bytes: ByteArray): LrcDocument {
         require(bytes.size <= MAX_LRC_BYTES) { "LRC faylı 2 MB limitini keçir." }
         val text = decodeText(bytes)
         val offsetMs = offsetTag.find(text)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
         val result = ArrayList<LyricLine>()
+        val blankMarkers = ArrayList<Double>()
         var lineCount = 0
         for (rawLine in text.lineSequence()) {
             lineCount++
@@ -196,9 +210,14 @@ object MediaParsers {
                 inlineTimestamp.replace(timestamp.replace(rawLine, ""), ""),
                 " "
             ).trim()
-            if (lyric.isEmpty()) continue
-            require(result.size <= MAX_LRC_ENTRIES - stamps.size) {
-                "LRC faylında lyric entry sayı $MAX_LRC_ENTRIES limitini keçir."
+            if (lyric.isNotEmpty()) {
+                require(result.size <= MAX_LRC_ENTRIES - stamps.size) {
+                    "LRC faylında lyric entry sayı $MAX_LRC_ENTRIES limitini keçir."
+                }
+            } else {
+                require(blankMarkers.size <= MAX_LRC_ENTRIES - stamps.size) {
+                    "LRC faylında boş timestamp sayı $MAX_LRC_ENTRIES limitini keçir."
+                }
             }
             for (match in stamps) {
                 val minutes = match.groupValues[1].toLongOrNull() ?: continue
@@ -208,10 +227,17 @@ object MediaParsers {
                     (fracStr.toLongOrNull() ?: 0L) / 10.0.pow(fracStr.length)
                 }
                 val time = max(0.0, (minutes * 60.0) + seconds + fractionSec + offsetMs / 1000.0)
-                result += LyricLine(time, lyric)
+                if (lyric.isEmpty()) {
+                    blankMarkers += time
+                } else {
+                    result += LyricLine(time, lyric)
+                }
             }
         }
-        return result.sortedBy { it.timeSec }
+        return LrcDocument(
+            lyrics = result.sortedBy { it.timeSec },
+            blankMarkers = blankMarkers.sorted()
+        )
     }
 
     private fun decodeText(bytes: ByteArray): String {
