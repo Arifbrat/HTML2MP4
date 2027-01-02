@@ -52,6 +52,11 @@ internal object LrcTextShadowStyle {
     const val DEPTH_OFFSET_Y_CSS_PX = 6f
 }
 
+internal fun lrcActiveLineIndexAt(lines: List<LyricLine>, currentTimeSec: Double): Int {
+    if (!currentTimeSec.isFinite()) return -1
+    return lines.indexOfLast { it.timeSec.isFinite() && it.timeSec <= currentTimeSec }
+}
+
 internal fun lrcTransitionStartAt(
     activeLineTimeSec: Double,
     clipStartSec: Double,
@@ -312,12 +317,11 @@ class LrcPerspectiveRenderer(private val context: Context) {
         stageScale: Float = 1f,
         stageOffsetYCss: Float = 0f,
         cardAlpha: Float = 1f,
-        instantMode: Boolean = false,
-        freezeTransitions: Boolean = false,
-        introDurationSec: Double = ExactTimeline.INTRO_DUR,
     ) {
         if (!initialized || !visible || (lines.isEmpty() && musicNoteMarkers.isEmpty()) || cardAlpha <= 0.001f) return
-        val lyricTime = clipStartSec + if (freezeTransitions) 0.0 else sequenceTimeSec
+        // LRC timestamps are the only clock for lyric rows. Visual intro effects
+        // never freeze or shift the lyric timeline.
+        val lyricTime = clipStartSec + sequenceTimeSec
         val layout = PlayerLayout.computeLrc(width, height, formatMode, lyricRowCount)
         val a11Window = findActiveA11MarkerWindow(lines, musicNoteMarkers, lyricTime)
         if (a11Window != null) {
@@ -337,95 +341,21 @@ class LrcPerspectiveRenderer(private val context: Context) {
             )
             return
         }
-        if (lines.isEmpty()) return
-        val active = lines.indexOfLast { it.timeSec <= lyricTime }
+        val active = lrcActiveLineIndexAt(lines, lyricTime)
         if (active < 0) return
-        val scale = layout.cssScale
-        val activeLine = lines[active]
-        val nextLine = lines.getOrNull(active + 1)
-        val lineDuration = nextLine?.let { max(1.0, it.timeSec - activeLine.timeSec) } ?: 3.6
-        val transitionStart = lrcTransitionStartAt(
-            activeLine.timeSec, clipStartSec, introDurationSec
-        )
-        val currentElapsed = (lyricTime - transitionStart).coerceAtLeast(0.0)
-        val isInitialAtStart = activeLine.timeSec <= clipStartSec
-        val previousIndex = lrcPreviousLineIndex(lines, active, lyricTime, clipStartSec, introDurationSec)
-        val previousLine = previousIndex?.let(lines::getOrNull)
-        val previous = if (!instantMode && previousLine != null &&
-            shouldUsePreviousLrcLine(
-                active, previousLine.timeSec, activeLine.timeSec, lyricTime, clipStartSec,
-                introDurationSec, EXIT_DUR_SEC
-            )
-        ) previousLine else null
-        val enterDelay = if (previous != null) EXIT_DUR_SEC else 0.0
-        val enterElapsed = currentElapsed - enterDelay
-        if (previous == null && enterElapsed < 0.0) return
 
-        // Exit previous line first for 0.21s (HTML tx-exit-flipx), then enter current line.
-        if (previous != null && currentElapsed < EXIT_DUR_SEC) {
-            val exitP = ExactTimeline.cubicBezier(
-                (currentElapsed / EXIT_DUR_SEC).coerceIn(0.0, 1.0),
-                0.42, 0.0, 1.0, 1.0
-            )
-            // CSS rotateX(+72deg) translateY(-16px) -> GL rotateX(-72deg) translateY(+16px)
-            drawLine(
-                text = previous.text,
-                width = width,
-                height = height,
-                layout = layout,
-                scale = scale,
-                accent = accent,
-                glRotateX = (-72.0 * exitP).toFloat(),
-                glTranslateY = (16.0 * scale * exitP).toFloat(),
-                alpha = ((1.0 - exitP) * cardAlpha).toFloat(),
-                wordDuration = 1.2,
-                elapsed = 5.0,
-                instant = true,
-                stageScale = stageScale,
-                stageOffsetYCss = stageOffsetYCss
-            )
-            return
-        }
-
-        if (enterElapsed < 0.0) return
-        if (isInitialAtStart || instantMode || freezeTransitions) {
-            drawLine(
-                text = activeLine.text,
-                width = width,
-                height = height,
-                layout = layout,
-                scale = scale,
-                accent = accent,
-                glRotateX = 0f,
-                glTranslateY = 0f,
-                alpha = cardAlpha,
-                wordDuration = lineDuration,
-                elapsed = 5.0,
-                instant = true,
-                stageScale = stageScale,
-                stageOffsetYCss = stageOffsetYCss
-            )
-            return
-        }
-
-        val enterP = ExactTimeline.cubicBezier(
-            (enterElapsed / ENTER_DUR_SEC).coerceIn(0.0, 1.0),
-            0.16, 1.0, 0.3, 1.0
-        )
-        // CSS rotateX(-80deg) translateY(+22px) -> GL rotateX(+80deg) translateY(-22px)
+        // LRC files provide line timestamps, not word timestamps. Show every word
+        // in the active row on that exact timestamp instead of inventing delays.
         drawLine(
-            text = activeLine.text,
+            text = lines[active].text,
             width = width,
             height = height,
             layout = layout,
-            scale = scale,
+            scale = layout.cssScale,
             accent = accent,
-            glRotateX = (80.0 * (1.0 - enterP)).toFloat(),
-            glTranslateY = (-22.0 * scale * (1.0 - enterP)).toFloat(),
-            alpha = (enterP * cardAlpha).toFloat(),
-            wordDuration = lineDuration,
-            elapsed = enterElapsed,
-            instant = false,
+            glRotateX = 0f,
+            glTranslateY = 0f,
+            alpha = cardAlpha,
             stageScale = stageScale,
             stageOffsetYCss = stageOffsetYCss
         )
@@ -441,9 +371,6 @@ class LrcPerspectiveRenderer(private val context: Context) {
         glRotateX: Float,
         glTranslateY: Float,
         alpha: Float,
-        wordDuration: Double,
-        elapsed: Double,
-        instant: Boolean,
         stageScale: Float,
         stageOffsetYCss: Float
     ) {
@@ -503,10 +430,6 @@ class LrcPerspectiveRenderer(private val context: Context) {
         }
         val blockCenterY = layout.lyricCenterY
 
-        val stepMs = floor((max(wordDuration, 1.2) * 420.0) / max(words.size, 1))
-            .toInt()
-            .coerceIn(24, 85)
-
         val outerCameraZ = 920f * scale
         val camera = createLrcPerspectiveCamera(width, height, blockCenterX, blockCenterY, outerCameraZ, scale)
         Matrix.frustumM(
@@ -539,15 +462,7 @@ class LrcPerspectiveRenderer(private val context: Context) {
             val rowCenterY = firstRowCenterY + rowIndex * lineHeight
             row.forEach { wordIndex ->
                 val tex = textures[wordIndex]
-                val wordProgress = if (instant) {
-                    1.0
-                } else {
-                    val delaySec = (wordIndex * stepMs) / 1000.0
-                    ExactTimeline.cubicBezier(
-                        ((elapsed - delaySec) / WORD_DUR_SEC).coerceIn(0.0, 1.0),
-                        0.16, 1.0, 0.3, 1.0
-                    )
-                }
+                val wordProgress = 1.0
                 val wordScale = (0.54 + 0.46 * wordProgress).toFloat()
                 val z = (-260.0 * scale * INNER_PERSPECTIVE_DEPTH_RATIO * (1.0 - wordProgress)).toFloat()
                 val wordAlpha = alpha * wordProgress.toFloat()
@@ -1009,9 +924,6 @@ class LrcPerspectiveRenderer(private val context: Context) {
             A11NoteSpec(-0.11f, 0.24, 0.85, 0.82f, false),
             A11NoteSpec(0.14f, 0.30, 0.24, 0.88f, true)
         )
-        private const val EXIT_DUR_SEC = 0.21
-        private const val ENTER_DUR_SEC = 0.62
-        private const val WORD_DUR_SEC = 0.58
         private const val LETTER_SPACING_EM = -0.032f
         internal const val INNER_PERSPECTIVE_DEPTH_RATIO = 920.0 / 720.0
         private val WHITESPACE = Regex("\\s+")
@@ -1025,21 +937,12 @@ class LrcPerspectiveRenderer(private val context: Context) {
             clipStartSec: Double,
             lines: List<LyricLine>,
             formatMode: VideoFormatMode,
-            freezeTransitions: Boolean = false,
-            introDurationSec: Double = ExactTimeline.INTRO_DUR
         ): Int {
             if (lines.isEmpty()) return 1
-            val lyricTime = clipStartSec + if (freezeTransitions) 0.0 else sequenceTimeSec
-            val active = lines.indexOfLast { it.timeSec <= lyricTime }
+            val lyricTime = clipStartSec + sequenceTimeSec
+            val active = lrcActiveLineIndexAt(lines, lyricTime)
             if (active < 0) return 1
-            val previousIndex = lrcPreviousLineIndex(lines, active, lyricTime, clipStartSec, introDurationSec)
-            val previousLine = previousIndex?.let(lines::getOrNull)
-            val selectedLine = if (previousLine != null && shouldUsePreviousLrcLine(
-                    active, previousLine.timeSec, lines[active].timeSec, lyricTime, clipStartSec,
-                    introDurationSec, EXIT_DUR_SEC
-                )
-            ) previousLine else lines[active]
-            val sourceWords = selectedLine.text.trim().split(WHITESPACE).filter { it.isNotEmpty() }
+            val sourceWords = lines[active].text.trim().split(WHITESPACE).filter { it.isNotEmpty() }
             if (sourceWords.isEmpty()) return 1
 
             val baseLayout = PlayerLayout.computeLrc(width, height, formatMode, 1)
