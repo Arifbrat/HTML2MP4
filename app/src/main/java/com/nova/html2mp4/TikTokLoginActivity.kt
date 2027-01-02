@@ -34,7 +34,7 @@ class TikTokLoginActivity : ComponentActivity() {
             setBackgroundColor(Color.rgb(7, 10, 17))
         }
         root.addView(TextView(this).apply {
-            text = "TikTok hesabına giriş"
+            text = "TikTok LIVE hesabına giriş"
             textSize = 22f
             setTextColor(Color.WHITE)
             setPadding(0, 0, 0, dp(8))
