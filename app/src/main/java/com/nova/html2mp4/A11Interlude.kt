@@ -20,6 +20,18 @@ internal const val A11_MIN_GAP_SECONDS = 1.8
 internal const val A11_TRANSITION_SECONDS = 0.24
 
 /**
+ * Lyric word-reveal time is anchored to the next LRC timestamp, not to the
+ * beginning of the preceding visual interlude.
+ */
+internal fun a11SynchronizedLyricElapsed(
+    lyricTimeSec: Double,
+    lyricStartSec: Double
+): Double {
+    if (!lyricTimeSec.isFinite() || !lyricStartSec.isFinite()) return 0.0
+    return (lyricTimeSec - lyricStartSec).coerceAtLeast(0.0)
+}
+
+/**
  * Smooth 0..1 transition progress. Invalid values are treated as zero.
  */
 internal fun a11TransitionProgress(
