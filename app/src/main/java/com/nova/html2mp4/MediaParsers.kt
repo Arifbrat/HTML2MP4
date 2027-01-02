@@ -119,7 +119,8 @@ internal fun isVideoMagicBytes(header: ByteArray): Boolean {
 data class LyricLine(val timeSec: Double, val text: String)
 internal data class LrcDocument(
     val lyrics: List<LyricLine> = emptyList(),
-    val blankMarkers: List<Double> = emptyList()
+    val blankMarkers: List<Double> = emptyList(),
+    val musicNoteMarkers: List<Double> = emptyList()
 )
 data class Id3Metadata(val title: String? = null, val artist: String? = null, val cover: Bitmap? = null)
 data class AccentPalette(
@@ -155,8 +156,8 @@ object MediaParsers {
     private val metaTag = Regex("""^\[[a-z]{1,8}:[^\]]*]$""", RegexOption.IGNORE_CASE)
     private val offsetTag = Regex("""\[offset:\s*([+-]?\d+)\s*]""", RegexOption.IGNORE_CASE)
     private val multiSpace = Regex("""\s{2,}""")
-    // Standalone music-note glyphs mark instrumental sections, not sung lyrics.
-    private val instrumentalMarker = Regex("""^[♪♫♬♩♭♮♯𝄞🎵🎶🎼]+$""")
+    // Only the exact ♪ row is an explicit request to show the native note animation.
+    private const val INSTRUMENTAL_MARKER = "♪"
 
     fun readLrc(resolver: ContentResolver, uri: Uri, selectedMediaRoot: File? = null): List<LyricLine> =
         readLrcDocument(resolver, uri, selectedMediaRoot).lyrics
@@ -189,7 +190,7 @@ object MediaParsers {
         val text = decodeText(bytes)
         val offsetMs = offsetTag.find(text)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
         val result = ArrayList<LyricLine>()
-        val blankMarkers = ArrayList<Double>() // Preserve empty timestamps for the single A11 vocal-gap selector.
+        val blankMarkers = ArrayList<Double>() // Preserve empty LRC timestamp rows; they never trigger animation.\n        val musicNoteMarkers = ArrayList<Double>()
         var lineCount = 0
         for (rawLine in text.lineSequence()) {
             lineCount++
@@ -213,14 +214,16 @@ object MediaParsers {
                 " "
             ).trim()
             // Rows such as [01:51.940]♪ are vocal-free markers, not lyric text.
-            val isInstrumentalMarker = lyric.isNotEmpty() && instrumentalMarker.matches(lyric)
-            if (lyric.isNotEmpty() && !isInstrumentalMarker) {
-                require(result.size <= MAX_LRC_ENTRIES - stamps.size) {
-                    "LRC faylında lyric entry sayı $MAX_LRC_ENTRIES limitini keçir."
-                }
-            } else {
-                require(blankMarkers.size <= MAX_LRC_ENTRIES - stamps.size) {
+            val isInstrumentalMarker = lyric == INSTRUMENTAL_MARKER
+            when {
+                lyric.isEmpty() -> require(blankMarkers.size <= MAX_LRC_ENTRIES - stamps.size) {
                     "LRC faylında boş timestamp sayı $MAX_LRC_ENTRIES limitini keçir."
+                }
+                isInstrumentalMarker -> require(musicNoteMarkers.size <= MAX_LRC_ENTRIES - stamps.size) {
+                    "LRC faylında musiqi marker sayı $MAX_LRC_ENTRIES limitini keçir."
+                }
+                else -> require(result.size <= MAX_LRC_ENTRIES - stamps.size) {
+                    "LRC faylında lyric entry sayı $MAX_LRC_ENTRIES limitini keçir."
                 }
             }
             for (match in stamps) {
@@ -231,16 +234,17 @@ object MediaParsers {
                     (fracStr.toLongOrNull() ?: 0L) / 10.0.pow(fracStr.length)
                 }
                 val time = max(0.0, (minutes * 60.0) + seconds + fractionSec + offsetMs / 1000.0)
-                if (lyric.isEmpty() || isInstrumentalMarker) {
-                    blankMarkers += time
-                } else {
-                    result += LyricLine(time, lyric)
+                when {
+                    lyric.isEmpty() -> blankMarkers += time
+                    isInstrumentalMarker -> musicNoteMarkers += time
+                    else -> result += LyricLine(time, lyric)
                 }
             }
         }
         return LrcDocument(
             lyrics = result.sortedBy { it.timeSec },
-            blankMarkers = blankMarkers.sorted()
+            blankMarkers = blankMarkers.sorted(),
+            musicNoteMarkers = musicNoteMarkers.sorted()
         )
     }
 
