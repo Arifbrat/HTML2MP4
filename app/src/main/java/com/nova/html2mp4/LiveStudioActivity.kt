@@ -422,14 +422,20 @@ class LiveStudioActivity : ComponentActivity() {
         }
 
         val matched = queue[matchIndex]
-        val trackToQueue = if (matchIndex == currentIndex) matched.copy() else queue.removeAt(matchIndex)
+        val trackToQueue = if (matchIndex == currentIndex) {
+            matched.copy()
+        } else {
+            queue.removeAt(matchIndex).also {
+                if (matchIndex < currentIndex) currentIndex--
+            }
+        }
         val insertionIndex = (currentIndex + 1).coerceIn(0, queue.size)
         queue.add(insertionIndex, trackToQueue)
-        if (mediaPlayer == null) {
+        val shouldStartNow = mediaPlayer == null ||
+            (!isPreparingPlayer && mediaPlayer?.isPlaying != true)
+        if (shouldStartNow) {
             currentIndex = insertionIndex
             playCurrentTrack()
-        } else if (matchIndex < currentIndex && matchIndex != currentIndex) {
-            currentIndex--
         }
         updateTrackLabels()
         liveStatus.text = if (isFollower) {
