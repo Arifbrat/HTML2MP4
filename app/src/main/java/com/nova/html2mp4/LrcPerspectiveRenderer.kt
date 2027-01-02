@@ -231,9 +231,6 @@ class LrcPerspectiveRenderer(private val context: Context) {
     private var uTintLoc = -1
     private var a11SingleTexture = 0
     private var a11DoubleTexture = 0
-    private var cachedA11Lines: List<LyricLine>? = null
-    private var cachedA11Markers: List<Double>? = null
-    private var cachedA11Gap: A11Interlude? = null
     private var initialized = false
     private var font: Typeface = Typeface.DEFAULT_BOLD
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
@@ -306,7 +303,7 @@ class LrcPerspectiveRenderer(private val context: Context) {
         sequenceTimeSec: Double,
         clipStartSec: Double,
         lines: List<LyricLine>,
-        blankMarkers: List<Double> = emptyList(),
+        musicNoteMarkers: List<Double> = emptyList(),
         bassEnergy: Float = 0f,
         formatMode: VideoFormatMode,
         visible: Boolean,
@@ -319,40 +316,18 @@ class LrcPerspectiveRenderer(private val context: Context) {
         freezeTransitions: Boolean = false,
         introDurationSec: Double = ExactTimeline.INTRO_DUR,
     ) {
-        if (!initialized || !visible || lines.isEmpty() || cardAlpha <= 0.001f) return
+        if (!initialized || !visible || (lines.isEmpty() && musicNoteMarkers.isEmpty()) || cardAlpha <= 0.001f) return
         val lyricTime = clipStartSec + if (freezeTransitions) 0.0 else sequenceTimeSec
         val layout = PlayerLayout.computeLrc(width, height, formatMode, lyricRowCount)
-        val a11Gap = selectedA11Interlude(lines, blankMarkers)
-        if (a11Gap != null && lyricTime >= a11Gap.startSec && lyricTime < a11Gap.endSec) {
-            val elapsedInGap = lyricTime - a11Gap.startSec
-            val noteEnvelope = a11InterludeEnvelope(elapsedInGap, a11Gap.durationSec)
-            val fadeOutPrevious = a11TransitionProgress(elapsedInGap)
-
-            // The explicit blank LRC timestamp marks the vocal-free interval.
-            // Keep the last lyric only during the short opening crossfade.
-            if (elapsedInGap < A11_TRANSITION_SECONDS) {
-                drawLine(
-                    text = a11Gap.previousText,
-                    width = width,
-                    height = height,
-                    layout = layout,
-                    scale = layout.cssScale,
-                    accent = accent,
-                    glRotateX = 0f,
-                    glTranslateY = 0f,
-                    alpha = ((1.0 - fadeOutPrevious) * cardAlpha).toFloat(),
-                    wordDuration = 1.2,
-                    elapsed = 5.0,
-                    instant = true,
-                    stageScale = stageScale,
-                    stageOffsetYCss = stageOffsetYCss
-                )
-            }
-
+        val a11Window = findActiveA11MarkerWindow(lines, musicNoteMarkers, lyricTime)
+        if (a11Window != null) {
+            val elapsedFromMarker = lyricTime - a11Window.startSec
+            val remainingToLyric = a11Window.endSec - lyricTime
+            val noteEnvelope = a11MarkerEnvelope(elapsedFromMarker, remainingToLyric)
             drawA11Notes(
                 width = width,
                 height = height,
-                elapsedSec = elapsedInGap,
+                elapsedSec = elapsedFromMarker,
                 layout = layout,
                 accent = accent,
                 bassEnergy = bassEnergy,
@@ -362,39 +337,13 @@ class LrcPerspectiveRenderer(private val context: Context) {
             )
             return
         }
+        if (lines.isEmpty()) return
         val active = lines.indexOfLast { it.timeSec <= lyricTime }
         if (active < 0) return
         val scale = layout.cssScale
         val activeLine = lines[active]
         val nextLine = lines.getOrNull(active + 1)
         val lineDuration = nextLine?.let { max(1.0, it.timeSec - activeLine.timeSec) } ?: 3.6
-        val isA11ReturnLine = a11Gap != null &&
-            activeLine.timeSec == a11Gap.endSec && activeLine.text == a11Gap.nextText
-        if (isA11ReturnLine) {
-            // Do not pre-roll the incoming lyric into the silent interval.
-            // Its first word begins at the exact LRC timestamp, when the notes have
-            // completed their fade-out. Word-by-word timing is measured from that
-            // timestamp, not from the start of the preceding visual interlude.
-            val lyricElapsed = a11SynchronizedLyricElapsed(lyricTime, activeLine.timeSec)
-            drawLine(
-                text = activeLine.text,
-                width = width,
-                height = height,
-                layout = layout,
-                scale = layout.cssScale,
-                accent = accent,
-                glRotateX = 0f,
-                glTranslateY = 0f,
-                alpha = cardAlpha,
-                wordDuration = lineDuration,
-                elapsed = if (instantMode || freezeTransitions) 5.0 else lyricElapsed,
-                instant = instantMode || freezeTransitions,
-                stageScale = stageScale,
-                stageOffsetYCss = stageOffsetYCss
-            )
-            return
-        }
-
         val transitionStart = lrcTransitionStartAt(
             activeLine.timeSec, clipStartSec, introDurationSec
         )
@@ -663,18 +612,6 @@ class LrcPerspectiveRenderer(private val context: Context) {
         GLES30.glDisable(GLES30.GL_BLEND)
     }
 
-    private fun selectedA11Interlude(
-        lines: List<LyricLine>,
-        blankMarkers: List<Double>
-    ): A11Interlude? {
-        if (cachedA11Lines !== lines || cachedA11Markers !== blankMarkers) {
-            cachedA11Lines = lines
-            cachedA11Markers = blankMarkers
-            cachedA11Gap = findSingleA11Interlude(lines, blankMarkers)
-        }
-        return cachedA11Gap
-    }
-
     private data class A11NoteSpec(
         val ox: Float,
         val speed: Double,
@@ -696,7 +633,7 @@ class LrcPerspectiveRenderer(private val context: Context) {
     ) {
         if (a11SingleTexture == 0 || a11DoubleTexture == 0) return
         val specs = A11_NOTES
-        val unit = max(8f, min(width, height) * 0.11f)
+        val unit = max(8f, min(layout.lyricFontPx * 0.86f, layout.lyricLineHeight * 0.72f))
         Matrix.orthoM(projection, 0, 0f, width.toFloat(), height.toFloat(), 0f, -10f, 10f)
         Matrix.setIdentityM(view, 0)
         Matrix.multiplyMM(viewProjection, 0, projection, 0, view, 0)
@@ -710,8 +647,9 @@ class LrcPerspectiveRenderer(private val context: Context) {
         GLES30.glUniform1i(uTextureLoc, 0)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
 
-        val centerX = width * 0.5f
-        val centerY = height * 0.5f
+        val centerX = layout.lyricCenterX
+        val centerY = layout.lyricCenterY
+        val motionHeight = max(layout.lyricLineHeight * 1.25f, unit * 1.35f)
         val safeBass = bassEnergy.coerceIn(0f, 1f)
         val bright = floatArrayOf(
             ((Color.red(accent) + (255 - Color.red(accent)) * 0.72f) / 255f),
@@ -724,14 +662,14 @@ class LrcPerspectiveRenderer(private val context: Context) {
             val alpha = (kotlin.math.sin(phase * Math.PI) * 0.92 * cardAlpha).toFloat()
             if (alpha <= 0.001f) return@forEachIndexed
 
-            var x = centerX + note.ox * width +
-                (kotlin.math.sin(phase * (Math.PI * 2.0) + note.phase * 6.0) * unit * 0.65).toFloat()
-            var y = centerY + height * 0.34f - phase.toFloat() * height * 0.68f
+            var x = centerX + note.ox * layout.lyricZoneWidth +
+                (kotlin.math.sin(phase * (Math.PI * 2.0) + note.phase * 6.0) * unit * 0.55).toFloat()
+            var y = centerY + motionHeight * 0.5f - phase.toFloat() * motionHeight
             val size = unit * note.size * (0.9f + safeBass * 0.14f)
             val rotation = kotlin.math.sin(elapsedSec * 1.8 + note.phase * 5.0) * 0.14 * (180.0 / Math.PI)
 
-            x = centerX + (x - centerX) * stageScale
-            y = centerY + (y - centerY) * stageScale + stageOffsetYCss * layout.cssScale * stageScale
+            x = width * 0.5f + (x - width * 0.5f) * stageScale
+            y = height * 0.5f + (y - height * 0.5f) * stageScale + stageOffsetYCss * layout.cssScale * stageScale
             val spriteWidth = size * 1.55f
             val spriteHeight = size * 1.86f
             val drawCenterY = y - size * 0.25f
@@ -1054,9 +992,6 @@ class LrcPerspectiveRenderer(private val context: Context) {
         if (a11DoubleTexture != 0) GLES30.glDeleteTextures(1, intArrayOf(a11DoubleTexture), 0)
         a11SingleTexture = 0
         a11DoubleTexture = 0
-        cachedA11Lines = null
-        cachedA11Markers = null
-        cachedA11Gap = null
         if (program != 0) GLES30.glDeleteProgram(program)
         if (vbo != 0) GLES30.glDeleteBuffers(1, intArrayOf(vbo), 0)
         if (vao != 0) GLES30.glDeleteVertexArrays(1, intArrayOf(vao), 0)
