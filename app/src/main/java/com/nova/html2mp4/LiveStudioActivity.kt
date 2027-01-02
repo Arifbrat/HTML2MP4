@@ -1,12 +1,10 @@
 package com.nova.html2mp4
 
-import android.Manifest
 import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -20,7 +18,6 @@ import android.os.Looper
 import android.provider.OpenableColumns
 import android.view.Gravity
 import android.view.View
-import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.FrameLayout
@@ -30,19 +27,15 @@ import android.widget.ProgressBar
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import java.util.concurrent.Executors
 import org.json.JSONArray
-import org.json.JSONObject
 
 /**
- * Single-app live studio: TikTok room creation, playlist player, and RTMP screen
- * publisher. The screen that MediaProjection sees is this premium player screen.
+ * Standalone live studio with its own renderer and file-based audio source.
  */
 class LiveStudioActivity : ComponentActivity() {
     private data class Track(val uri: Uri, val title: String, val artist: String)
@@ -75,49 +68,10 @@ class LiveStudioActivity : ComponentActivity() {
     private lateinit var eventInfo: TextView
     private lateinit var coverImage: ImageView
     private lateinit var streamProgress: ProgressBar
-    private lateinit var liveOverlay: WebView
-    private var overlayReady = false
-    private var overlayViewers = 0
-    private var overlayLikes = 0L
-    private var overlayJoiner = "@izleyici"
-    private var overlayLeaders = JSONArray()
 
     private val loginLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
             refreshLoginState()
-        }
-
-    private val audioPermissionLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (granted) requestScreenCapture()
-            else toast("Android daxili səs capture üçün bu icazəni tələb edir. Mikrofon yayım mənbəyi kimi istifadə edilmir.")
-        }
-
-    private val projectionLauncher =
-        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-            val data = result.data
-            if (result.resultCode == RESULT_OK && data != null) {
-                val session = streamSession
-                if (session == null) {
-                    toast("Əvvəlcə TikTok yayım otağı yaradın.")
-                    return@registerForActivityResult
-                }
-                val username = tiktokUsernameInput.text.toString().trim().removePrefix("@")
-                val serviceIntent = Intent(this, LiveStreamService::class.java).apply {
-                    action = LiveStreamService.ACTION_START
-                    putExtra(LiveStreamService.EXTRA_RTMP_URL, session.rtmpUrl)
-                    putExtra(LiveStreamService.EXTRA_TIKTOK_USERNAME, username)
-                    putExtra(LiveStreamService.EXTRA_ROOM_ID, session.roomId)
-                    putExtra(LiveStreamService.EXTRA_RESULT_CODE, result.resultCode)
-                    putExtra(LiveStreamService.EXTRA_RESULT_DATA, data)
-                }
-                LiveStreamService.start(this, serviceIntent)
-                liveStatus.text = "RTMP bağlantısı hazırlanır…"
-                startLiveButton.text = "YAYIMI DAYANDIR"
-            } else {
-                toast("Ekran paylaşımına icazə verilmədi.")
-                endGeneratedRoomOnly()
-            }
         }
 
     private val audioPicker =
@@ -270,20 +224,10 @@ class LiveStudioActivity : ComponentActivity() {
         statusCard.addView(liveStatus, params(top = 5))
         root.addView(statusCard, params(bottom = 15))
 
-        liveOverlay = WebView(this).apply {
-            setBackgroundColor(Color.rgb(5, 12, 22))
-            settings.javaScriptEnabled = true
-            webViewClient = object : WebViewClient() {
-                override fun onPageFinished(view: WebView?, url: String?) {
-                    overlayReady = true
-                    syncOscilloscopeOverlay()
-                }
-            }
-            loadUrl("file:///android_asset/nova_live_player_05.html")
-        }
-        root.addView(liveOverlay, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(390)
-        ).apply { bottomMargin = dp(15) })
+        val sceneCard = card()
+        sceneCard.addView(label("NOVA · OSCILLOSCOPE", 12, Color.rgb(115, 225, 242), true))
+        sceneCard.addView(label("Yayım səhnəsi tətbiqin ayrıca render mühərrikində yaradılır. Telefon ekranı yayıma daxil edilmir.", 12, Color.rgb(177, 204, 216)), params(top = 8))
+        root.addView(sceneCard, params(bottom = 15))
 
         val playerCard = card()
         playerCard.addView(label("NOW PLAYING", 10, Color.rgb(115, 201, 255), true))
@@ -391,7 +335,7 @@ class LiveStudioActivity : ComponentActivity() {
         startLiveButton = pillButton("YAYIMA BAŞLA", Color.rgb(22, 132, 94)) {
             if (streamSession != null) {
                 if (startLiveButton.text.toString().contains("DAYANDIR")) stopLive()
-                else requestAudioPermissionAndProjection()
+                else startStandaloneStream()
             } else {
                 toast("Əvvəlcə TikTok yayım otağı yaradın.")
             }
@@ -499,12 +443,6 @@ class LiveStudioActivity : ComponentActivity() {
             JSONArray(intent.getStringExtra(LiveStreamService.EXTRA_RECENT_JOINERS).orEmpty())
         }.getOrDefault(JSONArray())
 
-        overlayViewers = viewers
-        overlayLikes = likes.toLong()
-        overlayLeaders = leaders
-        if (joiners.length() > 0) overlayJoiner = joiners.optString(0, overlayJoiner)
-        syncOscilloscopeOverlay()
-
         val text = StringBuilder()
             .append("CANLI İZLƏYİCİ: ").append(viewers)
             .append("     BƏYƏNMƏ: ").append(likes)
@@ -564,7 +502,7 @@ class LiveStudioActivity : ComponentActivity() {
                 outcome.onSuccess { session ->
                     streamSession = session
                     startLiveButton.isEnabled = true
-                    liveStatus.text = "Yayım otağı hazırdır. Ekran və daxili audio capture başladılmağa hazırdır."
+                    liveStatus.text = "Yayım otağı hazırdır. NOVA səhnəsi və musiqi mənbəyi başladılmağa hazırdır."
                     createRoomButton.text = "YAYIM OTAĞI HAZIRDIR"
                     if (session.shareUrl.isNotBlank()) {
                         eventInfo.text = "Yayım linki: " + session.shareUrl +
@@ -578,19 +516,23 @@ class LiveStudioActivity : ComponentActivity() {
         }
     }
 
-    private fun requestAudioPermissionAndProjection() {
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            requestScreenCapture()
-        } else {
-            audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+    private fun startStandaloneStream() {
+        val session = streamSession ?: return toast("Əvvəlcə TikTok yayım otağı yaradın.")
+        val track = queue.getOrNull(currentIndex) ?: return toast("Yayım üçün əvvəlcə musiqi faylı əlavə edin.")
+        val username = tiktokUsernameInput.text.toString().trim().removePrefix("@")
+        if (username.isBlank()) return toast("TikTok istifadəçi adını daxil edin.")
+        val serviceIntent = Intent(this, LiveStreamService::class.java).apply {
+            action = LiveStreamService.ACTION_START
+            putExtra(LiveStreamService.EXTRA_RTMP_URL, session.rtmpUrl)
+            putExtra(LiveStreamService.EXTRA_TIKTOK_USERNAME, username)
+            putExtra(LiveStreamService.EXTRA_ROOM_ID, session.roomId)
+            putExtra(LiveStreamService.EXTRA_AUDIO_URI, track.uri.toString())
+            putExtra(LiveStreamService.EXTRA_TRACK_TITLE, track.title)
+            putExtra(LiveStreamService.EXTRA_TRACK_ARTIST, track.artist)
         }
-    }
-
-    private fun requestScreenCapture() {
-        val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as android.media.projection.MediaProjectionManager
-        projectionLauncher.launch(manager.createScreenCaptureIntent())
+        LiveStreamService.start(this, serviceIntent)
+        liveStatus.text = "NOVA ayrıca səhnəni və musiqini hazırlayır…"
+        startLiveButton.text = "YAYIMI DAYANDIR"
     }
 
     private fun stopLive() {
@@ -629,29 +571,7 @@ class LiveStudioActivity : ComponentActivity() {
         if (currentIndex == 0 && !cover.isNullOrBlank()) {
             runCatching { coverImage.setImageURI(Uri.parse(cover)) }
         }
-        syncOscilloscopeOverlay()
-    }
-
-    private fun syncOscilloscopeOverlay() {
-        if (!::liveOverlay.isInitialized || !overlayReady) return
-        val current = queue.getOrNull(currentIndex)
-        val queueJson = JSONArray()
-        for (offset in 1..3) {
-            val track = queue.getOrNull(currentIndex + offset) ?: continue
-            queueJson.put(JSONObject().put("title", track.title).put("artist", track.artist))
-        }
-        val leaders = JSONArray()
-        for (i in 0 until minOf(3, overlayLeaders.length())) {
-            val item = overlayLeaders.optJSONObject(i) ?: continue
-            leaders.put(JSONObject().put("name", item.optString("name")).put("likes", item.optLong("likes")))
-        }
-        val payload = JSONObject()
-            .put("title", current?.title ?: "Musiqi seçilməyib")
-            .put("artist", current?.artist ?: "NOVA MUSIC")
-            .put("queue", queueJson).put("viewers", overlayViewers)
-            .put("likes", overlayLikes).put("joiner", overlayJoiner)
-            .put("leaders", leaders).put("playing", mediaPlayer?.isPlaying == true).toString()
-        liveOverlay.evaluateJavascript("window.NovaLiveOverlay && window.NovaLiveOverlay.update($payload);", null)
+        
     }
 
     private fun playCurrentTrack() {
@@ -671,10 +591,13 @@ class LiveStudioActivity : ComponentActivity() {
             )
             nextPlayer.setOnPreparedListener { player ->
                 isPreparingPlayer = false
+                player.setVolume(0f, 0f)
                 player.start()
                 playbackButton.text = "PAUZA"
                 updateTrackLabels()
-                syncOscilloscopeOverlay()
+                if (startLiveButton.text.toString().contains("DAYANDIR")) {
+                    LiveStreamService.setTrack(this, track.uri, track.title, track.artist)
+                }
             }
             nextPlayer.setOnCompletionListener {
                 playNext()
@@ -709,7 +632,7 @@ class LiveStudioActivity : ComponentActivity() {
                 player.start()
                 playbackButton.text = "PAUZA"
             }
-            syncOscilloscopeOverlay()
+            
         }
     }
 
@@ -780,11 +703,6 @@ class LiveStudioActivity : ComponentActivity() {
 
     override fun onDestroy() {
         handler.removeCallbacks(progressTick)
-        if (::liveOverlay.isInitialized) {
-            overlayReady = false
-            liveOverlay.stopLoading()
-            liveOverlay.destroy()
-        }
         if (receiverRegistered) {
             runCatching { unregisterReceiver(serviceReceiver) }
             receiverRegistered = false
