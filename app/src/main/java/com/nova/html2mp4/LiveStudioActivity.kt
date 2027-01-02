@@ -597,6 +597,7 @@ class LiveStudioActivity : ComponentActivity() {
                 updateTrackLabels()
                 if (startLiveButton.text.toString().contains("DAYANDIR")) {
                     LiveStreamService.setTrack(this, track.uri, track.title, track.artist)
+                    LiveStreamService.setPlaying(this, true)
                 }
             }
             nextPlayer.setOnCompletionListener {
@@ -632,7 +633,7 @@ class LiveStudioActivity : ComponentActivity() {
                 player.start()
                 playbackButton.text = "PAUZA"
             }
-            
+            LiveStreamService.setPlaying(this, player.isPlaying)
         }
     }
 
