@@ -34,6 +34,7 @@ internal fun estimateA11LyricDuration(text: String, availableSeconds: Double): D
  * - starts after the estimated end of the previous sung line;
  * - prefers a valid pair containing an explicit blank LRC timestamp;
  * - selects exactly one longest interval (earlier interval wins ties).
+ * This calculation is shared by preview and offline MP4 export; it does not alter T07 line timing.
  */
 internal fun findSingleA11Interlude(
     lines: List<LyricLine>,
