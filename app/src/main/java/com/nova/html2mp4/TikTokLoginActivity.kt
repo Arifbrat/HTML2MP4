@@ -19,7 +19,7 @@ class TikTokLoginActivity : ComponentActivity() {
     private lateinit var webView: WebView
     private lateinit var status: TextView
     private lateinit var continueButton: Button
-    private lateinit var progress: ProgressBar
+    private lateinit var loadingProgress: ProgressBar
     private var sessionSaved = false
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -45,11 +45,11 @@ class TikTokLoginActivity : ComponentActivity() {
             setTextColor(Color.LTGRAY)
         }
         root.addView(status)
-        progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+        loadingProgress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             isIndeterminate = true
             visibility = View.GONE
         }
-        root.addView(progress, LinearLayout.LayoutParams(-1, dp(3)).apply { topMargin = dp(10) })
+        root.addView(loadingProgress, LinearLayout.LayoutParams(-1, dp(3)).apply { topMargin = dp(10) })
 
         webView = WebView(this).apply {
             settings.javaScriptEnabled = true
@@ -66,10 +66,10 @@ class TikTokLoginActivity : ComponentActivity() {
             webChromeClient = WebChromeClient()
             webViewClient = object : WebViewClient() {
                 override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
-                    progress.setVisibility(View.VISIBLE)
+                    loadingProgress.visibility = View.VISIBLE
                 }
                 override fun onPageFinished(view: WebView?, url: String?) {
-                    progress.setVisibility(View.GONE)
+                    loadingProgress.visibility = View.GONE
                     CookieManager.getInstance().flush()
                     saveSessionIfReady()
                 }
