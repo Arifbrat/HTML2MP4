@@ -1374,6 +1374,7 @@ class NativeEngineTest {
         )
         assertEquals(listOf(0.0, 10.5), document.lyrics.map { it.timeSec })
         assertEquals(listOf(6.4), document.blankMarkers)
+        assertTrue(document.musicNoteMarkers.isEmpty())
         assertEquals(document.lyrics, MediaParsers.parseLrc(
             "[00:00.00]Birinci cümlə\n[00:06.40]\n[00:10.50]İkinci cümlə".toByteArray(StandardCharsets.UTF_8)
         ))
@@ -1386,93 +1387,59 @@ class NativeEngineTest {
                 .toByteArray(StandardCharsets.UTF_8)
         )
         assertEquals(listOf("son misra", "növbəti misra"), document.lyrics.map { it.text })
-        assertEquals(listOf(111.94), document.blankMarkers)
+        assertTrue(document.blankMarkers.isEmpty())
+        assertEquals(listOf(111.94), document.musicNoteMarkers)
     }
 
     @Test
-    fun a11UsesInstrumentalMusicNoteTimestampToStartAndNextVocalToEnd() {
-        val selected = findSingleA11Interlude(
-            listOf(
-                LyricLine(104.30, "son misra"),
-                LyricLine(130.94, "növbəti misra")
-            ),
-            listOf(111.94)
+    fun a11OnlyDisplaysForExplicitMusicNoteAtItsLrcTimeAndEndsAtNextLyric() {
+        val lines = listOf(
+            LyricLine(104.30, "son misra"),
+            LyricLine(130.94, "növbəti misra")
         )
-        assertNotNull(selected)
-        assertEquals(111.94, selected!!.startSec, 0.000001)
-        assertEquals(130.94, selected.endSec, 0.000001)
-        assertEquals(19.0, selected.durationSec, 0.000001)
+        assertNull(findActiveA11MarkerWindow(lines, listOf(111.94), 111.939))
+        val active = findActiveA11MarkerWindow(lines, listOf(111.94), 111.94)
+        assertNotNull(active)
+        assertEquals(111.94, active!!.startSec, 0.000001)
+        assertEquals(130.94, active.endSec, 0.000001)
+        assertNull(findActiveA11MarkerWindow(lines, listOf(111.94), 130.94))
     }
 
     @Test
-    fun a11PrefersExplicitlyMarkedVocalGapOverLongerUnmarkedGap() {
+    fun a11DoesNotRunForBlankLrcRowsOrUnmarkedSilence() {
+        val lines = listOf(LyricLine(0.0, "bir"), LyricLine(20.0, "iki"))
+        assertNull(findActiveA11MarkerWindow(lines, emptyList(), 10.0))
+        assertNull(findActiveA11MarkerWindow(lines, emptyList(), 19.0))
+    }
+
+    @Test
+    fun a11UsesTheLatestExplicitMarkerInsteadOfChoosingAnAutomaticGap() {
         val lines = listOf(
             LyricLine(0.0, "bir"),
             LyricLine(20.0, "iki"),
-            LyricLine(30.0, "üç"),
-            LyricLine(35.5, "dörd")
+            LyricLine(35.0, "üç")
         )
-        val selected = findSingleA11Interlude(lines, listOf(33.0))
-        assertNotNull(selected)
-        assertEquals(33.0, selected!!.startSec, 0.000001)
-        assertEquals(35.5, selected.endSec, 0.000001)
-        assertTrue(selected.hasBlankMarker)
+        val active = findActiveA11MarkerWindow(lines, listOf(4.0, 30.0), 32.0)
+        assertNotNull(active)
+        assertEquals(30.0, active!!.startSec, 0.000001)
+        assertEquals(35.0, active.endSec, 0.000001)
     }
 
     @Test
-    fun a11DoesNotGuessVocalSilenceFromLyricLengthWithoutBlankMarkers() {
-        val lines = listOf(
-            LyricLine(0.0, "bir"),
-            LyricLine(6.0, "iki"),
-            LyricLine(16.0, "üç")
-        )
-        assertNull(findSingleA11Interlude(lines, emptyList()))
+    fun a11MarkerEnvelopeFadesFromNoteMarkerToNextLyric() {
+        assertEquals(0.0, a11MarkerEnvelope(0.0, 4.0), 0.0)
+        assertTrue(a11MarkerEnvelope(0.12, 3.88) > 0.0)
+        assertEquals(1.0, a11MarkerEnvelope(1.0, 3.0), 0.000001)
+        assertEquals(1.0, a11MarkerEnvelope(1.0, Double.POSITIVE_INFINITY), 0.000001)
+        assertEquals(0.0, a11MarkerEnvelope(1.0, 0.0), 0.0)
+        assertTrue(a11MarkerEnvelope(1.0, 0.12) > 0.0)
     }
 
     @Test
-    fun a11StartsExactlyAtExplicitBlankMarkerAndEndsAtNextLyric() {
-        val lines = listOf(
-            LyricLine(0.0, "uzun oxunan söz"),
-            LyricLine(10.5, "növbəti söz")
-        )
-        val selected = findSingleA11Interlude(lines, listOf(6.4))
-        assertNotNull(selected)
-        assertEquals(6.4, selected!!.startSec, 0.000001)
-        assertEquals(10.5, selected.endSec, 0.000001)
-        assertEquals(4.1, selected.durationSec, 0.000001)
-    }
-
-    @Test
-    fun a11NoteEnvelopeFadesAtBothEdgesAndRemainsVisibleInTheMiddle() {
-        assertEquals(0.0, a11InterludeEnvelope(0.0, 4.0), 0.0)
-        assertEquals(1.0, a11InterludeEnvelope(1.0, 4.0), 0.000001)
-        assertEquals(1.0, a11InterludeEnvelope(2.0, 4.0), 0.000001)
-        assertEquals(0.0, a11InterludeEnvelope(4.0, 4.0), 0.0)
-        assertTrue(a11InterludeEnvelope(0.12, 4.0) > 0.0)
-        assertTrue(a11InterludeEnvelope(3.88, 4.0) > 0.0)
-    }
-
-    @Test
-    fun a11NextLyricTimingStartsExactlyAtItsOwnLrcTimestamp() {
-        assertEquals(0.0, a11SynchronizedLyricElapsed(9.9, 10.0), 0.0)
-        assertEquals(0.0, a11SynchronizedLyricElapsed(10.0, 10.0), 0.0)
-        assertEquals(0.18, a11SynchronizedLyricElapsed(10.18, 10.0), 0.000001)
-    }
-
-    @Test
-    fun a11LyricCrossfadeProgressHasStableEndpoints() {
+    fun a11TransitionProgressHasStableEndpoints() {
         assertEquals(0.0, a11TransitionProgress(0.0), 0.0)
         assertEquals(0.5, a11TransitionProgress(A11_TRANSITION_SECONDS * 0.5), 0.000001)
         assertEquals(1.0, a11TransitionProgress(A11_TRANSITION_SECONDS), 0.0)
-    }
-
-    @Test
-    fun a11DoesNotShowForShortCalculatedIntervals() {
-        val selected = findSingleA11Interlude(
-            listOf(LyricLine(0.0, "bir"), LyricLine(2.5, "iki")),
-            emptyList()
-        )
-        assertNull(selected)
     }
 
 }
